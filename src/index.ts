@@ -171,26 +171,21 @@ export class Engine {
     const candidates = this.candidates(element);
     let labeller: Instance | null = null;
     if (candidates.length) {
+      // The first context in the element's declared context chain (the
+      // declared context itself, then its ancestors nearest-first) whose
+      // labeller binds the element's type wins — the Ruby association-
+      // chain rule. A labeller whose context is absent from the chain
+      // never binds.
+      const declaredChain = contextChain(
+        element.context ?? ancestors[ancestors.length - 1]?.contextRef ?? "",
+        this.profile,
+      );
       const scored = candidates.map((c) => {
         const labellerContext = ref(c, "context");
-        // The element's declared context governs binding: the labeller's
-        // context must be the declared context itself or one of its
-        // ancestors; unrelated contexts never bind.
-        const declaredChain = element.context
-          ? contextChain(element.context, this.profile)
-          : [];
-        const declaredMatch = declaredChain.includes(labellerContext) ? 0 : 1;
-        const chain = contextChain(labellerContext, this.profile);
-        let nearest = -ancestors.length - 1;
-        for (let index = 0; index < ancestors.length; index++) {
-          if (chain.includes(ancestors[index].contextRef)) {
-            nearest = ancestors.length - index;
-            break;
-          }
-        }
-        return { c, key: [declaredMatch, -nearest] as [number, number] };
+        const position = declaredChain.indexOf(labellerContext);
+        return { c, position: position === -1 ? declaredChain.length : position };
       });
-      scored.sort((a, b) => a.key[0] - b.key[0] || a.key[1] - b.key[1]);
+      scored.sort((a, b) => a.position - b.position);
       labeller = scored[0].c;
     }
     const frame: Frame = {
@@ -220,15 +215,25 @@ export class Engine {
     this.counters.set(counterKey, n);
     const value = renderSequence(ref(labeller, "sequence"), n);
     const parentRef = ref(labeller, "parent");
-    let parentPath = "";
-    let parentGlobal = "";
-    for (const ancestor of [...ancestors].reverse()) {
-      if (ancestor.labeller?.name === parentRef) {
-        parentPath = ancestor.path;
-        parentGlobal = ancestor.global;
-        break;
+    let parentFrame: Frame | null = null;
+    if (parentRef) {
+      for (const ancestor of [...ancestors].reverse()) {
+        if (ancestor.labeller?.name === parentRef) {
+          parentFrame = ancestor;
+          break;
+        }
       }
     }
+    if (!parentFrame) {
+      // no declared parent labeller: the nearest enclosing labeled
+      // frame supplies %parent and the %pn base
+      for (const ancestor of [...ancestors].reverse()) {
+        if (ancestor.labeller) { parentFrame = ancestor; break; }
+      }
+    }
+    let parentPath = "";
+    let parentGlobal = "";
+    if (parentFrame) { parentPath = parentFrame.path; parentGlobal = parentFrame.global; }
     const pn = parentPath ? `${parentPath}.${value}` : value;
     frame.path = pn;
     frame.value = value;
