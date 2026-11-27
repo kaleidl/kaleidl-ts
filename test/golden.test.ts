@@ -33,3 +33,10 @@ test("golden tree labels match the reference vectors", () => {
   }
   assert.deepStrictEqual(got, expected);
 });
+
+test("ISO reference rule: term word on first-level references only", () => {
+  const labels = new Engine(profile).label(tree).labels;
+  assert.strictEqual(labels.get("scope")?.reference, "Clause 1");
+  assert.strictEqual(labels.get("general")?.reference, "1.1");
+  assert.strictEqual(labels.get("annex_a_intro")?.reference, "Clause A.1");
+});
