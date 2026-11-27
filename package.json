@@ -1,0 +1,18 @@
+{
+  "name": "ladl-ts",
+  "version": "0.1.0",
+  "description": "MN 112 labeling engine (TypeScript port of ladl)",
+  "type": "module",
+  "scripts": {
+    "test": "node --experimental-strip-types --import tsx test/golden.test.ts"
+  },
+  "dependencies": {
+    "js-yaml": "^4.1.0"
+  },
+  "devDependencies": {
+    "@types/js-yaml": "^4.0.9",
+    "@types/node": "^22",
+    "tsx": "^4",
+    "typescript": "^5"
+  }
+}
