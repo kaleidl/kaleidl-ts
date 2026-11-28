@@ -15,7 +15,13 @@ function build(node: any): Element {
   };
 }
 
-const VECTOR_SETS = [
+const VECTOR_SETS: {
+  profile: string;
+  document: string;
+  expected: string;
+  labels?: string;
+  lang?: string;
+}[] = [
   { profile: "iso_iec_label_style.yaml", document: "golden-tree.json", expected: "golden-tree-labels.json" },
   { profile: "iso_iec_label_style.yaml", document: "multi-annex-tree.json", expected: "multi-annex-tree-labels.json" },
   { profile: "iso_iec_label_style.yaml", document: "list-levels-tree.json", expected: "list-levels-tree-labels.json" },
@@ -26,6 +32,7 @@ const VECTOR_SETS = [
     document: "vocab-tree.json",
     expected: "vocab-tree-labels-fr.json",
     labels: "labels-fr.json",
+    lang: "fr",
   },
   { profile: "mn112a-label-style.yaml", document: "mn112a-tree.json", expected: "mn112a-tree-labels.json" },
   {
@@ -33,6 +40,7 @@ const VECTOR_SETS = [
     document: "mn112a-tree.json",
     expected: "mn112a-tree-labels-fr.json",
     labels: "labels-fr.json",
+    lang: "fr",
   },
   { profile: "mn112-sequences.yaml", document: "sequences-tree.json", expected: "sequences-tree-labels.json" },
 ];
@@ -52,8 +60,9 @@ for (const set of VECTOR_SETS) {
           fs.readFileSync(path.join(VECTORS, "documents", set.labels), "utf-8"),
         )
       : undefined;
+    const lang = set.lang;
     const got: Record<string, any> = {};
-    for (const [id, label] of new Engine(profile, labels).label(tree).labels) {
+    for (const [id, label] of new Engine(profile, labels, lang).label(tree).labels) {
       got[id] = { assignment: label.value, reference: label.reference };
     }
     const want = JSON.parse(

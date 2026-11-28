@@ -393,12 +393,18 @@ export class Engine {
   labels = new Map<string, Label>();
   private resolved: Resolver;
   private labelsInput: Record<string, string>;
+  private lang?: string;
   private plan: Entry[] = [];
   private totals = new Map<string, number>();
 
-  constructor(profile: Profile, labels?: Record<string, string>) {
+  constructor(
+    profile: Profile,
+    labels?: Record<string, string>,
+    lang?: string,
+  ) {
     this.resolved = new Resolver(profile);
     this.labelsInput = labels ?? {};
+    this.lang = lang;
   }
 
   label(tree: Element): this {
@@ -640,15 +646,18 @@ export class Engine {
         labels: this.labelsInput,
         pattern: localTemplate.properties?.pattern,
       };
-      entry.local = render(localTemplate.properties.pattern, bindings);
+      const localPattern = this.patternFor(localTemplate);
+      bindings.pattern = localPattern;
+      entry.local = render(localPattern, bindings);
       const globals = this.templates(labeller, "global_template");
       if (!globals.length) {
         entry.global = entry.local;
       } else {
         const globalTemplate = selectTemplate(globals, total)!;
-        bindings.pattern = globalTemplate.properties?.pattern;
+        const globalPattern = this.patternFor(globalTemplate);
+        bindings.pattern = globalPattern;
         bindings.self = entry.local;
-        entry.global = render(globalTemplate.properties.pattern, bindings);
+        entry.global = render(globalPattern, bindings);
       }
       if (entry.element.id) {
         this.labels.set(entry.element.id, {
@@ -657,6 +666,18 @@ export class Engine {
         });
       }
     }
+  }
+
+  private patternFor(template: Instance): string {
+    const base = template.properties?.pattern;
+    if (!this.lang) return base;
+    for (const ref of refs(template, "variants")) {
+      const variant = this.resolved.profile.instances[ref];
+      if (variant && variant.properties?.lang === this.lang) {
+        return variant.properties?.pattern ?? base;
+      }
+    }
+    return base;
   }
 
   private templates(labeller: Instance, key: string): Instance[] {
