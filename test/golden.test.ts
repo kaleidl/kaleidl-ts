@@ -26,6 +26,14 @@ const VECTOR_SETS = [
     expected: "vocab-tree-labels-fr.json",
     labels: "labels-fr.json",
   },
+  { profile: "mn112a-label-style.yaml", document: "mn112a-tree.json", expected: "mn112a-tree-labels.json" },
+  {
+    profile: "mn112a-label-style.yaml",
+    document: "mn112a-tree.json",
+    expected: "mn112a-tree-labels-fr.json",
+    labels: "labels-fr.json",
+  },
+  { profile: "mn112-sequences.yaml", document: "sequences-tree.json", expected: "sequences-tree-labels.json" },
 ];
 
 for (const set of VECTOR_SETS) {

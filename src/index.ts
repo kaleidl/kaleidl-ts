@@ -126,35 +126,164 @@ export function loadProfileFile(path: string): Profile {
   return loadProfile(fs.readFileSync(path, "utf-8"));
 }
 
-function romanUpper(n: number): string {
-  const table: [number, string][] = [
-    [10, "X"], [9, "IX"], [5, "V"], [4, "IV"], [1, "I"],
-  ];
-  let out = "";
-  for (const [value, glyph] of table) {
-    while (n >= value) { out += glyph; n -= value; }
-  }
-  return out;
+export class SequenceExhaustedError extends Error {}
+
+const CYRILLIC_UPPER = [
+  "А", "Б", "В", "Г", "Д", "Е", "Ж", "З", "И", "Й", "К", "Л", "М", "Н",
+  "О", "П", "Р", "С", "Т", "У", "Ф", "Х", "Ц", "Ч", "Ш", "Щ", "Ъ", "Ы",
+  "Ь", "Э", "Ю", "Я",
+];
+const CYRILLIC_LOWER = CYRILLIC_UPPER.map((c) => c.toLowerCase());
+const GREEK_UPPER = [
+  "Α", "Β", "Γ", "Δ", "Ε", "Ζ", "Η", "Θ", "Ι", "Κ", "Λ", "Μ", "Ν", "Ξ",
+  "Ο", "Π", "Ρ", "Σ", "Τ", "Υ", "Φ", "Χ", "Ψ", "Ω",
+];
+const GREEK_LOWER = GREEK_UPPER.map((c) => c.toLowerCase());
+const HEBREW = [
+  "א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט", "י", "כ", "ל", "מ", "נ",
+  "ס", "ע", "פ", "צ", "ק", "ר", "ש", "ת",
+];
+
+function numericSpec(fmt: string) {
+  return { type: "NumericSequence", properties: { initial_value: 1, increment: 1, format: fmt } };
 }
 
-function alphaUpper(n: number): string {
-  let out = "";
-  while (n > 0) {
-    const quotient = Math.floor((n - 1) / 26);
-    const rem = (n - 1) % 26;
-    out = String.fromCharCode(65 + rem) + out;
-    n = quotient;
-  }
-  return out;
-}
+// The default sequences required of a LADL-compliant runtime (MN 112
+// "NumericSequence").
+export const BUILTIN_SEQUENCE_SPECS: Record<
+  string, { type: string; properties: Record<string, any> }
+> = {
+  DecimalNumericSequence: numericSpec("decimal"),
+  ArabicNumericSequence: numericSpec("arabic_indic"),
+  ArabicIndicNumericSequence: {
+    type: "NumericSequence",
+    properties: { initial_value: 1, increment: 1, format: "arabic_indic", char_direction: "rtl" },
+  },
+  RomanUpperNumericSequence: numericSpec("roman_upper"),
+  RomanLowerNumericSequence: numericSpec("roman_lower"),
+  AlphaUpperNumericSequence: numericSpec("alpha_upper"),
+  AlphaLowerNumericSequence: numericSpec("alpha_lower"),
+  ChineseNumericSequence: numericSpec("chinese"),
+  JapaneseNumericSequence: numericSpec("japanese"),
+  KoreanNumericSequence: numericSpec("korean"),
+  CyrillicUpperCharacterSequence: {
+    type: "CharacterSequence",
+    properties: { characters: [...CYRILLIC_UPPER], expansion_rule: "prepend_prefix" },
+  },
+  CyrillicLowerCharacterSequence: {
+    type: "CharacterSequence",
+    properties: { characters: [...CYRILLIC_LOWER], expansion_rule: "prepend_prefix" },
+  },
+  GreekUpperCharacterSequence: {
+    type: "CharacterSequence",
+    properties: { characters: [...GREEK_UPPER], expansion_rule: "prepend_prefix" },
+  },
+  GreekLowerCharacterSequence: {
+    type: "CharacterSequence",
+    properties: { characters: [...GREEK_LOWER], expansion_rule: "prepend_prefix" },
+  },
+  HebrewNumericSequence: {
+    type: "CharacterSequence",
+    properties: { characters: [...HEBREW], expansion_rule: "prepend_prefix" },
+  },
+};
 
-function renderSequence(sequenceRef: string, n: number): string {
-  if (sequenceRef.startsWith("AlphaUpper")) return alphaUpper(n);
-  if (sequenceRef.startsWith("AlphaLower")) return alphaUpper(n).toLowerCase();
-  if (sequenceRef.startsWith("RomanUpper")) return romanUpper(n);
-  if (sequenceRef.startsWith("RomanLower")) return romanUpper(n).toLowerCase();
-  return String(n);
-}
+const ARABIC_INDIC_DIGITS = "٠١٢٣٤٥٦٧٨٩";
+
+// Labeling formats: renders a 1-based numeric value in a particular
+// alphanumeric system (MN 112 "labeling format").
+export const Formatters = {
+  format(fmt: string, number: number): string {
+    if (number < 1) {
+      throw new ResolutionError(`sequence value must be positive, got ${number}`);
+    }
+    switch (fmt) {
+      case "decimal": return String(number);
+      case "roman_upper": return Formatters.roman(number);
+      case "roman_lower": return Formatters.roman(number).toLowerCase();
+      case "alpha_upper": return Formatters.alpha(number);
+      case "alpha_lower": return Formatters.alpha(number).toLowerCase();
+      case "arabic_indic": {
+        let out = "";
+        for (const ch of String(number)) {
+          const d = ch.charCodeAt(0) - 48;
+          out += d >= 0 && d <= 9 ? ARABIC_INDIC_DIGITS[d] : ch;
+        }
+        return out;
+      }
+      case "chinese":
+      case "japanese":
+      case "korean":
+        return Formatters.eastAsian(fmt, number);
+      default:
+        throw new ResolutionError(`unknown labeling format: ${JSON.stringify(fmt)}`);
+    }
+  },
+
+  roman(number: number): string {
+    const pairs: [number, string][] = [
+      [1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"],
+      [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"],
+      [5, "V"], [4, "IV"], [1, "I"],
+    ];
+    let out = "";
+    let n = number;
+    for (const [value, letters] of pairs) {
+      while (n >= value) { out += letters; n -= value; }
+    }
+    return out;
+  },
+
+  alpha(number: number): string {
+    return Formatters.digits(number, 26).map((d) => String.fromCharCode(64 + d)).join("");
+  },
+
+  eastAsian(fmt: string, number: number): string {
+    const units = Formatters.cjkUnits[fmt];
+    const smallTen = Formatters.cjkSmallTen[fmt];
+    const smallHundred = Formatters.cjkSmallHundred[fmt];
+    const smallThousand = Formatters.cjkSmallThousand[fmt];
+    const thousands = Math.floor(number / 1000);
+    const restThousands = number % 1000;
+    const hundreds = Math.floor(restThousands / 100);
+    const restHundreds = restThousands % 100;
+    const tens = Math.floor(restHundreds / 10);
+    const ones = restHundreds % 10;
+    let out = "";
+    if (thousands > 0) out += Formatters.compound(units, thousands, smallThousand, false);
+    if (hundreds > 0) out += Formatters.compound(units, hundreds, smallHundred, false);
+    if (tens > 0) out += Formatters.compound(units, tens, smallTen, true);
+    if (ones > 0) out += units[ones];
+    return out;
+  },
+
+  cjkUnits: {
+    chinese: ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
+    japanese: ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
+    korean: ["영", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"],
+  } as Record<string, string[]>,
+  cjkSmallTen: { chinese: "十", japanese: "十", korean: "십" } as Record<string, string>,
+  cjkSmallHundred: { chinese: "百", japanese: "百", korean: "백" } as Record<string, string>,
+  cjkSmallThousand: { chinese: "千", japanese: "千", korean: "천" } as Record<string, string>,
+
+  compound(units: string[], count: number, marker: string, dropSingleUnit: boolean): string {
+    const prefix = count === 1 && dropSingleUnit ? "" : units[count];
+    return `${prefix}${marker}`;
+  },
+
+  // Bijective (spreadsheet-style) decomposition of a 1-based number
+  // into digits of the given radix.
+  digits(number: number, radix: number): number[] {
+    const digits: number[] = [];
+    let n = number;
+    while (n > 0) {
+      n -= 1;
+      digits.unshift((n % radix) + 1);
+      n = Math.floor(n / radix);
+    }
+    return digits;
+  },
+};
 
 const elementIds = new WeakMap<object, number>();
 let nextElementId = 1;
@@ -397,8 +526,8 @@ export class Engine {
     labeller: Instance,
     parentHier: string | null,
   ): number {
-    const key = `${objectId(carrier.element)} ` +
-      `${this.resolved.instanceNameOf(labeller)} ${parentHier ?? ""}`;
+    const key = `${objectId(carrier.element)}\u0000` +
+      `${this.resolved.instanceNameOf(labeller)}\u0000${parentHier ?? ""}`;
     const n = (this.totals.get(key) ?? 0) + 1;
     this.totals.set(key, n);
     return n;
@@ -407,14 +536,93 @@ export class Engine {
   private sequenceRaw(labeller: Instance, position: number): string | null {
     const sequence = ref(labeller, "sequence");
     if (!sequence) return null;
-    return renderSequence(sequence, position);
+    return this.sequenceValue(this.lookupSequence(sequence), position);
+  }
+
+  private lookupSequence(name: string): Instance {
+    const instance = this.resolved.profile.instances[name];
+    if (
+      instance &&
+      (instance.type === "NumericSequence" ||
+        instance.type === "CharacterSequence")
+    ) {
+      return instance;
+    }
+    const spec = BUILTIN_SEQUENCE_SPECS[name];
+    if (!spec) {
+      throw new ResolutionError(
+        `undefined sequence: ${JSON.stringify(name)}`,
+      );
+    }
+    return { name, type: spec.type, properties: { ...spec.properties } };
+  }
+
+  private sequenceValue(sequence: Instance, position: number): string {
+    return sequence.type === "NumericSequence"
+      ? this.numericValue(sequence, position)
+      : this.characterValue(sequence, position);
+  }
+
+  private numericValue(sequence: Instance, position: number): string {
+    const initial = sequence.properties.initial_value || 1;
+    const increment = sequence.properties.increment || 1;
+    const raw = initial + (position - 1) * increment;
+    const baseName = ref(sequence, "base_sequence");
+    if (baseName) return this.sequenceValue(this.lookupSequence(baseName), raw);
+    const fmt = sequence.properties.format || "decimal";
+    const cycleLength = sequence.properties.cycle_length;
+    if (Number.isInteger(cycleLength) && cycleLength > 0) {
+      return Formatters.digits(raw, cycleLength)
+        .map((d) => Formatters.format(fmt, d))
+        .join("");
+    }
+    return Formatters.format(fmt, raw);
+  }
+
+  private characterValue(sequence: Instance, position: number): string {
+    const chars: string[] = [...(sequence.properties.characters ?? [])];
+    if (!chars.length) {
+      throw new SequenceExhaustedError("sequence has no characters");
+    }
+    const pos = position - 1;
+    if (pos >= 0 && pos < chars.length) return chars[pos];
+    const size = chars.length;
+    const cycle = Math.floor(pos / size);
+    const rule = sequence.properties.expansion_rule;
+    if (rule === "repeat_label") return chars[pos % size];
+    if (rule === "prepend_prefix") {
+      const prefixes = this.prefixesFor(sequence, chars);
+      return prefixes[(cycle - 1) % prefixes.length] + chars[pos % size];
+    }
+    if (rule === "double_character") {
+      return chars[pos % size].repeat(cycle + 1);
+    }
+    if (rule === "append_suffix") {
+      const suffixes = this.prefixesFor(sequence, chars);
+      return chars[pos % size] + suffixes[(cycle - 1) % suffixes.length];
+    }
+    if (rule === "none" || rule == null) {
+      throw new SequenceExhaustedError(
+        `sequence exhausted at position ${pos + 1} (expansion_rule none)`,
+      );
+    }
+    throw new ResolutionError(
+      `unknown expansion_rule: ${JSON.stringify(rule)}`,
+    );
+  }
+
+  private prefixesFor(sequence: Instance, chars: string[]): string[] {
+    let prefixes = sequence.properties.expansion_prefix ?? [];
+    if (typeof prefixes === "string") prefixes = [prefixes];
+    prefixes = prefixes.filter((p: string) => p);
+    return prefixes.length ? prefixes : chars;
   }
 
   private render(): void {
     for (const entry of this.plan) {
       const labeller = entry.labeller;
-      const key = `${entry.carrierObjectId} ` +
-        `${entry.labellerName} ${entry.parentHier ?? ""}`;
+      const key = `${entry.carrierObjectId}\u0000` +
+        `${entry.labellerName}\u0000${entry.parentHier ?? ""}`;
       const total = this.totals.get(key) ?? 1;
       const localTemplate = selectTemplate(
         this.templates(labeller, "template"), total,
