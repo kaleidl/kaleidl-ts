@@ -19,6 +19,7 @@ const VECTOR_SETS = [
   { profile: "iso_iec_label_style.yaml", document: "golden-tree.json", expected: "golden-tree-labels.json" },
   { profile: "iso_iec_label_style.yaml", document: "multi-annex-tree.json", expected: "multi-annex-tree-labels.json" },
   { profile: "iso_iec_label_style.yaml", document: "list-levels-tree.json", expected: "list-levels-tree-labels.json" },
+  { profile: "iso_iec_label_style.yaml", document: "directives-rules-tree.json", expected: "directives-rules-tree-labels.json" },
   { profile: "vocab-label-style.yaml", document: "vocab-tree.json", expected: "vocab-tree-labels.json" },
   {
     profile: "vocab-label-style.yaml",
