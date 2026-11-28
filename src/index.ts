@@ -76,6 +76,53 @@ export function refs(instance: Instance, key: string): string[] {
 
 const PLACEHOLDER = /%pn|%parent|%self|%n|\{([A-Za-z][A-Za-z0-9_]*)\}/g;
 
+
+// Label catalog values are Fluent message patterns (metanorma/
+// fluent-min semantics): `{ $var }` placeables bind from the labeller
+// bindings, `{ message }` references resolve within the catalog
+// (default vocabulary + host labels), depth is bounded, and a missing
+// variable renders as its own literal `{ name }`.
+export const FLUENT_MAX_DEPTH = 5;
+
+export function messageTable(bindings: Record<string, any>): Record<string, string> {
+  return { ...LABEL_VOCABULARY, ...(bindings.labels ?? {}) };
+}
+
+export function resolveMessage(value: string, bindings: Record<string, any>, depth = 0): string {
+  if (depth > FLUENT_MAX_DEPTH) throw new ResolutionError("catalog message nesting too deep");
+  let out = "";
+  let i = 0;
+  while (i < value.length) {
+    const ch = value[i];
+    if (ch === "\\" && i + 1 < value.length && "{}\\".includes(value[i + 1])) {
+      out += value[i + 1];
+      i += 2;
+      continue;
+    }
+    if (ch === "{") {
+      const end = value.indexOf("}", i);
+      if (end < 0) { out += ch; i += 1; continue; }
+      const inner = value.slice(i + 1, end).trim();
+      if (inner.startsWith("$")) {
+        const name = inner.slice(1).trim();
+        const v = bindings[name];
+        out += v == null ? `{${name}}` : String(v);
+      } else {
+        const ref = messageTable(bindings)[inner];
+        if (ref == null) {
+          throw new ResolutionError(`catalog message references unknown message ${JSON.stringify(inner)}`);
+        }
+        out += resolveMessage(ref, bindings, depth + 1);
+      }
+      i = end + 1;
+      continue;
+    }
+    out += ch;
+    i += 1;
+  }
+  return out;
+}
+
 export function render(pattern: string, bindings: Record<string, any>): string {
   return pattern.replace(PLACEHOLDER, (token, key) => {
     if (
@@ -93,13 +140,16 @@ export function render(pattern: string, bindings: Record<string, any>): string {
       return String(value);
     }
     const labels = bindings.labels ?? {};
-    if (key in labels) return String(labels[key]);
-    if (key in LABEL_VOCABULARY) return LABEL_VOCABULARY[key];
-    throw new ResolutionError(
-      `template ${JSON.stringify(bindings.pattern)} uses {${key}} ` +
-        "but the key is in neither the labels dictionary nor the " +
-        "default vocabulary",
-    );
+    const value = key in labels ? String(labels[key])
+      : key in LABEL_VOCABULARY ? LABEL_VOCABULARY[key] : undefined;
+    if (value === undefined) {
+      throw new ResolutionError(
+        `template ${JSON.stringify(bindings.pattern)} uses {${key}} ` +
+          "but the key is in neither the labels dictionary nor the " +
+          "default vocabulary",
+      );
+    }
+    return resolveMessage(value, bindings);
   });
 }
 
