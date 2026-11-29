@@ -1,5 +1,5 @@
 /**
- * kaleidl: MN 112 labeling engine (TypeScript port of the Ruby kaleidl
+ * kaleidl — MN 112 labeling engine (TypeScript port of the Ruby kaleidl
  * reference). Conformance contract: metanorma/ladl-testsuite.
  *
  * Faithful port of Ladl::Runtime::Engine: the element's label resolves
@@ -12,7 +12,6 @@
  * vocabulary tokens resolved through the host labels dictionary and
  * the English default vocabulary.
  */
-import * as fs from "node:fs";
 import * as yaml from "js-yaml";
 
 export interface Instance {
@@ -172,10 +171,6 @@ export function loadProfile(text: string): Profile {
     };
   }
   return { instances };
-}
-
-export function loadProfileFile(path: string): Profile {
-  return loadProfile(fs.readFileSync(path, "utf-8"));
 }
 
 export class SequenceExhaustedError extends Error {}
