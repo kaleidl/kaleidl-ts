@@ -1,5 +1,5 @@
 {
-  "name": "ladl",
+  "name": "ladl-ts",
   "version": "0.1.0",
   "description": "MN 112 labeling engine (TypeScript port of ladl)",
   "license": "MIT",
