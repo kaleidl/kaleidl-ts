@@ -1,7 +1,7 @@
-# ladl-ts
+# kaleidl-ts
 
 MN 112 labeling engine — TypeScript port of the Ruby
-[ladl](https://github.com/metanorma/ladl) reference.
+[ladl](https://github.com/kaleidl/kaleidl) reference.
 
 Conformance contract: [metanorma/ladl-testsuite](https://github.com/metanorma/ladl-testsuite)
 (vendored under `vectors/`). The golden-tree parity test
@@ -16,4 +16,4 @@ implemented; the golden-parity test currently fails on the annex-scoped
 members (counter anchoring does not restart per annex and `%parent`
 binds empty for notes/examples) — the resolution ranking and anchoring
 need one more pass mirroring the Ruby association-chain model
-(`ladl` `Runtime::Engine#resolve_own_label`).
+(`kaleidl` `Runtime::Engine#resolve_own_label`).

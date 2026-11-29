@@ -1,5 +1,5 @@
 /**
- * ladl: MN 112 labeling engine (TypeScript port of the Ruby ladl
+ * kaleidl: MN 112 labeling engine (TypeScript port of the Ruby kaleidl
  * reference). Conformance contract: metanorma/ladl-testsuite.
  *
  * Faithful port of Ladl::Runtime::Engine: the element's label resolves

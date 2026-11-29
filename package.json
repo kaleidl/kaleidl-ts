@@ -1,9 +1,9 @@
 {
-  "name": "ladl-ts",
-  "version": "0.1.0",
-  "description": "MN 112 labeling engine (TypeScript port of ladl)",
+  "name": "kaleidl",
+  "version": "0.1.1",
+  "description": "MN 112 labeling engine (TypeScript port of kaleidl)",
   "license": "MIT",
-  "repository": "github:metanorma/ladl-ts",
+  "repository": "github:kaleidl/kaleidl-ts",
   "files": [
     "src"
   ],
