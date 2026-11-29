@@ -8,6 +8,8 @@
     "src"
   ],
   "type": "module",
+  "main": "src/index.ts",
+  "types": "src/index.ts",
   "scripts": {
     "test": "node --experimental-strip-types --import tsx test/golden.test.ts"
   },
