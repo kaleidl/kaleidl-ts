@@ -2,6 +2,11 @@
   "name": "ladl",
   "version": "0.1.0",
   "description": "MN 112 labeling engine (TypeScript port of ladl)",
+  "license": "MIT",
+  "repository": "github:metanorma/ladl-ts",
+  "files": [
+    "src"
+  ],
   "type": "module",
   "scripts": {
     "test": "node --experimental-strip-types --import tsx test/golden.test.ts"
