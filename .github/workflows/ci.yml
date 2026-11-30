@@ -35,3 +35,19 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+
+  # Packaged-tarball gate: npm pack (which builds via prepack), then
+  # install the tarball in a scratch dir and run a plain require() and
+  # a plain import() of both entry points. Packaging regressions fail
+  # here, before any publish (the release workflow publishes whatever
+  # this tree packs).
+  pack-smoke:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: npm ci
+      - name: Pack the tarball and smoke-test plain require() and import()
+        run: npm run pack-smoke
