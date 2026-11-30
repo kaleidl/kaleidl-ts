@@ -52,3 +52,35 @@ test("the LML profile reproduces the conditional-template vector exactly", async
   const profile = await loadLmlFile(path.join(VECTORS, "profiles", "iso_iec_label_style.lml"));
   assert.deepStrictEqual(labelMap(profile, loadDocument("directives-rules-tree.json")), loadExpected("directives-rules-tree-labels.json"));
 });
+
+// The parslet shape law flattens a single iteration to the bare node
+// and an empty repetition to null: one-instance documents, one-element
+// blocks and one-item arrays must still map (kaleidl#29 finding).
+test("single-instance and single-item LML documents map through the flattening law", async () => {
+  const { loadLml } = await import("../src/node.js");
+  const { Engine } = await import("../src/index.js");
+
+  const single = await loadLml('instance Only < Labeller {\n  id = "only"\n}');
+  assert.deepStrictEqual(single.instances.Only.properties, { id: "only" });
+
+  const quoted = await loadLml('Labeller "Solo" {\n  id = "solo"\n}');
+  assert.deepStrictEqual(quoted.instances.Solo.properties, { id: "solo" });
+
+  const profile = await loadLml(
+    [
+      "instance Style < LabelStyle {",
+      "  labellers = [\"id:only\"]",
+      "  sequences = [DecimalNumericSequence]",
+      "  templates = [OnlyTemplate]",
+      "  contexts = [DocContext]",
+      "}",
+      'instance DocContext < LabelContext {\n  name = "document"\n}',
+      'instance OnlyTemplate < LabelTemplate {\n  pattern = "{clause} %n"\n}',
+      'instance Only < Labeller {\n  id = "only"\n  sequence = DecimalNumericSequence\n  context = DocContext\n  type = "clause"\n  template = OnlyTemplate\n}',
+    ].join("\n"),
+  );
+  const labels = new Engine(profile)
+    .label({ type: "clause", id: "c1", context: "DocContext", children: [] })
+    .labels;
+  assert.deepStrictEqual(labels.get("c1")?.value, "Clause 1");
+});
