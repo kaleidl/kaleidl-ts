@@ -1,0 +1,71 @@
+/**
+ * LML (LutaML) profile loading — the textual MN 112 realization —
+ * through the sealed parsanol `lml` grammar artifact. This module is
+ * browser-pure: the artifact and the parse-tree mapper carry no
+ * platform I/O; runtimes (node.ts, the websites) own the wasm glue.
+ *
+ * Provenance: parsanol/grammars grammars/lml.parg, artifact
+ * sha256:2be6267c036caef844bb7abb7dd4f3d38613a9126647a1eb8c4b8cca4cfe2d4e,
+ * compiled with parsanol 1.5.26. The registry's corpus freezes the
+ * kaleidl golden fixtures. Re-vendor the artifact from parsanol/grammars
+ * when its seal changes — never hand-edit it here.
+ */
+import { LML_ARTIFACT } from "./lml-artifact.js";
+import type { Instance, Profile } from "./index.js";
+
+export { LML_ARTIFACT } from "./lml-artifact.js";
+export const LML_ARTIFACT_CHECKSUM = "sha256:2be6267c036caef844bb7abb7dd4f3d38613a9126647a1eb8c4b8cca4cfe2d4e";
+
+type Span = { value: string };
+type ValueNode =
+  | { string: Span }
+  | { integer: Span }
+  | { symbol: Span }
+  | { ref: { symbol: Span } }
+  | { prose: Span }
+  | { array: ValueNode[] }
+  | { block: AttrNode[] };
+type AttrNode = { attr: { key: Span } & ValueNode };
+
+function unquote(raw: string): string {
+  return raw.slice(1, -1).replace(/\\(.)/g, "$1");
+}
+
+function mapValue(node: ValueNode): any {
+  if ("string" in node) return unquote(node.string.value);
+  if ("integer" in node) return Number(node.integer.value);
+  if ("symbol" in node) return { ref: node.symbol.value };
+  if ("ref" in node) return { ref: node.ref.symbol.value };
+  if ("prose" in node) return node.prose.value.replace(/^[{ \n\r\t]+/, "").replace(/[}\s]+$/, "");
+  if ("array" in node) return node.array.map(mapValue);
+  if ("block" in node) {
+    const out: Record<string, any> = {};
+    for (const entry of node.block) out[entry.attr.key.value] = mapValue(entry.attr as ValueNode);
+    return out;
+  }
+  throw new Error("unreachable LML value kind");
+}
+
+/** Map a parsanol `lml` parse tree to the Profile the engine consumes. */
+export function profileFromLmlTree(tree: any): Profile {
+  const instances: Record<string, Instance> = {};
+  const nodes = Array.isArray(tree) ? tree : [];
+  for (const node of nodes) {
+    const inst = node?.instance;
+    if (!inst) throw new Error("LML parse tree: expected an instance node");
+    // The quoted-name header form (Type "Name") captures the name with
+    // its quotes; normalize to the bare identifier.
+    const rawName = inst.name?.value ?? "";
+    const name = rawName.startsWith('"') ? unquote(rawName) : rawName;
+    const type = inst.type?.value;
+    if (!name || !type) throw new Error("LML parse tree: instance needs name and type");
+    const properties: Record<string, any> = {};
+    for (const entry of inst.block ?? []) {
+      const attr = entry?.attr;
+      if (!attr) continue;
+      properties[attr.key.value] = mapValue(attr as ValueNode);
+    }
+    instances[name] = { name, type, properties };
+  }
+  return { instances };
+}
