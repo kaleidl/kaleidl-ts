@@ -9,10 +9,12 @@
  * the same split rhoella-ts uses.
  */
 import * as fs from "node:fs";
-import { loadProfile, type Profile } from "./index.js";
+import * as path from "node:path";
+import { loadProfile as loadYamlProfile, type Profile } from "./index.js";
 import { LML_ARTIFACT, profileFromLmlTree } from "./lml.js";
 
 export interface NodeLoaders {
+  loadProfile(path: string): Promise<Profile>;
   loadProfileFile(path: string): Profile;
   loadLml(source: string): Promise<Profile>;
   loadLmlFile(path: string): Promise<Profile>;
@@ -37,9 +39,21 @@ export function nodeLoaders(resolve: (spec: string) => string): NodeLoaders {
     return profileFromLmlTree(await lmlParse(source));
   }
 
+  // Kaleidl.load_profile / ProfileLoader.load_file: `.yaml` and `.yml`
+  // (case-insensitive) take the YAML realization, every other extension
+  // takes the LML realization.
+  function loadProfileFromPath(pathName: string): Promise<Profile> {
+    const extension = path.extname(pathName).toLowerCase();
+    if (extension === ".yaml" || extension === ".yml") {
+      return Promise.resolve(loadYamlProfile(fs.readFileSync(pathName, "utf-8")));
+    }
+    return loadLml(fs.readFileSync(pathName, "utf-8"));
+  }
+
   return {
+    loadProfile: loadProfileFromPath,
     loadProfileFile(path: string): Profile {
-      return loadProfile(fs.readFileSync(path, "utf-8"));
+      return loadYamlProfile(fs.readFileSync(path, "utf-8"));
     },
     loadLml,
     loadLmlFile(path: string): Promise<Profile> {
