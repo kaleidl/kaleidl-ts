@@ -1,0 +1,32 @@
+# Changelog
+
+All notable changes to this project are documented in this file.
+The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+This project does not tag releases; versions are anchored on the version-bump commits.
+
+## [Unreleased]
+
+- Release workflow: install devDependencies before publish (the prepack build needs tsc).
+
+## [0.1.3] - 2026-11-30
+
+- Packaging: compiled dual ESM/CJS with an exports map, pack smoke, and the artifact seal check in the build (kaleidl/kaleidl#31).
+- Normalize the parslet flattening law in the LML mapper: single-iteration repetitions map instead of vanishing; regression-tested.
+
+## [0.1.2] - 2026-11-30
+
+- LML parsing: the textual MN 112 realization is parsed through the sealed parsanol LML artifact (`src/lml-artifact.ts` + `src/lml.ts`), engine-equivalent to the YAML path.
+- Golden parity across the full testsuite: vectors consumed from the pinned kaleidl/kaleidl-testsuite v0.1.0.
+- Split the node file loaders into `src/node.ts`; `index.ts` stays browser-pure.
+
+## [0.1.1] - 2026-11-29
+
+- MN 112 labeling engine port: initial TypeScript port, association-chain resolution with parent-labeller fallback, the faithful reference-algorithm port with the full sequence model (numeric instances, cycle, base, character sequences).
+- Vendored conformance vectors (golden tree, MN 112-A, multi-annex, Directives Part 2, list levels, sequences, vocab; expansion and French tranche) with the CI parity gate re-verifying them against the pinned kaleidl/kaleidl-testsuite.
+- Label catalog values are Fluent message patterns; Fluent message resolution.
+- First npm release as `kaleidl` (MIT, main/types entry points).
+
+[Unreleased]: https://github.com/kaleidl/kaleidl-ts/compare/v0.1.3...HEAD
+[0.1.3]: https://www.npmjs.com/package/kaleidl/v/0.1.3
+[0.1.2]: https://www.npmjs.com/package/kaleidl/v/0.1.2
+[0.1.1]: https://www.npmjs.com/package/kaleidl/v/0.1.1
