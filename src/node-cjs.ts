@@ -6,6 +6,6 @@
  */
 import { nodeLoaders } from "./node-loaders.js";
 
-export const { loadProfileFile, loadLml, loadLmlFile } = nodeLoaders(
+export const { loadProfile, loadProfileFile, loadLml, loadLmlFile } = nodeLoaders(
   (spec) => require.resolve(spec),
 );

@@ -36,7 +36,12 @@ export interface Label {
   reference: string;
 }
 
-export class ResolutionError extends Error {}
+// Error taxonomy mirroring Kaleidl::Error and its subclasses
+// (lib/kaleidl/errors.rb): every LADL failure derives from the common
+// base, so callers can catch the family or discriminate the kind.
+export class KaleidlError extends Error {}
+export class ParseError extends KaleidlError {}
+export class ResolutionError extends KaleidlError {}
 
 export const LABEL_VOCABULARY: Record<string, string> = {
   clause: "Clause",
@@ -157,12 +162,12 @@ export function loadProfile(text: string): Profile {
   const data = yaml.load(text) as any;
   const entries = data?.instances;
   if (!Array.isArray(entries)) {
-    throw new Error("profile must be a mapping with an instances list");
+    throw new ParseError("profile must be a mapping with an instances list");
   }
   const instances: Record<string, Instance> = {};
   for (const entry of entries) {
     if (!entry.name || !entry.type) {
-      throw new Error(`instance needs name and type: ${JSON.stringify(entry)}`);
+      throw new ParseError(`instance needs name and type: ${JSON.stringify(entry)}`);
     }
     instances[entry.name] = {
       name: entry.name,
@@ -173,7 +178,7 @@ export function loadProfile(text: string): Profile {
   return { instances };
 }
 
-export class SequenceExhaustedError extends Error {}
+export class SequenceExhaustedError extends KaleidlError {}
 
 const CYRILLIC_UPPER = [
   "А", "Б", "В", "Г", "Д", "Е", "Ж", "З", "И", "Й", "К", "Л", "М", "Н",
@@ -414,11 +419,28 @@ interface Entry {
   global: string | null;
 }
 
+// MN 112 "Label context condition" (lib/kaleidl/label_context_condition.rb):
+// evaluate the element count of like-labeled siblings. The three types
+// are the whole family; an unknown type is a profile error and raises
+// the base error, never a silent false.
+function rubyInspect(value: unknown): string {
+  if (value === undefined || value === null) return "nil";
+  return JSON.stringify(value);
+}
+
 function conditionHolds(condition: any, total: number): boolean {
-  if (!condition) return false;
-  if (condition.type === "element_count_gt") return total > condition.threshold;
-  if (condition.type === "element_count_lt") return total < condition.threshold;
-  return false;
+  switch (condition.type) {
+    case "element_count_gt":
+      return total > condition.threshold;
+    case "element_count_eq":
+      return total === condition.threshold;
+    case "element_count_lt":
+      return total < condition.threshold;
+    default:
+      throw new KaleidlError(
+        `unknown label context condition type: ${rubyInspect(condition.type)}`,
+      );
+  }
 }
 
 function selectTemplate(templates: Instance[], total: number): Instance | null {
