@@ -4,8 +4,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project does not tag releases; versions are anchored on the version-bump commits.
 
-## [Unreleased]
+## [0.1.4] - 2026-12-09
 
+- Conformance: vendor kaleidl/kaleidl-testsuite v0.1.1 and wire the sequence-zoo, GB/T 1.1—2020, and JIS Z 8301:2019 vector sets into the golden parity suite (CI pins `TESTSUITE_REF` v0.1.1).
+- Parity: raise on unknown conditions, the `element_count` condition family, and a dispatching node loader; the `KaleidlError` taxonomy (kaleidl/kaleidl#28.3, PR #8).
+- API: the `Result`/`Label` surface, profile tables, public sequences, and `Element` completeness (kaleidl/kaleidl#28.3, PR #9).
 - Release workflow: install devDependencies before publish (the prepack build needs tsc).
 
 ## [0.1.3] - 2026-11-30
@@ -26,7 +29,8 @@ This project does not tag releases; versions are anchored on the version-bump co
 - Label catalog values are Fluent message patterns; Fluent message resolution.
 - First npm release as `kaleidl` (MIT, main/types entry points).
 
-[Unreleased]: https://github.com/kaleidl/kaleidl-ts/compare/v0.1.3...HEAD
+[Unreleased]: https://github.com/kaleidl/kaleidl-ts/compare/v0.1.4...HEAD
+[0.1.4]: https://www.npmjs.com/package/kaleidl/v/0.1.4
 [0.1.3]: https://www.npmjs.com/package/kaleidl/v/0.1.3
 [0.1.2]: https://www.npmjs.com/package/kaleidl/v/0.1.2
 [0.1.1]: https://www.npmjs.com/package/kaleidl/v/0.1.1

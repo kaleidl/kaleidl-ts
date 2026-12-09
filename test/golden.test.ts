@@ -35,6 +35,10 @@ const VECTOR_SETS = [
     labels: "labels-fr.json",
   },
   { profile: "mn112-sequences.yaml", document: "sequences-tree.json", expected: "sequences-tree-labels.json" },
+  { profile: "sequence_zoo_label_style.yaml", document: "zoo-tree.json", expected: "zoo-tree-labels.json" },
+  { profile: "gb_2020_label_style.yaml", document: "gb-tree.json", expected: "gb-tree-labels.json" },
+  { profile: "gb_2020_label_style.yaml", document: "gb-terms-tree.json", expected: "gb-terms-tree-labels.json" },
+  { profile: "jis_2019_label_style.yaml", document: "jis-tree.json", expected: "jis-tree-labels.json" },
 ];
 
 for (const set of VECTOR_SETS) {
