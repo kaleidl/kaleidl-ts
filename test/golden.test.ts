@@ -7,12 +7,12 @@ import { Engine, loadProfile, Element } from "../src/index.js";
 const VECTORS = path.resolve(import.meta.dirname ?? ".", "..", "vectors");
 
 function build(node: any): Element {
-  return {
+  return new Element({
     type: node.type,
     id: node.id,
     context: node.context,
     children: (node.children ?? []).map(build),
-  };
+  });
 }
 
 const VECTOR_SETS = [

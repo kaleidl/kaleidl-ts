@@ -11,6 +11,16 @@
  * fallback, and templates render %n, %pn, %parent, %self with {key}
  * vocabulary tokens resolved through the host labels dictionary and
  * the English default vocabulary.
+ *
+ * The additive surface mirrors the gem's public API
+ * (docs/api-parity.md): the full Label fields captured during the walk
+ * and the Runtime::Result they collect (result.labelsByElementId,
+ * labelFor/localFor/globalFor), Profile's named instance tables
+ * (labeller/labellerById/context/template/sequence and the four name
+ * listings), the public sequence evaluator Sequences.value_for with
+ * the default registry (valueFor/lookupSequence/DEFAULT_SEQUENCES),
+ * and the ContentElement builder (definition, addChild, depth-first
+ * iteration).
  */
 import * as yaml from "js-yaml";
 
@@ -20,20 +30,142 @@ export interface Instance {
   properties: Record<string, any>;
 }
 
-export interface Profile {
-  instances: Record<string, Instance>;
+/**
+ * A loaded LADL profile (lib/kaleidl/profile.rb): the instance table
+ * keyed by instance name, with the named lookups and listings over it
+ * (Profile#labeller / #labeller_by_id / #context / #template /
+ * #sequence and the four name listings). The gem keeps a table per
+ * kind; the port indexes the one instances table by `type`. The gem's
+ * separate `style` reader is a conscious delta: the LabelStyle
+ * instance travels in `instances` like every other kind.
+ */
+export class Profile {
+  readonly instances: Record<string, Instance>;
+
+  constructor(instances: Record<string, Instance>) {
+    this.instances = instances;
+  }
+
+  labeller(name: string): Instance | null {
+    return this.typed(name, "Labeller");
+  }
+
+  // The labeller instance carrying the given model id
+  // (Profile#labeller_by_id).
+  labellerById(id: string): Instance | null {
+    for (const instance of Object.values(this.instances)) {
+      if (instance.type === "Labeller" && instance.properties?.id === id) {
+        return instance;
+      }
+    }
+    return null;
+  }
+
+  context(name: string): Instance | null {
+    return this.typed(name, "LabelContext");
+  }
+
+  template(name: string): Instance | null {
+    return this.typed(name, "LabelTemplate");
+  }
+
+  sequence(name: string): Instance | null {
+    const instance = this.instances[name];
+    if (!instance) return null;
+    return instance.type === "NumericSequence" ||
+      instance.type === "CharacterSequence"
+      ? instance
+      : null;
+  }
+
+  get labellerNames(): string[] {
+    return this.namesOfType("Labeller");
+  }
+
+  get contextNames(): string[] {
+    return this.namesOfType("LabelContext");
+  }
+
+  get templateNames(): string[] {
+    return this.namesOfType("LabelTemplate");
+  }
+
+  get sequenceNames(): string[] {
+    return Object.keys(this.instances).filter((name) => {
+      const type = this.instances[name]?.type;
+      return type === "NumericSequence" || type === "CharacterSequence";
+    });
+  }
+
+  private typed(name: string, type: string): Instance | null {
+    const instance = this.instances[name];
+    return instance && instance.type === type ? instance : null;
+  }
+
+  private namesOfType(type: string): string[] {
+    return Object.keys(this.instances).filter(
+      (name) => this.instances[name]?.type === type,
+    );
+  }
 }
 
-export interface Element {
+/**
+ * MN 112 "ContentElement" (lib/kaleidl/content_element.rb) — a content
+ * element in an information container that can potentially hold a
+ * LabelContext. Elements form the content tree. `context` (the gem's
+ * `label_context`) names the LabelContext that scopes the element's
+ * descendants: the scoping structure is DECLARED by the host as part
+ * of the content tree — the engine never infers it.
+ */
+export class Element {
   type: string;
   id: string;
   context?: string | null;
-  children?: Element[];
+  children: Element[];
+  definition?: string | null;
+
+  constructor(init?: Partial<Element>) {
+    this.type = init?.type ?? "";
+    this.id = init?.id ?? "";
+    this.context = init?.context ?? null;
+    this.children = init?.children ?? [];
+    this.definition = init?.definition ?? null;
+  }
+
+  // ContentElement#add_child: appends the child and returns it.
+  addChild(child: Element): Element {
+    this.children.push(child);
+    return child;
+  }
+
+  // ContentElement#each: depth-first enumeration of the subtree
+  // rooted at this element.
+  *[Symbol.iterator](): Generator<Element> {
+    yield this;
+    for (const child of this.children) yield* child;
+  }
 }
 
+/**
+ * MN 112 "Label" (lib/kaleidl/label.rb) — a machine-readable label
+ * assigned to a content element. `value` is the rendered local label
+ * (the assignment form) and `reference` the rendered global label (the
+ * reference form); the remaining fields are the intermediate values
+ * the engine captured while resolving the walk. A conscious delta: no
+ * runtime `element` backref — the element belongs to the host content
+ * tree, and Result keys the identity lookups itself.
+ */
 export interface Label {
   value: string;
   reference: string;
+  /** The ancestor-chain path (parents nearest-out) joined with ".". */
+  hierarchical?: string | null;
+  /** The resolved sequence value at the element's position. */
+  sequenceValue?: string | null;
+  /** The 1-based position of the element in its context. */
+  position?: number;
+  /** The model id of the labeller that produced this label. */
+  labellerId?: string | null;
 }
 
 // Error taxonomy mirroring Kaleidl::Error and its subclasses
@@ -175,7 +307,7 @@ export function loadProfile(text: string): Profile {
       properties: entry.properties ?? {},
     };
   }
-  return { instances };
+  return new Profile(instances);
 }
 
 export class SequenceExhaustedError extends KaleidlError {}
@@ -239,6 +371,30 @@ export const BUILTIN_SEQUENCE_SPECS: Record<
     properties: { characters: [...HEBREW], expansion_rule: "prepend_prefix" },
   },
 };
+
+// The default registry (lib/kaleidl/sequences/registry.rb): the
+// fifteen built-in sequences a LADL-compliant runtime must provide, as
+// resolved instances. Sharing them across labellers is safe — sequence
+// evaluation is a pure position→string function with no internal
+// counter, and the engine treats the instances as read-only (the gem
+// memoizes the same registry).
+export const DEFAULT_SEQUENCES: Record<string, Instance> = Object.fromEntries(
+  Object.entries(BUILTIN_SEQUENCE_SPECS).map(([name, spec]) => [
+    name,
+    { name, type: spec.type, properties: { ...spec.properties } },
+  ]),
+);
+
+// Registry.lookup: the default sequence for the given instance name,
+// or null.
+export function lookupSequence(name: string): Instance | null {
+  return DEFAULT_SEQUENCES[name] ?? null;
+}
+
+// The NumericSequence#base_sequence resolver: a name → sequence-or-null
+// lookup; when omitted, base sequences resolve against the default
+// registry only.
+export type SequenceLookup = (name: string) => Instance | null;
 
 const ARABIC_INDIC_DIGITS = "٠١٢٣٤٥٦٧٨٩";
 
@@ -337,6 +493,92 @@ export const Formatters = {
   },
 };
 
+// MN 112 Sequence#value_for_position (lib/kaleidl/sequences.rb,
+// Sequences.value_for): the value of a sequence model at the given
+// 1-based position. `lookup` resolves NumericSequence#base_sequence
+// references; when omitted, base sequences resolve against the
+// default registry only.
+export function valueFor(
+  sequence: Instance,
+  position: number,
+  lookup?: SequenceLookup,
+): string {
+  if (sequence.type === "NumericSequence") {
+    return numericValue(sequence, position, lookup);
+  }
+  if (sequence.type === "CharacterSequence") {
+    return characterValue(sequence, position);
+  }
+  throw new KaleidlError(`unsupported sequence: ${sequence.type}`);
+}
+
+function numericValue(
+  sequence: Instance,
+  position: number,
+  lookup?: SequenceLookup,
+): string {
+  const initial = sequence.properties.initial_value || 1;
+  const increment = sequence.properties.increment || 1;
+  const raw = initial + (position - 1) * increment;
+  const baseName = ref(sequence, "base_sequence");
+  if (baseName) {
+    const base = lookup ? lookup(baseName) : lookupSequence(baseName);
+    if (!base) {
+      throw new ResolutionError(
+        `sequence references undefined base sequence ${JSON.stringify(baseName)}`,
+      );
+    }
+    return valueFor(base, raw, lookup);
+  }
+  const fmt = sequence.properties.format || "decimal";
+  const cycleLength = sequence.properties.cycle_length;
+  if (Number.isInteger(cycleLength) && cycleLength > 0) {
+    return Formatters.digits(raw, cycleLength)
+      .map((d) => Formatters.format(fmt, d))
+      .join("");
+  }
+  return Formatters.format(fmt, raw);
+}
+
+function characterValue(sequence: Instance, position: number): string {
+  const chars: string[] = [...(sequence.properties.characters ?? [])];
+  if (!chars.length) {
+    throw new SequenceExhaustedError("sequence has no characters");
+  }
+  const pos = position - 1;
+  if (pos >= 0 && pos < chars.length) return chars[pos];
+  const size = chars.length;
+  const cycle = Math.floor(pos / size);
+  const rule = sequence.properties.expansion_rule;
+  if (rule === "repeat_label") return chars[pos % size];
+  if (rule === "prepend_prefix") {
+    const prefixes = prefixesFor(sequence, chars);
+    return prefixes[(cycle - 1) % prefixes.length] + chars[pos % size];
+  }
+  if (rule === "double_character") {
+    return chars[pos % size].repeat(cycle + 1);
+  }
+  if (rule === "append_suffix") {
+    const suffixes = prefixesFor(sequence, chars);
+    return chars[pos % size] + suffixes[(cycle - 1) % suffixes.length];
+  }
+  if (rule === "none" || rule == null) {
+    throw new SequenceExhaustedError(
+      `sequence exhausted at position ${pos + 1} (expansion_rule none)`,
+    );
+  }
+  throw new ResolutionError(
+    `unknown expansion_rule: ${JSON.stringify(rule)}`,
+  );
+}
+
+function prefixesFor(sequence: Instance, chars: string[]): string[] {
+  let prefixes = sequence.properties.expansion_prefix ?? [];
+  if (typeof prefixes === "string") prefixes = [prefixes];
+  prefixes = prefixes.filter((p: string) => p);
+  return prefixes.length ? prefixes : chars;
+}
+
 const elementIds = new WeakMap<object, number>();
 let nextElementId = 1;
 
@@ -393,6 +635,67 @@ export class Resolver {
       current = parent;
     }
     return chain;
+  }
+}
+
+/**
+ * The output of a labeling run (lib/kaleidl/runtime/result.rb): the
+ * Label assigned to each content element, in document order, with
+ * lookup by element identity.
+ */
+export class Result {
+  private entries: { element: Element | null; label: Label }[] = [];
+  private byElement = new WeakMap<Element, Label>();
+
+  // Records a label; the element, when given, keys the identity
+  // lookups. Returns the label (Engine#render adds as it renders).
+  add(label: Label, element?: Element): Label {
+    this.entries.push({ element: element ?? null, label });
+    if (element) this.byElement.set(element, label);
+    return label;
+  }
+
+  // Iterates the labels in document order (the gem's Enumerable).
+  *[Symbol.iterator](): Generator<Label> {
+    for (const entry of this.entries) yield entry.label;
+  }
+
+  get size(): number {
+    return this.entries.length;
+  }
+
+  // The gem aliases length to size.
+  get length(): number {
+    return this.entries.length;
+  }
+
+  isEmpty(): boolean {
+    return this.entries.length === 0;
+  }
+
+  // The label for the given content element, or null.
+  labelFor(element: Element): Label | null {
+    return this.byElement.get(element) ?? null;
+  }
+
+  // The rendered local label for the given content element, or null.
+  localFor(element: Element): string | null {
+    return this.labelFor(element)?.value ?? null;
+  }
+
+  // The rendered global label for the given content element, or null.
+  globalFor(element: Element): string | null {
+    return this.labelFor(element)?.reference ?? null;
+  }
+
+  // Labels keyed by the content element id (elements without an id
+  // are omitted).
+  labelsByElementId(): Record<string, Label> {
+    const out: Record<string, Label> = {};
+    for (const entry of this.entries) {
+      if (entry.element && entry.element.id) out[entry.element.id] = entry.label;
+    }
+    return out;
   }
 }
 
@@ -463,16 +766,23 @@ export class Engine {
   private labelsInput: Record<string, string>;
   private plan: Entry[] = [];
   private totals = new Map<string, number>();
+  private _result = new Result();
 
   constructor(profile: Profile, labels?: Record<string, string>) {
     this.resolved = new Resolver(profile);
     this.labelsInput = labels ?? {};
   }
 
+  // The output of the last labeling run (Engine#result).
+  get result(): Result {
+    return this._result;
+  }
+
   label(tree: Element): this {
     this.plan = [];
     this.totals = new Map();
     this.labels = new Map();
+    this._result = new Result();
     this.walk(tree, []);
     this.render();
     return this;
@@ -603,88 +913,23 @@ export class Engine {
   }
 
   private sequenceRaw(labeller: Instance, position: number): string | null {
-    const sequence = ref(labeller, "sequence");
-    if (!sequence) return null;
-    return this.sequenceValue(this.lookupSequence(sequence), position);
-  }
-
-  private lookupSequence(name: string): Instance {
-    const instance = this.resolved.profile.instances[name];
-    if (
-      instance &&
-      (instance.type === "NumericSequence" ||
-        instance.type === "CharacterSequence")
-    ) {
-      return instance;
-    }
-    const spec = BUILTIN_SEQUENCE_SPECS[name];
-    if (!spec) {
+    const name = ref(labeller, "sequence");
+    if (!name) return null;
+    const sequence = this.profileSequence(name);
+    if (!sequence) {
       throw new ResolutionError(
         `undefined sequence: ${JSON.stringify(name)}`,
       );
     }
-    return { name, type: spec.type, properties: { ...spec.properties } };
-  }
-
-  private sequenceValue(sequence: Instance, position: number): string {
-    return sequence.type === "NumericSequence"
-      ? this.numericValue(sequence, position)
-      : this.characterValue(sequence, position);
-  }
-
-  private numericValue(sequence: Instance, position: number): string {
-    const initial = sequence.properties.initial_value || 1;
-    const increment = sequence.properties.increment || 1;
-    const raw = initial + (position - 1) * increment;
-    const baseName = ref(sequence, "base_sequence");
-    if (baseName) return this.sequenceValue(this.lookupSequence(baseName), raw);
-    const fmt = sequence.properties.format || "decimal";
-    const cycleLength = sequence.properties.cycle_length;
-    if (Number.isInteger(cycleLength) && cycleLength > 0) {
-      return Formatters.digits(raw, cycleLength)
-        .map((d) => Formatters.format(fmt, d))
-        .join("");
-    }
-    return Formatters.format(fmt, raw);
-  }
-
-  private characterValue(sequence: Instance, position: number): string {
-    const chars: string[] = [...(sequence.properties.characters ?? [])];
-    if (!chars.length) {
-      throw new SequenceExhaustedError("sequence has no characters");
-    }
-    const pos = position - 1;
-    if (pos >= 0 && pos < chars.length) return chars[pos];
-    const size = chars.length;
-    const cycle = Math.floor(pos / size);
-    const rule = sequence.properties.expansion_rule;
-    if (rule === "repeat_label") return chars[pos % size];
-    if (rule === "prepend_prefix") {
-      const prefixes = this.prefixesFor(sequence, chars);
-      return prefixes[(cycle - 1) % prefixes.length] + chars[pos % size];
-    }
-    if (rule === "double_character") {
-      return chars[pos % size].repeat(cycle + 1);
-    }
-    if (rule === "append_suffix") {
-      const suffixes = this.prefixesFor(sequence, chars);
-      return chars[pos % size] + suffixes[(cycle - 1) % suffixes.length];
-    }
-    if (rule === "none" || rule == null) {
-      throw new SequenceExhaustedError(
-        `sequence exhausted at position ${pos + 1} (expansion_rule none)`,
-      );
-    }
-    throw new ResolutionError(
-      `unknown expansion_rule: ${JSON.stringify(rule)}`,
+    return valueFor(sequence, position, (refName) =>
+      this.profileSequence(refName),
     );
   }
 
-  private prefixesFor(sequence: Instance, chars: string[]): string[] {
-    let prefixes = sequence.properties.expansion_prefix ?? [];
-    if (typeof prefixes === "string") prefixes = [prefixes];
-    prefixes = prefixes.filter((p: string) => p);
-    return prefixes.length ? prefixes : chars;
+  // Resolver#lookup_sequence: the profile-declared sequence instance
+  // for the given reference name, else the default registry.
+  private profileSequence(name: string): Instance | null {
+    return this.resolved.profile.sequence(name) ?? lookupSequence(name);
   }
 
   private render(): void {
@@ -718,11 +963,21 @@ export class Engine {
         bindings.self = entry.local;
         entry.global = render(globalTemplate.properties.pattern, bindings);
       }
+      // The full Label surface (Engine#build_label): the rendered
+      // forms plus the values the walk captured — the hierarchical
+      // path, the sequence value, the context position and the
+      // labeller's model id.
+      const label: Label = {
+        value: entry.local!,
+        reference: entry.global!,
+        hierarchical: entry.hierarchical,
+        sequenceValue: entry.rawValue,
+        position: entry.position,
+        labellerId: ref(labeller, "id") || null,
+      };
+      this._result.add(label, entry.element);
       if (entry.element.id) {
-        this.labels.set(entry.element.id, {
-          value: entry.local!,
-          reference: entry.global!,
-        });
+        this.labels.set(entry.element.id, label);
       }
     }
   }
