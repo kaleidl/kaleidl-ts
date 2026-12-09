@@ -8,19 +8,19 @@ import { test } from "node:test";
 import assert from "node:assert";
 import * as fs from "node:fs";
 import * as path from "node:path";
-import { Engine, type Element } from "../src/index.js";
+import { Engine, Element } from "../src/index.js";
 import { loadLmlFile } from "../src/node.js";
 
 const ROOT = path.resolve(import.meta.dirname ?? ".", "..");
 const VECTORS = path.join(ROOT, "vectors");
 
 function build(node: any): Element {
-  return {
+  return new Element({
     type: node.type,
     id: node.id,
     context: node.context,
     children: (node.children ?? []).map(build),
-  };
+  });
 }
 
 function labelMap(profile: any, tree: Element): Record<string, any> {
@@ -80,7 +80,7 @@ test("single-instance and single-item LML documents map through the flattening l
     ].join("\n"),
   );
   const labels = new Engine(profile)
-    .label({ type: "clause", id: "c1", context: "DocContext", children: [] })
+    .label(new Element({ type: "clause", id: "c1", context: "DocContext" }))
     .labels;
   assert.deepStrictEqual(labels.get("c1")?.value, "Clause 1");
 });

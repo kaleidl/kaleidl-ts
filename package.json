@@ -28,7 +28,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/finalize-cjs.mjs && node scripts/check-artifact.mjs",
     "prepack": "npm run build",
-    "test": "node --experimental-strip-types --import tsx test/golden.test.ts && node --experimental-strip-types --import tsx test/lml.test.ts && node --experimental-strip-types --import tsx test/parity.test.ts",
+    "test": "node --experimental-strip-types --import tsx test/golden.test.ts && node --experimental-strip-types --import tsx test/lml.test.ts && node --experimental-strip-types --import tsx test/parity.test.ts && node --experimental-strip-types --import tsx test/deep-api.test.ts",
     "pack-smoke": "bash scripts/pack-smoke.sh"
   },
   "dependencies": {

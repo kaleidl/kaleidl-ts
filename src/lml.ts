@@ -11,7 +11,7 @@
  * when its seal changes — never hand-edit it here.
  */
 import { LML_ARTIFACT } from "./lml-artifact.js";
-import type { Instance, Profile } from "./index.js";
+import { Profile, type Instance } from "./index.js";
 
 export { LML_ARTIFACT } from "./lml-artifact.js";
 export const LML_ARTIFACT_CHECKSUM = "sha256:2be6267c036caef844bb7abb7dd4f3d38613a9126647a1eb8c4b8cca4cfe2d4e";
@@ -77,5 +77,5 @@ export function profileFromLmlTree(tree: any): Profile {
     }
     instances[name] = { name, type, properties };
   }
-  return { instances };
+  return new Profile(instances);
 }

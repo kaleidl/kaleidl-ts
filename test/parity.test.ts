@@ -21,7 +21,7 @@ import {
   ParseError,
   ResolutionError,
   loadProfile as loadProfileText,
-  type Element,
+  Element,
   type Profile,
 } from "../src/index.js";
 import { loadProfile as loadProfilePath } from "../src/node.js";
@@ -29,12 +29,12 @@ import { loadProfile as loadProfilePath } from "../src/node.js";
 const VECTORS = path.resolve(import.meta.dirname ?? ".", "..", "vectors");
 
 function build(node: any): Element {
-  return {
+  return new Element({
     type: node.type,
     id: node.id,
     context: node.context,
     children: (node.children ?? []).map(build),
-  };
+  });
 }
 
 function documentTree(name: string): Element {
@@ -91,15 +91,15 @@ function conditionalProfile(conditionType: string, threshold: number): Profile {
 }
 
 function notesTree(count: number): Element {
-  return {
+  return new Element({
     type: "document",
     id: "doc",
     context: "DocumentContext",
-    children: Array.from({ length: count }, (_, i) => ({
-      type: "note",
-      id: `n${i + 1}`,
-    })),
-  };
+    children: Array.from(
+      { length: count },
+      (_, i) => new Element({ type: "note", id: `n${i + 1}` }),
+    ),
+  });
 }
 
 function assignments(profile: Profile, count: number): (string | undefined)[] {
