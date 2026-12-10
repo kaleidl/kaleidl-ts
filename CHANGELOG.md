@@ -4,6 +4,10 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project does not tag releases; versions are anchored on the version-bump commits.
 
+## [0.1.9] - 2026-12-10
+
+- Changed: version aligned to the fleet-wide 0.1.9 line (0.1.5–0.1.8 were never published on npm).
+
 ## [0.1.4] - 2026-12-09
 
 - Conformance: vendor kaleidl/kaleidl-testsuite v0.1.1 and wire the sequence-zoo, GB/T 1.1—2020, and JIS Z 8301:2019 vector sets into the golden parity suite (CI pins `TESTSUITE_REF` v0.1.1).
@@ -29,7 +33,8 @@ This project does not tag releases; versions are anchored on the version-bump co
 - Label catalog values are Fluent message patterns; Fluent message resolution.
 - First npm release as `kaleidl` (MIT, main/types entry points).
 
-[Unreleased]: https://github.com/kaleidl/kaleidl-ts/compare/v0.1.4...HEAD
+[Unreleased]: https://github.com/kaleidl/kaleidl-ts/compare/v0.1.9...HEAD
+[0.1.9]: https://www.npmjs.com/package/kaleidl/v/0.1.9
 [0.1.4]: https://www.npmjs.com/package/kaleidl/v/0.1.4
 [0.1.3]: https://www.npmjs.com/package/kaleidl/v/0.1.3
 [0.1.2]: https://www.npmjs.com/package/kaleidl/v/0.1.2

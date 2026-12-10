@@ -1,6 +1,6 @@
 {
   "name": "kaleidl",
-  "version": "0.1.4",
+  "version": "0.1.9",
   "description": "MN 112 labeling engine (TypeScript port of kaleidl)",
   "license": "MIT",
   "repository": "github:kaleidl/kaleidl-ts",
