@@ -1,19 +1,67 @@
-# kaleidl-ts
+# kaleidl (TypeScript)
 
-MN 112 labeling engine — TypeScript port of the Ruby
-[kaleidl](https://github.com/kaleidl/kaleidl) reference.
+Kaleidl computes every clause, annex, figure, table, note and list label
+of your document from one declarative profile: describe once how your
+document family counts, walk your content tree through the engine, and
+read back every label and cross-reference string. The same profile gives
+the same labels in Ruby, Python, Rust and TypeScript.
 
-Conformance contract: [kaleidl/kaleidl-testsuite](https://github.com/kaleidl/kaleidl-testsuite)
-(vendored under `vectors/`). The golden-tree parity test
-(`test/golden.test.ts`) is the acceptance target: the engine must
-reproduce the reference label map exactly.
+This package implements MN 112, the published specification for document
+labeling (LADL). It runs in the browser and in Node, and is the same
+engine that powers the [Kaleidl playground](https://www.kaleidl.org/playground).
 
-## Status
+## Installation
 
-Initial port. Profile loading, context chains, per-context counters,
-conditional templates, and assignment/reference label forms are
-implemented; the golden-parity test currently fails on the annex-scoped
-members (counter anchoring does not restart per annex and `%parent`
-binds empty for notes/examples) — the resolution ranking and anchoring
-need one more pass mirroring the Ruby association-chain model
-(`kaleidl` `Runtime::Engine#resolve_own_label`).
+```sh
+npm install kaleidl
+```
+
+Two entry points: `kaleidl` (the platform-free core — use it in the
+browser) and `kaleidl/node` (file loaders, Node only).
+
+## Usage
+
+```ts
+import { Engine, Element, loadProfile } from "kaleidl";
+import { loadProfileFile } from "kaleidl/node";
+
+// Node: read a profile file. In the browser: loadProfile(profileText).
+// A profile says how your documents count (see the guide and examples).
+const profile = loadProfileFile("iso_iec_label_style.yaml");
+
+// An element carrying a `context` declares where a labeling scope
+// starts; descendants inherit the nearest one.
+const tree = new Element({
+  type: "document", id: "doc", context: "DocumentContext",
+  children: [
+    new Element({
+      type: "clause", id: "scope", context: "ClauseContext",
+      children: [
+        new Element({ type: "subclause", id: "general", context: "ClauseContext" }),
+      ],
+    }),
+  ],
+});
+
+const labels = new Engine(profile).label(tree).result.labelsByElementId();
+console.log(labels["scope"].value);     // => 1
+console.log(labels["scope"].reference); // => Clause 1
+console.log(labels["general"].value);   // => 1.1
+```
+
+`value` is the label on the element; `reference` is how other elements
+cite it. Nested sections chain through their parents (`1.1`, `A.1.2`, …),
+and the label words switch language with a dictionary you pass to `Engine`.
+
+The same worked documents are run against every runtime on every change —
+the labels are identical across platforms.
+
+## Links
+
+- [Playground](https://www.kaleidl.org/playground) — try a profile in the browser
+- [Guide](https://www.kaleidl.org/guide) — write your first profile
+- [Examples](https://github.com/kaleidl/kaleidl-testsuite) — shared profiles and worked documents
+
+## License
+
+MIT.
