@@ -340,6 +340,84 @@ const HEBREW = [
   "א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט", "י", "כ", "ל", "מ", "נ",
   "ס", "ע", "פ", "צ", "ק", "ר", "ש", "ת",
 ];
+const ROMAN: [number, string][] = [
+  [1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"],
+  [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"],
+  [5, "V"], [4, "IV"], [1, "I"],
+];
+
+// The Armenian letter-numeral tradition (MN 112 "Letter-numeral
+// traditions"), descending: units Ա–Թ (1–9, U+0531–U+0539), decades
+// Ժ–Ղ (10–90, U+053A–U+0542), hundreds Ճ–Ջ (100–900, U+0543–U+054B) and
+// thousands Ռ onwards (1000–9000, U+054C–U+0554). Additive with no
+// subtractive forms — ԺԱ = 11 — as in CLDR's `%armenian-upper` rules.
+const ARMENIAN: [number, string][] = [
+  [9000, "Ք"], [8000, "Փ"], [7000, "Ւ"], [6000, "Ց"], [5000, "Ր"],
+  [4000, "Տ"], [3000, "Վ"], [2000, "Ս"], [1000, "Ռ"],
+  [900, "Ջ"], [800, "Պ"], [700, "Չ"], [600, "Ո"], [500, "Շ"],
+  [400, "Ն"], [300, "Յ"], [200, "Մ"], [100, "Ճ"],
+  [90, "Ղ"], [80, "Ձ"], [70, "Հ"], [60, "Կ"], [50, "Ծ"],
+  [40, "Խ"], [30, "Լ"], [20, "Ի"], [10, "Ժ"],
+  [9, "Թ"], [8, "Ը"], [7, "Է"], [6, "Զ"], [5, "Ե"],
+  [4, "Դ"], [3, "Գ"], [2, "Բ"], [1, "Ա"],
+];
+
+// The Georgian letter-numeral tradition, descending. Unlike Armenian the
+// numeral alphabet is not the modern letter order — it runs through the
+// archaic letters ჱ (8), ჲ (60), ჴ (7000) and ჵ (10000) — so the values
+// are spelled out one by one (CLDR's `%georgian` rules; the Mkhedruli
+// letters carry no numeric property in the UCD).
+const GEORGIAN: [number, string][] = [
+  [10000, "ჵ"], [9000, "ჰ"], [8000, "ჯ"], [7000, "ჴ"], [6000, "ხ"],
+  [5000, "ჭ"], [4000, "წ"], [3000, "ძ"], [2000, "ც"], [1000, "ჩ"],
+  [900, "შ"], [800, "ყ"], [700, "ღ"], [600, "ქ"], [500, "ფ"],
+  [400, "უ"], [300, "ტ"], [200, "ს"], [100, "რ"],
+  [90, "ჟ"], [80, "პ"], [70, "ო"], [60, "ჲ"], [50, "ნ"],
+  [40, "მ"], [30, "ლ"], [20, "კ"], [10, "ი"],
+  [9, "თ"], [8, "ჱ"], [7, "ზ"], [6, "ვ"], [5, "ე"],
+  [4, "დ"], [3, "გ"], [2, "ბ"], [1, "ა"],
+];
+
+// One East-Asian compound-numeral grammar: the digit table and the three
+// magnitude markers. The Chinese, Japanese and Korean systems and the
+// amendment's Chinese ledger variant all compound identically — they
+// differ only in this table.
+interface CjkGrammar {
+  units: string[];
+  ten: string;
+  hundred: string;
+  thousand: string;
+}
+
+const CJK: Record<string, CjkGrammar> = {
+  chinese: {
+    units: ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
+    ten: "十",
+    hundred: "百",
+    thousand: "千",
+  },
+  japanese: {
+    units: ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
+    ten: "十",
+    hundred: "百",
+    thousand: "千",
+  },
+  korean: {
+    units: ["영", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"],
+    ten: "십",
+    hundred: "백",
+    thousand: "천",
+  },
+  // The alteration-resistant "ledger" numerals (壹, 贰, 叁...) over the
+  // same grammar, with the ledger markers 拾, 佰, 仟 (MN 112
+  // "Ledger numerals": compounds follow the Chinese numeral grammar).
+  chinese_ledger: {
+    units: ["零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖"],
+    ten: "拾",
+    hundred: "佰",
+    thousand: "仟",
+  },
+};
 
 function numericSpec(fmt: string) {
   return { type: "NumericSequence", properties: { initial_value: 1, increment: 1, format: fmt } };
@@ -363,6 +441,28 @@ export const BUILTIN_SEQUENCE_SPECS: Record<
   ChineseNumericSequence: numericSpec("chinese"),
   JapaneseNumericSequence: numericSpec("japanese"),
   KoreanNumericSequence: numericSpec("korean"),
+  // MN 112 "Enclosed sequences".
+  CircledNumericSequence: numericSpec("circled"),
+  ParenthesizedNumericSequence: numericSpec("parenthesized"),
+  CJKCircledNumericSequence: numericSpec("cjk_circled"),
+  // MN 112 "Positional numeral systems (extended)".
+  ThaiNumericSequence: numericSpec("thai"),
+  DevanagariNumericSequence: numericSpec("devanagari"),
+  BengaliNumericSequence: numericSpec("bengali"),
+  KhmerNumericSequence: numericSpec("khmer"),
+  LaoNumericSequence: numericSpec("lao"),
+  MyanmarNumericSequence: numericSpec("myanmar"),
+  // The extended Arabic-Indic digits are a right-to-left sequence.
+  ExtendedArabicNumericSequence: {
+    type: "NumericSequence",
+    properties: { initial_value: 1, increment: 1, format: "extended_arabic", char_direction: "rtl" },
+  },
+  // MN 112 "Letter-numeral traditions".
+  ArmenianNumericSequence: numericSpec("armenian"),
+  GeorgianNumericSequence: numericSpec("georgian"),
+  EthiopicNumericSequence: numericSpec("ethiopic"),
+  // MN 112 "Ledger numerals".
+  ChineseLedgerNumericSequence: numericSpec("chinese_ledger"),
   CyrillicUpperCharacterSequence: {
     type: "CharacterSequence",
     properties: { characters: [...CYRILLIC_UPPER], expansion_rule: "prepend_prefix" },
@@ -386,11 +486,13 @@ export const BUILTIN_SEQUENCE_SPECS: Record<
 };
 
 // The default registry (lib/kaleidl/sequences/registry.rb): the
-// fifteen built-in sequences a LADL-compliant runtime must provide, as
-// resolved instances. Sharing them across labellers is safe — sequence
-// evaluation is a pure position→string function with no internal
-// counter, and the engine treats the instances as read-only (the gem
-// memoizes the same registry).
+// twenty-nine built-in sequences a LADL-compliant runtime must provide,
+// as resolved instances — the fifteen the published spec requires and
+// the enclosed, positional, letter-numeral and ledger families its
+// sequences amendment rules on. Sharing them across labellers is safe —
+// sequence evaluation is a pure position→string function with no
+// internal counter, and the engine treats the instances as read-only
+// (the gem memoizes the same registry).
 export const DEFAULT_SEQUENCES: Record<string, Instance> = Object.fromEntries(
   Object.entries(BUILTIN_SEQUENCE_SPECS).map(([name, spec]) => [
     name,
@@ -409,10 +511,10 @@ export function lookupSequence(name: string): Instance | null {
 // registry only.
 export type SequenceLookup = (name: string) => Instance | null;
 
-const ARABIC_INDIC_DIGITS = "٠١٢٣٤٥٦٧٨٩";
-
 // Labeling formats: renders a 1-based numeric value in a particular
-// alphanumeric system (MN 112 "labeling format").
+// alphanumeric system (MN 112 "labeling format"; the gem's
+// Sequences::Formatters.format). Raises on an unknown format or a
+// non-positive value.
 export const Formatters = {
   format(fmt: string, number: number): string {
     if (number < 1) {
@@ -424,35 +526,60 @@ export const Formatters = {
       case "roman_lower": return Formatters.roman(number).toLowerCase();
       case "alpha_upper": return Formatters.alpha(number);
       case "alpha_lower": return Formatters.alpha(number).toLowerCase();
-      case "arabic_indic": {
-        let out = "";
-        for (const ch of String(number)) {
-          const d = ch.charCodeAt(0) - 48;
-          out += d >= 0 && d <= 9 ? ARABIC_INDIC_DIGITS[d] : ch;
-        }
-        return out;
-      }
+      case "arabic_indic": return Formatters.positional(0x0660, number);
+      case "thai": return Formatters.positional(0x0e50, number);
+      case "devanagari": return Formatters.positional(0x0966, number);
+      case "bengali": return Formatters.positional(0x09e6, number);
+      case "khmer": return Formatters.positional(0x17e0, number);
+      case "lao": return Formatters.positional(0x0ed0, number);
+      case "myanmar": return Formatters.positional(0x1040, number);
+      case "extended_arabic": return Formatters.positional(0x06f0, number);
+      case "circled": return Formatters.circled(number);
+      case "parenthesized": return Formatters.parenthesized(number);
+      case "cjk_circled": return Formatters.cjkCircled(number);
+      case "armenian": return Formatters.additive(number, ARMENIAN);
+      case "georgian": return Formatters.additive(number, GEORGIAN);
+      case "ethiopic": return Formatters.ethiopic(number);
       case "chinese":
       case "japanese":
       case "korean":
+      case "chinese_ledger":
         return Formatters.eastAsian(fmt, number);
       default:
         throw new ResolutionError(`unknown labeling format: ${JSON.stringify(fmt)}`);
     }
   },
 
-  roman(number: number): string {
-    const pairs: [number, string][] = [
-      [1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"],
-      [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"],
-      [5, "V"], [4, "IV"], [1, "I"],
-    ];
+  // The positional numeral systems are digit mappings of the decimal
+  // positional system (MN 112 "Positional numeral systems (extended)"):
+  // each carries the same compounding behavior as the decimal digits and
+  // differs only in the code point its zero sits at.
+  positional(zero: number, number: number): string {
+    let out = "";
+    for (const ch of String(number)) {
+      const digit = ch >= "0" && ch <= "9" ? ch.charCodeAt(0) - 48 : 0;
+      out += String.fromCharCode(zero + digit);
+    }
+    return out;
+  },
+
+  // The greedy descending additive algorithm — the Roman-numeral
+  // algorithm, shared by every additive letter-numeral tradition: the
+  // largest table value not above the remainder is emitted and
+  // subtracted. A value above the table's largest entry therefore repeats
+  // that entry (4000 = MMMM), which is how the traditions without a mark
+  // above their top letter extend.
+  additive(number: number, table: [number, string][]): string {
     let out = "";
     let n = number;
-    for (const [value, letters] of pairs) {
+    for (const [value, letters] of table) {
       while (n >= value) { out += letters; n -= value; }
     }
     return out;
+  },
+
+  roman(number: number): string {
+    return Formatters.additive(number, ROMAN);
   },
 
   alpha(number: number): string {
@@ -460,10 +587,8 @@ export const Formatters = {
   },
 
   eastAsian(fmt: string, number: number): string {
-    const units = Formatters.cjkUnits[fmt];
-    const smallTen = Formatters.cjkSmallTen[fmt];
-    const smallHundred = Formatters.cjkSmallHundred[fmt];
-    const smallThousand = Formatters.cjkSmallThousand[fmt];
+    const grammar = CJK[fmt];
+    const units = grammar.units;
     const thousands = Math.floor(number / 1000);
     const restThousands = number % 1000;
     const hundreds = Math.floor(restThousands / 100);
@@ -471,21 +596,78 @@ export const Formatters = {
     const tens = Math.floor(restHundreds / 10);
     const ones = restHundreds % 10;
     let out = "";
-    if (thousands > 0) out += Formatters.compound(units, thousands, smallThousand, false);
-    if (hundreds > 0) out += Formatters.compound(units, hundreds, smallHundred, false);
-    if (tens > 0) out += Formatters.compound(units, tens, smallTen, true);
+    if (thousands > 0) out += Formatters.compound(units, thousands, grammar.thousand, false);
+    if (hundreds > 0) out += Formatters.compound(units, hundreds, grammar.hundred, false);
+    if (tens > 0) out += Formatters.compound(units, tens, grammar.ten, true);
     if (ones > 0) out += units[ones];
     return out;
   },
 
-  cjkUnits: {
-    chinese: ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
-    japanese: ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
-    korean: ["영", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"],
-  } as Record<string, string[]>,
-  cjkSmallTen: { chinese: "十", japanese: "十", korean: "십" } as Record<string, string>,
-  cjkSmallHundred: { chinese: "百", japanese: "百", korean: "백" } as Record<string, string>,
-  cjkSmallThousand: { chinese: "千", japanese: "千", korean: "천" } as Record<string, string>,
+  // Enclosed numerals (MN 112 "Enclosed sequences"): the enclosed forms
+  // cover a fixed range and the sequence falls back past it — to the
+  // plain decimal for the circled (beyond 50) and parenthesized (beyond
+  // 20) forms, and to the Chinese compound numerals for the circled CJK
+  // forms (beyond 10).
+  enclosed(codePoint: number): string {
+    return String.fromCharCode(codePoint);
+  },
+
+  // Circled decimal numbers: ① … ⑳ (U+2460–U+2473), then the extended
+  // circled forms ㉑ … ㉟ (U+3251–U+325F) and ㊱ … ㊿ (U+32B1–U+32BF),
+  // then plain decimals.
+  circled(number: number): string {
+    if (number >= 1 && number <= 20) return Formatters.enclosed(0x2460 + (number - 1));
+    if (number >= 21 && number <= 35) return Formatters.enclosed(0x3251 + (number - 21));
+    if (number >= 36 && number <= 50) return Formatters.enclosed(0x32b1 + (number - 36));
+    return String(number);
+  },
+
+  // Decimal numbers in parentheses: ⑴ … ⒇ (U+2474–U+2487), then the
+  // plain decimal in ordinary parentheses — (21), (22).
+  parenthesized(number: number): string {
+    if (number >= 1 && number <= 20) return Formatters.enclosed(0x2474 + (number - 1));
+    return `(${number})`;
+  },
+
+  // Circled CJK numerals: ㊀ … ㊉ (U+3280–U+3289), then the plain
+  // Chinese compound numerals — 十一, 十二.
+  cjkCircled(number: number): string {
+    if (number >= 1 && number <= 10) return Formatters.enclosed(0x3280 + (number - 1));
+    return Formatters.eastAsian("chinese", number);
+  },
+
+  // Ethiopic numerals, the huēta tradition (MN 112 "Letter-numeral
+  // traditions"): units ፩–፱ (U+1369–U+1371), tens ፲–፺ (U+1372–U+137A),
+  // the hundred mark ፻ (U+137B) and the ten-thousand mark ፼ (U+137C).
+  // Tens precede units (፲፩ = 11); a mark carries the count before it,
+  // the bare mark standing for one — ፻ = 100, ፪፻ = 200, ፲፻ = 1000,
+  // ፼ = 10000 — as in CLDR's `%ethiopic` rules.
+  ethiopic(number: number): string {
+    if (number >= 10_000) return Formatters.ethiopicMark(number, 10_000, 0x137c);
+    if (number >= 100) return Formatters.ethiopicMark(number, 100, 0x137b);
+    let out = "";
+    const tens = Math.floor(number / 10);
+    if (tens > 0) out += Formatters.ethiopicDigit(0x1372, tens);
+    const ones = number % 10;
+    if (ones > 0) out += Formatters.ethiopicDigit(0x1369, ones);
+    return out;
+  },
+
+  // The Ethiopic mark composition: the count before `mark` — spelled out
+  // again, and omitted when it is one — then the remainder.
+  ethiopicMark(number: number, scale: number, mark: number): string {
+    const count = Math.floor(number / scale);
+    let out = "";
+    if (count > 1) out += Formatters.ethiopic(count);
+    out += String.fromCharCode(mark);
+    const rest = number % scale;
+    if (rest > 0) out += Formatters.ethiopic(rest);
+    return out;
+  },
+
+  ethiopicDigit(base: number, digit: number): string {
+    return String.fromCharCode(base + digit - 1);
+  },
 
   compound(units: string[], count: number, marker: string, dropSingleUnit: boolean): string {
     const prefix = count === 1 && dropSingleUnit ? "" : units[count];

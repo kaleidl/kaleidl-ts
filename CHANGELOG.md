@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project does not tag releases; versions are anchored on the version-bump commits.
 
+## [0.1.12] - 2026-12-12
+
+- Added: the fourteen amended built-in sequences (metanorma/docs#16, the enclosed numeral sequences, and #17, the extended built-in numeral systems; mirroring the core) — the enclosed families (circled 1–20 U+2460+ then 21–35 U+3251+ and 36–50 U+32B1+, parenthesized 1–20 U+2474+ then "(n)", CJK circled 1–10 U+3280+ then the Chinese compounds), the seven positional digit mappings through their zero code point (Thai, Devanagari, Bengali, Khmer, Lao, Myanmar, and the right-to-left extended Arabic-Indic), the additive letter-numeral traditions with the Armenian and Georgian value tables (verbatim from CLDR's `%armenian-upper`/`%georgian`), the Ethiopic tens+units composition, and the Chinese ledger numerals over the shared East-Asian compound grammar.
+- Changed: conformance vectors vendored at kaleidl/kaleidl-testsuite v0.1.3 (the numerals-2-tree set, wired into the golden parity suite; CI pins `TESTSUITE_REF` v0.1.3).
+
 ## [0.1.11] - 2026-12-11
 
 - Added: the explicit element number — an author's `number="3bis"` renders verbatim as the element's value and `%n`, chains into the descendants' hierarchical labels, and an all-digit number moves the counter (so the next sibling follows on from it); mirrors the core (kaleidl/kaleidl-ts#14).
@@ -39,7 +44,8 @@ This project does not tag releases; versions are anchored on the version-bump co
 - Label catalog values are Fluent message patterns; Fluent message resolution.
 - First npm release as `kaleidl` (MIT, main/types entry points).
 
-[Unreleased]: https://github.com/kaleidl/kaleidl-ts/compare/v0.1.11...HEAD
+[Unreleased]: https://github.com/kaleidl/kaleidl-ts/compare/v0.1.12...HEAD
+[0.1.12]: https://www.npmjs.com/package/kaleidl/v/0.1.12
 [0.1.11]: https://www.npmjs.com/package/kaleidl/v/0.1.11
 [0.1.9]: https://www.npmjs.com/package/kaleidl/v/0.1.9
 [0.1.4]: https://www.npmjs.com/package/kaleidl/v/0.1.4

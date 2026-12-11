@@ -1,6 +1,6 @@
 {
   "name": "kaleidl",
-  "version": "0.1.11",
+  "version": "0.1.12",
   "description": "MN 112 labeling engine (TypeScript port of kaleidl)",
   "license": "MIT",
   "repository": "github:kaleidl/kaleidl-ts",
@@ -28,7 +28,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/finalize-cjs.mjs && node scripts/check-artifact.mjs",
     "prepack": "npm run build",
-    "test": "node --experimental-strip-types --import tsx test/golden.test.ts && node --experimental-strip-types --import tsx test/lml.test.ts && node --experimental-strip-types --import tsx test/parity.test.ts && node --experimental-strip-types --import tsx test/deep-api.test.ts && node --experimental-strip-types --import tsx test/explicit-number.test.ts",
+    "test": "node --experimental-strip-types --import tsx test/golden.test.ts && node --experimental-strip-types --import tsx test/lml.test.ts && node --experimental-strip-types --import tsx test/parity.test.ts && node --experimental-strip-types --import tsx test/deep-api.test.ts && node --experimental-strip-types --import tsx test/explicit-number.test.ts && node --experimental-strip-types --import tsx test/amended-sequences.test.ts",
     "pack-smoke": "bash scripts/pack-smoke.sh"
   },
   "dependencies": {

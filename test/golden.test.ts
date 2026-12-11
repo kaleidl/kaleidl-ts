@@ -41,6 +41,7 @@ const VECTOR_SETS = [
   { profile: "gb_2020_label_style.yaml", document: "gb-tree.json", expected: "gb-tree-labels.json" },
   { profile: "gb_2020_label_style.yaml", document: "gb-terms-tree.json", expected: "gb-terms-tree-labels.json" },
   { profile: "jis_2019_label_style.yaml", document: "jis-tree.json", expected: "jis-tree-labels.json" },
+  { profile: "numerals_2_label_style.yaml", document: "numerals-2-tree.json", expected: "numerals-2-tree-labels.json" },
 ];
 
 for (const set of VECTOR_SETS) {
