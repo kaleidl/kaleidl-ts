@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project does not tag releases; versions are anchored on the version-bump commits.
 
+## [0.1.11] - 2026-12-11
+
+- Added: the explicit element number — an author's `number="3bis"` renders verbatim as the element's value and `%n`, chains into the descendants' hierarchical labels, and an all-digit number moves the counter (so the next sibling follows on from it); mirrors the core (kaleidl/kaleidl-ts#14).
+- Changed: conformance vectors vendored at kaleidl/kaleidl-testsuite v0.1.2 (the explicit-number-tree set, wired into the golden parity suite; CI pins `TESTSUITE_REF` v0.1.2).
+- Changed: version aligned to the fleet-wide 0.1.11 line (0.1.10 was never published on npm).
+
 ## [0.1.9] - 2026-12-10
 
 - Changed: version aligned to the fleet-wide 0.1.9 line (0.1.5–0.1.8 were never published on npm).
@@ -33,7 +39,8 @@ This project does not tag releases; versions are anchored on the version-bump co
 - Label catalog values are Fluent message patterns; Fluent message resolution.
 - First npm release as `kaleidl` (MIT, main/types entry points).
 
-[Unreleased]: https://github.com/kaleidl/kaleidl-ts/compare/v0.1.9...HEAD
+[Unreleased]: https://github.com/kaleidl/kaleidl-ts/compare/v0.1.11...HEAD
+[0.1.11]: https://www.npmjs.com/package/kaleidl/v/0.1.11
 [0.1.9]: https://www.npmjs.com/package/kaleidl/v/0.1.9
 [0.1.4]: https://www.npmjs.com/package/kaleidl/v/0.1.4
 [0.1.3]: https://www.npmjs.com/package/kaleidl/v/0.1.3
