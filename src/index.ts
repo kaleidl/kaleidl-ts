@@ -123,6 +123,16 @@ export class Element {
   context?: string | null;
   children: Element[];
   definition?: string | null;
+  /**
+   * An explicit number the host sets on the element (an author's
+   * `number="3bis"` or `number="0"`). When present the engine uses
+   * it verbatim as the element's sequence value and `%n` in
+   * templates, and chains it into the descendants' hierarchical
+   * labels. An all-digit number also moves the element's counter, so
+   * the next sibling follows on from it; any other leaves it where
+   * it was.
+   */
+  number?: string | null;
 
   constructor(init?: Partial<Element>) {
     this.type = init?.type ?? "";
@@ -130,6 +140,7 @@ export class Element {
     this.context = init?.context ?? null;
     this.children = init?.children ?? [];
     this.definition = init?.definition ?? null;
+    this.number = init?.number ?? null;
   }
 
   // ContentElement#add_child: appends the child and returns it.
@@ -162,7 +173,9 @@ export interface Label {
   hierarchical?: string | null;
   /** The resolved sequence value at the element's position. */
   sequenceValue?: string | null;
-  /** The 1-based position of the element in its context. */
+  /** The 1-based position of the element in its context; undefined
+   *  for an element carrying an explicit number (it takes no
+   *  sequence position). */
   position?: number;
   /** The model id of the labeller that produced this label. */
   labellerId?: string | null;
@@ -713,7 +726,7 @@ interface Entry {
   contextName: string;
   carrierObjectId: number;
   carrierEntry: Entry | null;
-  position: number;
+  position: number | null;
   rawValue: string | null;
   parentHier: string | null;
   parentEntry: Entry | null;
@@ -765,7 +778,12 @@ export class Engine {
   private resolved: Resolver;
   private labelsInput: Record<string, string>;
   private plan: Entry[] = [];
+  /// The last position taken per counter key (an all-digit explicit
+  /// number moves it, so the next sibling follows on from it).
   private totals = new Map<string, number>();
+  /// Elements labeled per counter key, explicit numbers included:
+  /// what the template conditions count.
+  private counts = new Map<string, number>();
   private _result = new Result();
 
   constructor(profile: Profile, labels?: Record<string, string>) {
@@ -781,6 +799,7 @@ export class Engine {
   label(tree: Element): this {
     this.plan = [];
     this.totals = new Map();
+    this.counts = new Map();
     this.labels = new Map();
     this._result = new Result();
     this.walk(tree, []);
@@ -847,10 +866,19 @@ export class Engine {
   ): Entry {
     const parent = this.findParentEntry(labeller, ancestors);
     const parentHier = parent ? parent.hierarchical : null;
-    const position = this.incrementCounter(
-      labelCarrier!, labeller, parentHier,
-    );
-    const raw = this.sequenceRaw(labeller, position);
+    // An element with an explicit number uses it verbatim as the
+    // sequence value and takes no sequence position; an all-digit
+    // number still moves the counter (Engine#take_explicit).
+    let position: number | null;
+    let raw: string | null;
+    if (element.number != null) {
+      this.takeExplicit(labelCarrier!, labeller, parentHier, element.number);
+      position = null;
+      raw = element.number;
+    } else {
+      position = this.incrementCounter(labelCarrier!, labeller, parentHier);
+      raw = this.sequenceRaw(labeller, position);
+    }
     const entry: Entry = {
       element,
       etype: element.type,
@@ -900,16 +928,44 @@ export class Engine {
     return null;
   }
 
+  private counterKey(
+    carrier: Frame,
+    labeller: Instance,
+    parentHier: string | null,
+  ): string {
+    const key = `${objectId(carrier.element)}\u0000` +
+      `${this.resolved.instanceNameOf(labeller)}\u0000${parentHier ?? ""}`;
+    return key;
+  }
+
   private incrementCounter(
     carrier: Frame,
     labeller: Instance,
     parentHier: string | null,
   ): number {
-    const key = `${objectId(carrier.element)}\u0000` +
-      `${this.resolved.instanceNameOf(labeller)}\u0000${parentHier ?? ""}`;
+    const key = this.counterKey(carrier, labeller, parentHier);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
     const n = (this.totals.get(key) ?? 0) + 1;
     this.totals.set(key, n);
     return n;
+  }
+
+  // An element with an explicit number takes no sequence position. An
+  // all-digit number ("0", "5") becomes the counter's position, so
+  // the next sibling follows on from it, as an author numbering by
+  // hand expects; any other number ("3bis", "A.1") leaves the
+  // counter where it was.
+  private takeExplicit(
+    carrier: Frame,
+    labeller: Instance,
+    parentHier: string | null,
+    number: string,
+  ): void {
+    const key = this.counterKey(carrier, labeller, parentHier);
+    this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
+    if (/^[0-9]+$/.test(number)) {
+      this.totals.set(key, Number.parseInt(number, 10));
+    }
   }
 
   private sequenceRaw(labeller: Instance, position: number): string | null {
@@ -937,7 +993,9 @@ export class Engine {
       const labeller = entry.labeller;
       const key = `${entry.carrierObjectId}\u0000` +
         `${entry.labellerName}\u0000${entry.parentHier ?? ""}`;
-      const total = this.totals.get(key) ?? 1;
+      // The template conditions count the elements labeled per
+      // counter key, explicit numbers included.
+      const total = this.counts.get(key) ?? 1;
       const localTemplate = selectTemplate(
         this.templates(labeller, "template"), total,
       );
@@ -972,7 +1030,8 @@ export class Engine {
         reference: entry.global!,
         hierarchical: entry.hierarchical,
         sequenceValue: entry.rawValue,
-        position: entry.position,
+        // An explicit-numbered element takes no sequence position.
+        position: entry.position ?? undefined,
         labellerId: ref(labeller, "id") || null,
       };
       this._result.add(label, entry.element);
