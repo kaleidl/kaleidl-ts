@@ -387,7 +387,12 @@ interface CjkGrammar {
   ten: string;
   hundred: string;
   thousand: string;
+  groups: [string, string];
+  mandatoryUnitOnTens: boolean;
+  zeroOnEmptyPosition: boolean;
 }
+
+const LEDGER_UNITS = ["零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖"];
 
 const CJK: Record<string, CjkGrammar> = {
   chinese: {
@@ -395,27 +400,45 @@ const CJK: Record<string, CjkGrammar> = {
     ten: "十",
     hundred: "百",
     thousand: "千",
+    groups: ["万", "亿"],
+    mandatoryUnitOnTens: false,
+    zeroOnEmptyPosition: false,
   },
   japanese: {
     units: ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
     ten: "十",
     hundred: "百",
     thousand: "千",
+    groups: ["万", "億"],
+    mandatoryUnitOnTens: false,
+    zeroOnEmptyPosition: false,
   },
   korean: {
     units: ["영", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"],
     ten: "십",
     hundred: "백",
     thousand: "천",
+    groups: ["만", "억"],
+    mandatoryUnitOnTens: false,
+    zeroOnEmptyPosition: false,
   },
-  // The alteration-resistant "ledger" numerals (壹, 贰, 叁...) over the
-  // same grammar, with the ledger markers 拾, 佰, 仟 (MN 112
-  // "Ledger numerals": compounds follow the Chinese numeral grammar).
   chinese_ledger: {
-    units: ["零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖"],
+    units: LEDGER_UNITS,
     ten: "拾",
     hundred: "佰",
     thousand: "仟",
+    groups: ["万", "亿"],
+    mandatoryUnitOnTens: false,
+    zeroOnEmptyPosition: false,
+  },
+  chinese_ledger_financial: {
+    units: LEDGER_UNITS,
+    ten: "拾",
+    hundred: "佰",
+    thousand: "仟",
+    groups: ["万", "亿"],
+    mandatoryUnitOnTens: true,
+    zeroOnEmptyPosition: true,
   },
 };
 
@@ -463,6 +486,7 @@ export const BUILTIN_SEQUENCE_SPECS: Record<
   EthiopicNumericSequence: numericSpec("ethiopic"),
   // MN 112 "Ledger numerals".
   ChineseLedgerNumericSequence: numericSpec("chinese_ledger"),
+  ChineseLedgerFinancialNumericSequence: numericSpec("chinese_ledger_financial"),
   CyrillicUpperCharacterSequence: {
     type: "CharacterSequence",
     properties: { characters: [...CYRILLIC_UPPER], expansion_rule: "prepend_prefix" },
@@ -544,6 +568,7 @@ export const Formatters = {
       case "japanese":
       case "korean":
       case "chinese_ledger":
+      case "chinese_ledger_financial":
         return Formatters.eastAsian(fmt, number);
       default:
         throw new ResolutionError(`unknown labeling format: ${JSON.stringify(fmt)}`);
@@ -589,17 +614,50 @@ export const Formatters = {
   eastAsian(fmt: string, number: number): string {
     const grammar = CJK[fmt];
     const units = grammar.units;
-    const thousands = Math.floor(number / 1000);
-    const restThousands = number % 1000;
-    const hundreds = Math.floor(restThousands / 100);
-    const restHundreds = restThousands % 100;
-    const tens = Math.floor(restHundreds / 10);
-    const ones = restHundreds % 10;
+    const markers = [grammar.thousand, grammar.hundred, grammar.ten];
+    const groups: number[] = [];
+    let rest = number;
+    while (rest > 0) {
+      groups.unshift(rest % 10000);
+      rest = Math.floor(rest / 10000);
+    }
     let out = "";
-    if (thousands > 0) out += Formatters.compound(units, thousands, grammar.thousand, false);
-    if (hundreds > 0) out += Formatters.compound(units, hundreds, grammar.hundred, false);
-    if (tens > 0) out += Formatters.compound(units, tens, grammar.ten, true);
-    if (ones > 0) out += units[ones];
+    let emptyPosition = false;
+    for (let index = 0; index < groups.length; index++) {
+      const group = groups[index];
+      if (group === 0) continue;
+      const groupDigits = [
+        Math.floor(group / 1000),
+        Math.floor(group / 100) % 10,
+        Math.floor(group / 10) % 10,
+        group % 10,
+      ];
+      for (let position = 0; position < groupDigits.length; position++) {
+        const digit = groupDigits[position];
+        if (digit === 0) {
+          if (out.length > 0) emptyPosition = true;
+          continue;
+        }
+        if (emptyPosition && grammar.zeroOnEmptyPosition) {
+          out += units[0];
+        }
+        emptyPosition = false;
+        if (position < 3) {
+          out += Formatters.compound(
+            units,
+            digit,
+            markers[position],
+            position === 2 && !grammar.mandatoryUnitOnTens,
+          );
+        } else {
+          out += units[digit];
+        }
+      }
+      const groupIndex = groups.length - index - 1;
+      if (groupIndex > 0) {
+        out += grammar.groups[Math.min(groupIndex - 1, grammar.groups.length - 1)];
+      }
+    }
     return out;
   },
 
