@@ -4,6 +4,25 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project does not tag releases; versions are anchored on the version-bump commits.
 
+## [0.1.15] - 2026-12-13
+
+- Changed: the Fluent catalog semantics aligned with the core
+  (metanorma/docs#25) — an unknown variable renders the sigil literal
+  `{$name}` (Fluent's soft fallback), and the labeller bindings (`n`,
+  `pn`, `parent`, `self`) render empty when unbound.
+
+## [0.1.14] - 2026-12-12
+
+- Added: `ChineseLedgerFinancialNumericSequence` (metanorma/docs#23), the
+  financial-instrument form of the Chinese ledger numerals — 10 壹拾,
+  11 壹拾壹, 105 壹佰零伍, 1010 壹仟零壹拾 — over the 10^4-group CJK
+  composer with the `mandatoryUnitOnTens` and `zeroOnEmptyPosition`
+  grammar flags; the 万/亿 group lift also fixes a latent panic every
+  CJK form had at ≥ 10000.
+- Changed: conformance vectors vendored at kaleidl/kaleidl-testsuite
+  v0.1.4 (the ledger-financial-tree set, wired into the golden parity
+  suite; CI pins `TESTSUITE_REF` v0.1.4).
+
 ## [0.1.12] - 2026-12-12
 
 - Added: the fourteen amended built-in sequences (metanorma/docs#16, the enclosed numeral sequences, and #17, the extended built-in numeral systems; mirroring the core) — the enclosed families (circled 1–20 U+2460+ then 21–35 U+3251+ and 36–50 U+32B1+, parenthesized 1–20 U+2474+ then "(n)", CJK circled 1–10 U+3280+ then the Chinese compounds), the seven positional digit mappings through their zero code point (Thai, Devanagari, Bengali, Khmer, Lao, Myanmar, and the right-to-left extended Arabic-Indic), the additive letter-numeral traditions with the Armenian and Georgian value tables (verbatim from CLDR's `%armenian-upper`/`%georgian`), the Ethiopic tens+units composition, and the Chinese ledger numerals over the shared East-Asian compound grammar.
