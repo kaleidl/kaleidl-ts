@@ -139,6 +139,12 @@ test("a catalog cycle reached through a selector stops at the nesting bound", ()
 test("a label template renders the French ordinal through the renderer", () => {
   assert.strictEqual(render("{fr_ordinal}", { n: "1", labels: FRENCH }), "1er");
   assert.strictEqual(render("{fr_ordinal}", { n: "2", labels: FRENCH }), "2e");
+  // Internal binding keys (`labels`, `pattern`) are not Fluent variables:
+  // `{ $labels }` must render its sigil literal, never `[object Object]`.
+  assert.strictEqual(
+    render("{leak}", { n: "1", pattern: "p", labels: { leak: "{ $labels } / { $pattern }" } }),
+    "{$labels} / {$pattern}",
+  );
 });
 
 // A minimal profile: one labeller over the given sequence, bound to the
