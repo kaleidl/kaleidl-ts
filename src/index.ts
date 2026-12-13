@@ -229,9 +229,10 @@ const PLACEHOLDER = /%pn|%parent|%self|%n|\{([A-Za-z][A-Za-z0-9_]*)\}/g;
 
 // Label catalog values are Fluent message patterns (metanorma/
 // fluent-min semantics): `{ $var }` placeables bind from the labeller
-// bindings, `{ message }` references resolve within the catalog
-// (default vocabulary + host labels), depth is bounded, and a missing
-// variable renders as its own literal `{ name }`.
+// bindings, `{ $var -> [key] ... *[other] ... }` selects by exact match,
+// `{ message }` references resolve within the catalog (default
+// vocabulary + host labels), depth is bounded, and a missing variable
+// renders as its own literal `{$name}`.
 export const FLUENT_MAX_DEPTH = 5;
 
 export function messageTable(bindings: Record<string, any>): Record<string, string> {
@@ -239,6 +240,128 @@ export function messageTable(bindings: Record<string, any>): Record<string, stri
 }
 
 const FLUENT_VARS = new Set(["n", "pn", "parent", "self"]);
+
+// The index of the `}` that closes the `{` at `openIdx`, counting brace
+// depth so a placeable holding a selector — and its own nested placeables
+// — closes at its own brace, not at the first `}` inside it. `\{`, `\}`
+// and `\\` escapes are skipped; null when the brace is never closed.
+function findMatchingBrace(value: string, openIdx: number): number | null {
+  let depth = 0;
+  let i = openIdx;
+  while (i < value.length) {
+    const ch = value[i];
+    if (ch === "\\" && i + 1 < value.length && "{}\\".includes(value[i + 1])) {
+      i += 2;
+      continue;
+    }
+    if (ch === "{") depth += 1;
+    else if (ch === "}") {
+      depth -= 1;
+      if (depth === 0) return i;
+    }
+    i += 1;
+  }
+  return null;
+}
+
+// ASCII whitespace, the only kind Fluent syntax is delimited by.
+function isAsciiWhitespace(ch: string): boolean {
+  return ch === " " || ch === "\t" || ch === "\n" || ch === "\f" || ch === "\r";
+}
+
+// One variant of a Fluent select expression: whether it is the `*`
+// default, its selector key and its pattern.
+interface FluentVariant {
+  isDefault: boolean;
+  key: string;
+  pattern: string;
+}
+
+// A Fluent select expression — the inside of
+// `{ $var -> [key] pattern *[default] pattern }` — resolved to the one
+// variant whose key is an exact match on the bound variable's value,
+// falling back to the `*` default. A variant pattern runs through the
+// message resolution again, so it may hold placeables, references and
+// further selectors. The variable is looked up among the labeller
+// bindings (`n`, `pn`, `parent`, `self`); an unbound or unknown name
+// selects on the empty string.
+function resolveSelector(
+  inner: string,
+  bindings: Record<string, any>,
+  depth: number,
+): string {
+  const arrow = inner.indexOf("->");
+  if (arrow < 0) {
+    throw new ResolutionError(`malformed Fluent selector ${JSON.stringify(inner)}`);
+  }
+  const selector = inner.slice(0, arrow);
+  const variantsText = inner.slice(arrow + 2);
+  const target = selector.trim();
+  if (!target.startsWith("$")) {
+    throw new ResolutionError(
+      `selector target must be a $variable: ${JSON.stringify(selector)}`,
+    );
+  }
+  const varName = target.slice(1).trim();
+  // The selector keys on what a `{ $var }` placeable would render; an
+  // unknown or unbound name selects on the empty string.
+  const bound = FLUENT_VARS.has(varName) ? bindings[varName] : undefined;
+  const keyValue = bound == null ? "" : String(bound);
+
+  const variants: FluentVariant[] = [];
+  let i = 0;
+  while (i < variantsText.length) {
+    while (i < variantsText.length && isAsciiWhitespace(variantsText[i])) i += 1;
+    if (i >= variantsText.length) break;
+    const isDefault = variantsText[i] === "*";
+    if (isDefault) i += 1;
+    if (i >= variantsText.length || variantsText[i] !== "[") {
+      throw new ResolutionError(
+        "expected '[' in Fluent selector variant near " +
+          JSON.stringify(variantsText.slice(i)),
+      );
+    }
+    const closeBracket = variantsText.indexOf("]", i + 1);
+    if (closeBracket < 0) throw new ResolutionError("unclosed '[' in Fluent selector");
+    const key = variantsText.slice(i + 1, closeBracket).trim();
+    const valueStart = closeBracket + 1;
+    // The pattern runs to the next variant — a `[` at brace depth zero
+    // — so a nested `{ ... }` holding brackets does not end it.
+    let j = valueStart;
+    let braceDepth = 0;
+    while (j < variantsText.length) {
+      const ch = variantsText[j];
+      if (ch === "\\" && j + 1 < variantsText.length) {
+        j += 2;
+        continue;
+      }
+      if (ch === "{") braceDepth += 1;
+      else if (ch === "}") braceDepth = Math.max(braceDepth - 1, 0);
+      else if (
+        braceDepth === 0 &&
+        (ch === "[" ||
+          (ch === "*" && j + 1 < variantsText.length && variantsText[j + 1] === "["))
+      ) {
+        break;
+      }
+      j += 1;
+    }
+    variants.push({
+      isDefault,
+      key,
+      pattern: variantsText.slice(valueStart, j).trim(),
+    });
+    i = j;
+  }
+
+  const chosen =
+    variants.find((variant) => variant.key === keyValue) ??
+    variants.find((variant) => variant.isDefault);
+  if (!chosen) {
+    throw new ResolutionError("Fluent selector has no matching or default variant");
+  }
+  return resolveMessage(chosen.pattern, bindings, depth + 1);
+}
 
 export function resolveMessage(value: string, bindings: Record<string, any>, depth = 0): string {
   if (depth > FLUENT_MAX_DEPTH) throw new ResolutionError("catalog message nesting too deep");
@@ -252,10 +375,12 @@ export function resolveMessage(value: string, bindings: Record<string, any>, dep
       continue;
     }
     if (ch === "{") {
-      const end = value.indexOf("}", i);
-      if (end < 0) { out += ch; i += 1; continue; }
+      const end = findMatchingBrace(value, i);
+      if (end == null) { out += ch; i += 1; continue; }
       const inner = value.slice(i + 1, end).trim();
-      if (inner.startsWith("$")) {
+      if (inner.includes("->")) {
+        out += resolveSelector(inner, bindings, depth);
+      } else if (inner.startsWith("$")) {
         const name = inner.slice(1).trim();
         const v = bindings[name];
         if (v != null) out += String(v);
@@ -343,6 +468,26 @@ const GREEK_LOWER = GREEK_UPPER.map((c) => c.toLowerCase());
 const HEBREW = [
   "א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט", "י", "כ", "ל", "מ", "נ",
   "ס", "ע", "פ", "צ", "ק", "ר", "ש", "ת",
+];
+const KATAKANA_IROHA = [
+  "イ", "ロ", "ハ", "ニ", "ホ", "ヘ", "ト", "チ", "リ", "ヌ", "ル", "ヲ",
+  "ワ", "カ", "ヨ", "タ", "レ", "ソ", "ツ", "ネ", "ナ", "ラ", "ム", "ウ",
+  "ヰ", "ノ", "オ", "ク", "ヤ", "マ", "ケ", "フ", "コ", "エ", "テ", "ア",
+  "サ", "キ", "ユ", "メ", "ミ", "シ", "ヱ", "ヒ", "モ", "セ", "ス",
+];
+const KATAKANA = [
+  "ア", "イ", "ウ", "エ", "オ", "カ", "キ", "ク", "ケ", "コ", "サ", "シ",
+  "ス", "セ", "ソ", "タ", "チ", "ツ", "テ", "ト", "ナ", "ニ", "ヌ", "ネ",
+  "ノ", "ハ", "ヒ", "フ", "ヘ", "ホ", "マ", "ミ", "ム", "メ", "モ", "ヤ",
+  "ユ", "ヨ", "ラ", "リ", "ル", "レ", "ロ", "ワ", "ヲ", "ン",
+];
+const HANGUL = [
+  "가", "나", "다", "라", "마", "바", "사", "아", "자", "차", "카", "타",
+  "파", "하",
+];
+const ARABIC_ABJAD = [
+  "أ", "ب", "ج", "د", "ه", "و", "ز", "ح", "ط", "ي", "ك", "ل", "م", "ن",
+  "س", "ع", "ف", "ص", "ق", "ر", "ش", "ت", "ث", "خ", "ذ", "ض", "ظ", "غ",
 ];
 const ROMAN: [number, string][] = [
   [1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"],
@@ -511,13 +656,36 @@ export const BUILTIN_SEQUENCE_SPECS: Record<
     type: "CharacterSequence",
     properties: { characters: [...HEBREW], expansion_rule: "prepend_prefix" },
   },
+  KatakanaIrohaCharacterSequence: {
+    type: "CharacterSequence",
+    properties: { characters: [...KATAKANA_IROHA], expansion_rule: "prepend_prefix" },
+  },
+  KatakanaCharacterSequence: {
+    type: "CharacterSequence",
+    properties: { characters: [...KATAKANA], expansion_rule: "prepend_prefix" },
+  },
+  HangulCharacterSequence: {
+    type: "CharacterSequence",
+    properties: { characters: [...HANGUL], expansion_rule: "prepend_prefix" },
+  },
+  // The Arabic abjad is a right-to-left sequence.
+  ArabicAbjadCharacterSequence: {
+    type: "CharacterSequence",
+    properties: {
+      characters: [...ARABIC_ABJAD],
+      expansion_rule: "prepend_prefix",
+      char_direction: "rtl",
+    },
+  },
 };
 
 // The default registry (lib/kaleidl/sequences/registry.rb): the
-// twenty-nine built-in sequences a LADL-compliant runtime must provide,
-// as resolved instances — the fifteen the published spec requires and
-// the enclosed, positional, letter-numeral and ledger families its
-// sequences amendment rules on. Sharing them across labellers is safe —
+// thirty-four built-in sequences a LADL-compliant runtime must provide,
+// as resolved instances — the fifteen the published spec requires, the
+// enclosed, positional, letter-numeral and ledger families its
+// sequences amendment rules on, and the national standards character
+// sequences (Cyrillic, Greek, Hebrew, the two kana syllabaries, Hangul
+// and the Arabic abjad). Sharing them across labellers is safe —
 // sequence evaluation is a pure position→string function with no
 // internal counter, and the engine treats the instances as read-only
 // (the gem memoizes the same registry).
