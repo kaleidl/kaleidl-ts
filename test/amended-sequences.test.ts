@@ -410,8 +410,9 @@ test("the amended formats reject non-positive values and unknown names", () => {
 
 test("the registry carries the fourteen amended built-ins", () => {
   // The amendment's fourteen classes are in the default registry, and
-  // the registry still holds the fifteen the published spec requires.
-  assert.strictEqual(Object.keys(BUILTIN_SEQUENCE_SPECS).length, 30);
+  // the registry still holds the fifteen the published spec requires
+  // alongside the national standards character sequences.
+  assert.strictEqual(Object.keys(BUILTIN_SEQUENCE_SPECS).length, 34);
   for (const [name] of REGISTRY) {
     assert.ok(name in BUILTIN_SEQUENCE_SPECS, `${name} is registered`);
   }
