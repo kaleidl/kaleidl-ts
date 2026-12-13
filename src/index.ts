@@ -382,10 +382,12 @@ export function resolveMessage(value: string, bindings: Record<string, any>, dep
         out += resolveSelector(inner, bindings, depth);
       } else if (inner.startsWith("$")) {
         const name = inner.slice(1).trim();
-        const v = bindings[name];
-        if (v != null) out += String(v);
-        else if (FLUENT_VARS.has(name)) out += "";
-        else out += `{$${name}}`;
+        if (FLUENT_VARS.has(name)) {
+          const v = bindings[name];
+          out += v == null ? "" : String(v);
+        } else {
+          out += `{$${name}}`;
+        }
       } else {
         const ref = messageTable(bindings)[inner];
         if (ref == null) {
