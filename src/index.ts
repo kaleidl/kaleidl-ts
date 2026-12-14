@@ -233,176 +233,108 @@ const PLACEHOLDER = /%pn|%parent|%self|%n|\{([A-Za-z][A-Za-z0-9_]*)\}/g;
 // `{ message }` references resolve within the catalog (default
 // vocabulary + host labels), depth is bounded, and a missing variable
 // renders as its own literal `{$name}`.
-export const FLUENT_MAX_DEPTH = 5;
+import { Bundle as RhoellaBundle, parse as rhoellaParse } from "rhoella";
 
-export function messageTable(bindings: Record<string, any>): Record<string, string> {
-  return { ...LABEL_VOCABULARY, ...(bindings.labels ?? {}) };
-}
-
-const FLUENT_VARS = new Set(["n", "pn", "parent", "self"]);
-
-// The index of the `}` that closes the `{` at `openIdx`, counting brace
-// depth so a placeable holding a selector — and its own nested placeables
-// — closes at its own brace, not at the first `}` inside it. `\{`, `\}`
-// and `\\` escapes are skipped; null when the brace is never closed.
-function findMatchingBrace(value: string, openIdx: number): number | null {
-  let depth = 0;
-  let i = openIdx;
-  while (i < value.length) {
-    const ch = value[i];
-    if (ch === "\\" && i + 1 < value.length && "{}\\".includes(value[i + 1])) {
-      i += 2;
-      continue;
-    }
-    if (ch === "{") depth += 1;
-    else if (ch === "}") {
-      depth -= 1;
-      if (depth === 0) return i;
-    }
-    i += 1;
+/// The merged label catalog: the host labels over the English default
+/// vocabulary. The reserved underscore namespace (`_locale` and
+/// friends) is metadata, never a message.
+function mergedCatalog(labels: Record<string, string> | undefined): Record<string, string> {
+  const merged: Record<string, string> = { ...LABEL_VOCABULARY };
+  for (const [key, value] of Object.entries(labels ?? {})) {
+    if (isCatalogId(key)) merged[key] = value;
   }
-  return null;
+  return merged;
 }
 
-// ASCII whitespace, the only kind Fluent syntax is delimited by.
-function isAsciiWhitespace(ch: string): boolean {
-  return ch === " " || ch === "\t" || ch === "\n" || ch === "\f" || ch === "\r";
+/// A catalog id the engines can reference: the `{key}` token alphabet,
+/// with no leading underscore.
+function isCatalogId(key: string): boolean {
+  return /^[A-Za-z][A-Za-z0-9_]*$/.test(key);
 }
 
-// One variant of a Fluent select expression: whether it is the `*`
-// default, its selector key and its pattern.
-interface FluentVariant {
-  isDefault: boolean;
-  key: string;
-  pattern: string;
-}
-
-// A Fluent select expression — the inside of
-// `{ $var -> [key] pattern *[default] pattern }` — resolved to the one
-// variant whose key is an exact match on the bound variable's value,
-// falling back to the `*` default. A variant pattern runs through the
-// message resolution again, so it may hold placeables, references and
-// further selectors. The variable is looked up among the labeller
-// bindings (`n`, `pn`, `parent`, `self`); an unbound or unknown name
-// selects on the empty string.
-function resolveSelector(
-  inner: string,
-  bindings: Record<string, any>,
-  depth: number,
-): string {
-  const arrow = inner.indexOf("->");
-  if (arrow < 0) {
-    throw new ResolutionError(`malformed Fluent selector ${JSON.stringify(inner)}`);
+/// The catalog as synthesized FTL (`id = pattern`), the pattern's
+/// newlines indented as continuation lines, plus the entry pattern
+/// under a reserved id. Deterministic order (sorted ids) so parse
+/// behavior cannot depend on object layout.
+function catalogSource(labels: Record<string, string> | undefined, entry: string): string {
+  const merged = mergedCatalog(labels);
+  let source = "";
+  for (const id of Object.keys(merged).sort()) {
+    source += `${id} = ${merged[id].replace(/\n/g, "\n    ")}\n`;
   }
-  const selector = inner.slice(0, arrow);
-  const variantsText = inner.slice(arrow + 2);
-  const target = selector.trim();
-  if (!target.startsWith("$")) {
-    throw new ResolutionError(
-      `selector target must be a $variable: ${JSON.stringify(selector)}`,
-    );
-  }
-  const varName = target.slice(1).trim();
-  // The selector keys on what a `{ $var }` placeable would render; an
-  // unknown or unbound name selects on the empty string.
-  const bound = FLUENT_VARS.has(varName) ? bindings[varName] : undefined;
-  const keyValue = bound == null ? "" : String(bound);
+  source += `kaleidl_entry = ${entry.replace(/\n/g, "\n    ")}\n`;
+  return source;
+}
 
-  const variants: FluentVariant[] = [];
-  let i = 0;
-  while (i < variantsText.length) {
-    while (i < variantsText.length && isAsciiWhitespace(variantsText[i])) i += 1;
-    if (i >= variantsText.length) break;
-    const isDefault = variantsText[i] === "*";
-    if (isDefault) i += 1;
-    if (i >= variantsText.length || variantsText[i] !== "[") {
-      throw new ResolutionError(
-        "expected '[' in Fluent selector variant near " +
-          JSON.stringify(variantsText.slice(i)),
-      );
-    }
-    const closeBracket = variantsText.indexOf("]", i + 1);
-    if (closeBracket < 0) throw new ResolutionError("unclosed '[' in Fluent selector");
-    const key = variantsText.slice(i + 1, closeBracket).trim();
-    const valueStart = closeBracket + 1;
-    // The pattern runs to the next variant — a `[` at brace depth zero
-    // — so a nested `{ ... }` holding brackets does not end it.
-    let j = valueStart;
-    let braceDepth = 0;
-    while (j < variantsText.length) {
-      const ch = variantsText[j];
-      if (ch === "\\" && j + 1 < variantsText.length) {
-        j += 2;
-        continue;
+/// The catalog contract's profile errors, checked before resolution:
+/// an unknown message reference, and a reference cycle. rhoella renders
+/// both softly (its Fluent-source fallbacks); MN 112 raises them. The
+/// reference sets are rhoella's own (`Message.references()`) — the
+/// engine parses, the contract rules.
+function checkCatalog(
+  entryReferences: string[],
+  messages: Map<string, { references(): string[] }>,
+): void {
+  const stack: string[] = [];
+  const visit = (refs: string[]): void => {
+    for (const reference of refs) {
+      const message = messages.get(reference);
+      if (!message) {
+        throw new ResolutionError(
+          `catalog message references unknown message ${JSON.stringify(reference)}`,
+        );
       }
-      if (ch === "{") braceDepth += 1;
-      else if (ch === "}") braceDepth = Math.max(braceDepth - 1, 0);
-      else if (
-        braceDepth === 0 &&
-        (ch === "[" ||
-          (ch === "*" && j + 1 < variantsText.length && variantsText[j + 1] === "["))
-      ) {
-        break;
+      if (stack.includes(reference)) {
+        throw new ResolutionError(`cyclic catalog message reference: ${reference}`);
       }
-      j += 1;
+      stack.push(reference);
+      visit(message.references());
+      stack.pop();
     }
-    variants.push({
-      isDefault,
-      key,
-      pattern: variantsText.slice(valueStart, j).trim(),
-    });
-    i = j;
-  }
-
-  const chosen =
-    variants.find((variant) => variant.key === keyValue) ??
-    variants.find((variant) => variant.isDefault);
-  if (!chosen) {
-    throw new ResolutionError("Fluent selector has no matching or default variant");
-  }
-  return resolveMessage(chosen.pattern, bindings, depth + 1);
+  };
+  visit(entryReferences);
 }
 
-export function resolveMessage(value: string, bindings: Record<string, any>, depth = 0): string {
-  if (depth > FLUENT_MAX_DEPTH) throw new ResolutionError("catalog message nesting too deep");
-  let out = "";
-  let i = 0;
-  while (i < value.length) {
-    const ch = value[i];
-    if (ch === "\\" && i + 1 < value.length && "{}\\".includes(value[i + 1])) {
-      out += value[i + 1];
-      i += 2;
-      continue;
-    }
-    if (ch === "{") {
-      const end = findMatchingBrace(value, i);
-      if (end == null) { out += ch; i += 1; continue; }
-      const inner = value.slice(i + 1, end).trim();
-      if (inner.includes("->")) {
-        out += resolveSelector(inner, bindings, depth);
-      } else if (inner.startsWith("$")) {
-        const name = inner.slice(1).trim();
-        if (FLUENT_VARS.has(name)) {
-          const v = bindings[name];
-          out += v == null ? "" : String(v);
-        } else {
-          out += `{$${name}}`;
-        }
-      } else {
-        const ref = messageTable(bindings)[inner];
-        if (ref == null) {
-          throw new ResolutionError(`catalog message references unknown message ${JSON.stringify(inner)}`);
-        }
-        out += resolveMessage(ref, bindings, depth + 1);
-      }
-      i = end + 1;
-      continue;
-    }
-    out += ch;
-    i += 1;
+/// Resolve a catalog message (a Fluent pattern: `{ $var }` placeables
+/// bound from the bindings, `{ message }` references resolved within
+/// the catalog — the default vocabulary plus the host labels, with the
+/// reserved `_locale` entry selecting the CLDR plural-category locale).
+/// Resolution is the rhoella engine (metanorma/fluent-min): exact
+/// selector matches first, then the CLDR cardinal category of an
+/// integer value, then the `*` variant; a missing variable renders its
+/// own sigil literal.
+export function resolveMessage(value: string, bindings: Record<string, any>): string {
+  const labels: Record<string, string> = {};
+  for (const [key, val] of Object.entries(bindings?.labels ?? {})) {
+    labels[key] = String(val);
   }
-  return out;
+  const locale = labels._locale ?? "en";
+  const source = catalogSource(labels, value);
+  const parsed = rhoellaParse(source);
+  const messages = new Map<string, { references(): string[] }>();
+  for (const message of parsed) messages.set(message.id, message);
+  const entry = messages.get("kaleidl_entry");
+  if (!entry) {
+    // The entry pattern parsed as junk: a malformed catalog value is a
+    // profile parse error (MN 112 "Error reporting"), never a silent
+    // literal.
+    throw new ResolutionError("catalog parse failed: malformed Fluent pattern");
+  }
+  checkCatalog(entry.references(), messages);
+  const bundle = new RhoellaBundle({ locale });
+  bundle.addResource(source);
+  const rendered = bundle.format("kaleidl_entry", {
+    n: bindings?.n ?? "",
+    pn: bindings?.pn ?? "",
+    parent: bindings?.parent ?? "",
+    self: bindings?.self ?? "",
+  });
+  if (rendered == null) {
+    throw new ResolutionError("catalog message renders nothing");
+  }
+  return rendered;
 }
+
 
 export function render(pattern: string, bindings: Record<string, any>): string {
   return pattern.replace(PLACEHOLDER, (token, key) => {
