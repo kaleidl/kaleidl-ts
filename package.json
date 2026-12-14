@@ -33,7 +33,9 @@
   },
   "dependencies": {
     "js-yaml": "^4.1.0",
-    "parsanol": "^1.5.36"
+    "parsanol": "^1.5.36",
+    "rhoella": "^0.3.0",
+    "rhoella-cldr": "^0.2.11"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",

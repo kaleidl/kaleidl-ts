@@ -33,6 +33,7 @@ import {
   valueFor,
   type Profile,
 } from "../src/index.js";
+import "../src/node.js";
 
 // The French ordinal: 1er, 2e, 3e … — the first position takes the
 // `-er` suffix, every other one a bare `e`.
@@ -90,49 +91,48 @@ test("a malformed select expression raises a resolution error", () => {
   const message = (pattern: string, bindings: Record<string, any> = {}) =>
     () => resolveMessage(pattern, bindings);
 
-  // Nothing matches and there is no default variant.
-  assert.throws(
-    message("{ $n -> [1] un [2] deux }", { n: "3" }),
-    (err: unknown) =>
-      err instanceof ResolutionError &&
-      err.message === "Fluent selector has no matching or default variant",
-  );
-  // The selector is not a variable.
-  assert.throws(
-    message("{ n -> [1] un }", { n: "1" }),
-    (err: unknown) =>
-      err instanceof ResolutionError &&
-      err.message === 'selector target must be a $variable: "n "',
-  );
-  // A variant without its key, and a key never closed.
-  assert.throws(
-    message("{ $n -> un }", { n: "1" }),
-    (err: unknown) =>
-      err instanceof ResolutionError &&
-      err.message === `expected '[' in Fluent selector variant near "un"`,
-  );
-  assert.throws(
-    message("{ $n -> [1 un }", { n: "1" }),
-    (err: unknown) =>
-      err instanceof ResolutionError &&
-      err.message === "unclosed '[' in Fluent selector",
-  );
+  // rhoella parses the pattern: every malformed shape — no default
+  // variant, a non-$ selector target, an unclosed key — is junk, and
+  // the catalog contract raises it as a profile parse error (MN 112
+  // "Error reporting").
+  for (const pattern of [
+    "{ $n -> [1] un [2] deux }",
+    "{ n -> [1] un }",
+    "{ $n -> un }",
+    "{ $n -> [1 un }",
+  ]) {
+    assert.throws(
+      message(pattern, { n: "1" }),
+      (err: unknown) =>
+        err instanceof ResolutionError &&
+        err.message === "catalog parse failed: malformed Fluent pattern",
+    );
+  }
 });
 
-test("an unclosed brace is literal text, not a placeable", () => {
-  assert.strictEqual(resolveMessage("5 { $n -> [1", { n: "1" }), "5 { $n -> [1");
-  assert.strictEqual(resolveMessage("1er {", { n: "1" }), "1er {");
+test("an unclosed brace is a profile parse error, not literal text", () => {
+  // rhoella's parse classifies the unclosed placeable as junk; the
+  // catalog contract raises it rather than leaking a broken pattern
+  // into a published label.
+  for (const pattern of ["5 { $n -> [1", "1er {"]) {
+    assert.throws(
+      () => resolveMessage(pattern, { n: "1" }),
+      (err: unknown) =>
+        err instanceof ResolutionError &&
+        err.message === "catalog parse failed: malformed Fluent pattern",
+    );
+  }
 });
 
-test("a catalog cycle reached through a selector stops at the nesting bound", () => {
+test("a catalog cycle reached through a selector raises a resolution error", () => {
   // The variant's message reference leads back to the selector itself:
-  // each hop is one level, and the bound ends it.
+  // the reference graph closes, and the catalog contract raises it.
   const cycle = "{ $n -> [x] {self_ref} *[other] ok }";
   assert.throws(
     () => resolveMessage(cycle, { n: "x", labels: { self_ref: cycle } }),
     (err: unknown) =>
       err instanceof ResolutionError &&
-      err.message === "catalog message nesting too deep",
+      err.message === "cyclic catalog message reference: self_ref",
   );
 });
 
