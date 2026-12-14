@@ -16,7 +16,7 @@ on:
 env:
   # TESTSUITE_REF pins the published snapshot (kaleidl/kaleidl-testsuite
   # v0.1.4, engine-verified against kaleidl-rs bdcf7b4).
-  TESTSUITE_REF: "v0.1.4"
+  TESTSUITE_REF: "v0.1.5"
 
 jobs:
   test:
