@@ -4,6 +4,21 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project does not tag releases; versions are anchored on the version-bump commits.
 
+## [0.1.18] - 2026-12-15
+
+- Changed: the Fluent catalog layer is the **rhoella engine** (the npm
+  `rhoella` package): selectors resolve exact matches first, then the
+  CLDR cardinal plural category of an integer value under the
+  catalog's `_locale` (metanorma/docs#28), then the default arm; the
+  hand-rolled tables and scanners are deleted, and the contract's
+  profile errors read rhoella's parse. `rhoella-cldr` rides along for
+  the sealed plural tables (the node entry wires it; browser hosts
+  provide a reader).
+- Changed: the catalog nesting bound counts from the entry pattern —
+  a six-message chain renders, a seventh refuses.
+- Changed: vectors at kaleidl/kaleidl-testsuite v0.1.6 (the
+  cldr-plurals-tree set); CI pins `TESTSUITE_REF` v0.1.6.
+
 ## [0.1.15] - 2026-12-13
 
 - Changed: the Fluent catalog semantics aligned with the core
