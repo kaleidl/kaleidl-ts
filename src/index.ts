@@ -278,6 +278,9 @@ function checkCatalog(
   const stack: string[] = [];
   const visit = (refs: string[]): void => {
     for (const reference of refs) {
+      if (stack.length >= 5) {
+        throw new ResolutionError("catalog message nesting too deep");
+      }
       const message = messages.get(reference);
       if (!message) {
         throw new ResolutionError(
