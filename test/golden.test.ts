@@ -57,6 +57,7 @@ const VECTOR_SETS = [
     expected: "cldr-plurals-tree-labels.json",
     labels: "cldr-plurals-labels.json",
   },
+  { profile: "mixed_join_label_style.yaml", document: "mixed-join-tree.json", expected: "mixed-join-tree-labels.json" },
 ];
 
 for (const set of VECTOR_SETS) {
