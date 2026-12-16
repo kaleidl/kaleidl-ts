@@ -9,6 +9,9 @@ This project does not tag releases; versions are anchored on the version-bump co
 - Fixed: the golden parity loop runs the newest vector sets —
   ledger-financial, i18n-sota and cldr-plurals — and `npm test`
   registers the CLDR-plurals suite (test/cldr-plurals.test.ts).
+- Added: `Labeller.hierarchical_separator` and the `%h` hierarchical-path
+  placeholder (MN 112 "Hierarchical paths") — the mixed ancestor join
+  "A 1", "A 1.1".
 
 ## [0.1.18] - 2026-12-15
 
