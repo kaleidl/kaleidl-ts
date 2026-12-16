@@ -169,7 +169,8 @@ export class Element {
 export interface Label {
   value: string;
   reference: string;
-  /** The ancestor-chain path (parents nearest-out) joined with ".". */
+  /** The ancestor-chain path (parents nearest-out), each join using the
+   *  ancestor labeller's hierarchical_separator (default "."). */
   hierarchical?: string | null;
   /** The resolved sequence value at the element's position. */
   sequenceValue?: string | null;
