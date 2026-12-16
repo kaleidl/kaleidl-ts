@@ -370,22 +370,223 @@ export function render(pattern: string, bindings: Record<string, any>): string {
   });
 }
 
-export function loadProfile(text: string): Profile {
-  const data = yaml.load(text) as any;
-  const entries = data?.instances;
-  if (!Array.isArray(entries)) {
-    throw new ParseError("profile must be a mapping with an instances list");
+const PROFILE_SCHEMA = "mn112/1";
+const PROFILE_INSTANCE_TYPES = new Set([
+  "LabelStyle",
+  "LabelContext",
+  "Labeller",
+  "LabelTemplate",
+  "NumericSequence",
+  "CharacterSequence",
+  "ContentElement",
+  "Label",
+]);
+
+function isPlainObject(value: unknown): value is Record<string, any> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+/**
+ * MN 112 "Validation": a YAML realization may not use aliases.
+ * js-yaml resolves aliases while parsing, so the raw source is checked
+ * first: an alias (`*name`) is a node token at a node-start position,
+ * outside quoted scalars, comments and block scalars.
+ */
+function rejectYamlAliases(source: string): void {
+  let inSingle = false;
+  let inDouble = false;
+  let blockParentIndent: number | null = null;
+  for (const line of source.split("\n")) {
+    const trimmed = line.replace(/^ +/, "");
+    const indent = line.length - trimmed.length;
+    if (blockParentIndent !== null) {
+      if (trimmed.replace(/\r$/, "").trim() === "" || indent > blockParentIndent) continue;
+      blockParentIndent = null;
+    }
+    let prevSig: string | null = null;
+    let prevWasSpace = true;
+    for (let i = 0; i < line.length; i += 1) {
+      const c = line[i];
+      if (inSingle) {
+        if (c === "'") {
+          if (line[i + 1] === "'") i += 1;
+          else inSingle = false;
+        }
+        prevSig = "x";
+        prevWasSpace = /\s/.test(c);
+        continue;
+      }
+      if (inDouble) {
+        if (c === "\\") i += 1;
+        else if (c === '"') inDouble = false;
+        prevSig = "x";
+        prevWasSpace = /\s/.test(c);
+        continue;
+      }
+      if (c === "#" && prevWasSpace) break;
+      if (c === "'") {
+        inSingle = true;
+        prevSig = "x";
+        prevWasSpace = false;
+        continue;
+      }
+      if (c === '"') {
+        inDouble = true;
+        prevSig = "x";
+        prevWasSpace = false;
+        continue;
+      }
+      if (c === "*") {
+        const next = line[i + 1] ?? "";
+        const nextIsName = /[A-Za-z0-9_-]/.test(next);
+        const nodeStart =
+          prevSig === null ||
+          [":", "-", "[", "{", ",", "?"].includes(prevSig);
+        if (nextIsName && nodeStart) {
+          throw new ParseError("aliases are not allowed in a realization");
+        }
+      }
+      if ((c === "|" || c === ">") && prevSig === ":") {
+        blockParentIndent = indent;
+        break;
+      }
+      if (/\s/.test(c)) {
+        prevWasSpace = true;
+      } else {
+        prevSig = c;
+        prevWasSpace = false;
+      }
+    }
   }
+}
+
+function collectProfileRefs(value: unknown, instanceName: string, refs: string[]): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectProfileRefs(item, instanceName, refs);
+    return;
+  }
+  if (!isPlainObject(value)) return;
+  if (Object.prototype.hasOwnProperty.call(value, "ref")) {
+    if (Object.keys(value).length !== 1) {
+      throw new ParseError(
+        `instance ${JSON.stringify(instanceName)} has a ref mapping with keys other than \`ref\``,
+      );
+    }
+    const ref = value.ref;
+    if (typeof ref !== "string" || ref === "") {
+      throw new ParseError(
+        `instance ${JSON.stringify(instanceName)} has a ref mapping whose value is not a string`,
+      );
+    }
+    refs.push(ref);
+    return;
+  }
+  for (const item of Object.values(value)) collectProfileRefs(item, instanceName, refs);
+}
+
+/**
+ * MN 112 "Validation" over the instance list of a realization: unique
+ * names, known model types, well-formed `{ref:}` mappings, and
+ * references resolving to a declared instance or a built-in sequence.
+ */
+export function validateProfileEntries(
+  entries: { name: string; type: string; properties: Record<string, any> }[],
+): void {
+  const seen = new Set<string>();
+  const repeated: string[] = [];
+  for (const entry of entries) {
+    if (seen.has(entry.name) && !repeated.includes(entry.name)) repeated.push(entry.name);
+    seen.add(entry.name);
+  }
+  if (repeated.length) {
+    throw new ParseError(`duplicate instance name in profile: ${repeated.join(", ")}`);
+  }
+  for (const entry of entries) {
+    if (!PROFILE_INSTANCE_TYPES.has(entry.type)) {
+      throw new ParseError(
+        `instance ${JSON.stringify(entry.name)} realizes unknown model ${JSON.stringify(entry.type)}`,
+      );
+    }
+  }
+  const declared = new Set(entries.map((entry) => entry.name));
+  for (const entry of entries) {
+    const refs: string[] = [];
+    collectProfileRefs(entry.properties, entry.name, refs);
+    for (const ref of refs) {
+      if (
+        declared.has(ref) ||
+        Object.prototype.hasOwnProperty.call(BUILTIN_SEQUENCE_SPECS, ref)
+      ) {
+        continue;
+      }
+      throw new ResolutionError(
+        `instance ${JSON.stringify(entry.name)} references undefined instance ${JSON.stringify(ref)}`,
+      );
+    }
+  }
+}
+
+export function loadProfile(text: string): Profile {
+  rejectYamlAliases(text);
+  let data: any;
+  try {
+    data = yaml.load(text);
+  } catch (err: any) {
+    throw new ParseError(`YAML profile parse failed: ${err?.message ?? String(err)}`);
+  }
+  if (!isPlainObject(data)) {
+    throw new ParseError(
+      "a YAML realization is a mapping with exactly the keys `schema` and `instances`",
+    );
+  }
+  const topKeys = Object.keys(data).sort();
+  if (topKeys.length !== 2 || topKeys[0] !== "instances" || topKeys[1] !== "schema") {
+    throw new ParseError(
+      "a YAML realization is a mapping with exactly the keys `schema` and `instances`",
+    );
+  }
+  if (data.schema !== PROFILE_SCHEMA) {
+    throw new ParseError(
+      `unsupported schema ${JSON.stringify(data.schema)}; expected ${JSON.stringify(PROFILE_SCHEMA)}`,
+    );
+  }
+  if (!Array.isArray(data.instances)) {
+    throw new ParseError("`instances` must be a sequence");
+  }
+  const entries = data.instances.map((raw: any) => {
+    if (!isPlainObject(raw)) {
+      throw new ParseError(
+        "each instance mapping has exactly the keys `name`, `type` and `properties`",
+      );
+    }
+    const keys = Object.keys(raw).sort();
+    if (
+      keys.length !== 3 ||
+      keys[0] !== "name" ||
+      keys[1] !== "properties" ||
+      keys[2] !== "type"
+    ) {
+      throw new ParseError(
+        "each instance mapping has exactly the keys `name`, `type` and `properties`",
+      );
+    }
+    if (typeof raw.name !== "string" || raw.name === "") {
+      throw new ParseError("instance name must be a non-empty string");
+    }
+    if (typeof raw.type !== "string" || raw.type === "") {
+      throw new ParseError(`instance needs name and type: ${JSON.stringify(raw.name)}`);
+    }
+    const properties =
+      raw.properties === null || raw.properties === undefined ? {} : raw.properties;
+    if (!isPlainObject(properties)) {
+      throw new ParseError(`instance ${JSON.stringify(raw.name)} properties must be a mapping`);
+    }
+    return { name: raw.name, type: raw.type, properties };
+  });
+  validateProfileEntries(entries);
   const instances: Record<string, Instance> = {};
   for (const entry of entries) {
-    if (!entry.name || !entry.type) {
-      throw new ParseError(`instance needs name and type: ${JSON.stringify(entry)}`);
-    }
-    instances[entry.name] = {
-      name: entry.name,
-      type: entry.type,
-      properties: entry.properties ?? {},
-    };
+    instances[entry.name] = entry;
   }
   return new Profile(instances);
 }
