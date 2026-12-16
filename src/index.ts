@@ -224,7 +224,7 @@ export function refs(instance: Instance, key: string): string[] {
   return list.map((v: any) => (typeof v === "object" ? v.ref : String(v)));
 }
 
-const PLACEHOLDER = /%pn|%parent|%self|%n|\{([A-Za-z][A-Za-z0-9_]*)\}/g;
+const PLACEHOLDER = /%pn|%parent|%self|%h|%n|\{([A-Za-z][A-Za-z0-9_]*)\}/g;
 
 
 // Label catalog values are Fluent message patterns (metanorma/
@@ -342,7 +342,7 @@ export function resolveMessage(value: string, bindings: Record<string, any>): st
 export function render(pattern: string, bindings: Record<string, any>): string {
   return pattern.replace(PLACEHOLDER, (token, key) => {
     if (
-      token === "%n" || token === "%pn" ||
+      token === "%n" || token === "%pn" || token === "%h" ||
       token === "%parent" || token === "%self"
     ) {
       const value = bindings[token.slice(1)];
@@ -1116,10 +1116,14 @@ function selectTemplate(templates: Instance[], total: number): Instance | null {
   return templates.find((t) => !t.properties?.condition) ?? templates[0] ?? null;
 }
 
-function joinHierarchical(parentHier: string | null, raw: string | null): string | null {
+function joinHierarchical(
+  parentHier: string | null,
+  raw: string | null,
+  separator = ".",
+): string | null {
   if (parentHier && raw === null) return parentHier;
   if (parentHier === null) return raw;
-  return `${parentHier}.${raw}`;
+  return `${parentHier}${separator}${raw}`;
 }
 
 export class Engine {
@@ -1215,6 +1219,13 @@ export class Engine {
   ): Entry {
     const parent = this.findParentEntry(labeller, ancestors);
     const parentHier = parent ? parent.hierarchical : null;
+    // MN 112 Labeller#hierarchical_separator: the separator written
+    // after the parent entry's labeller value in the hierarchical path
+    // (default "."). A lettered-part labeller declares " ".
+    const sepValue = parent
+      ? parent.labeller.properties?.hierarchical_separator
+      : undefined;
+    const hierarchicalSeparator = sepValue == null ? "." : String(sepValue);
     // An element with an explicit number uses it verbatim as the
     // sequence value and takes no sequence position; an all-digit
     // number still moves the counter (Engine#take_explicit).
@@ -1240,7 +1251,7 @@ export class Engine {
       rawValue: raw,
       parentHier,
       parentEntry: parent,
-      hierarchical: joinHierarchical(parentHier, raw),
+      hierarchical: joinHierarchical(parentHier, raw, hierarchicalSeparator),
       local: null,
       global: null,
     };
@@ -1356,6 +1367,7 @@ export class Engine {
       const bindings: Record<string, any> = {
         n: entry.rawValue,
         pn: entry.parentHier,
+        h: entry.hierarchical,
         parent: entry.carrierEntry ? entry.carrierEntry.global : null,
         labels: this.labelsInput,
         pattern: localTemplate.properties?.pattern,
