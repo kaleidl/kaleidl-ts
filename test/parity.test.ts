@@ -60,6 +60,7 @@ function labelMap(profile: Profile, tree: Element): Record<string, any> {
 function conditionalProfile(conditionType: string, threshold: number): Profile {
   return loadProfileText(
     [
+      "schema: mn112/1",
       "instances:",
       "- name: CondTemplate",
       "  type: LabelTemplate",
@@ -127,6 +128,7 @@ test("element_count_gt / eq / lt threshold semantics match the gem", () => {
 test("the first condition that holds wins when conditions overlap", () => {
   const profile = loadProfileText(
     [
+      "schema: mn112/1",
       "instances:",
       "- name: GtTemplate",
       "  type: LabelTemplate",

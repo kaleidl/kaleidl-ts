@@ -11,7 +11,7 @@
  * when its seal changes — never hand-edit it here.
  */
 import { LML_ARTIFACT } from "./lml-artifact.js";
-import { Profile, type Instance } from "./index.js";
+import { ParseError, Profile, validateProfileEntries, type Instance } from "./index.js";
 
 export { LML_ARTIFACT } from "./lml-artifact.js";
 export const LML_ARTIFACT_CHECKSUM = "sha256:2be6267c036caef844bb7abb7dd4f3d38613a9126647a1eb8c4b8cca4cfe2d4e";
@@ -59,23 +59,26 @@ function mapValue(node: ValueNode): any {
 
 /** Map a parsanol `lml` parse tree to the Profile the engine consumes. */
 export function profileFromLmlTree(tree: any): Profile {
-  const instances: Record<string, Instance> = {};
+  const entries: { name: string; type: string; properties: Record<string, any> }[] = [];
   for (const node of items(tree)) {
     const inst = node?.instance;
-    if (!inst) throw new Error("LML parse tree: expected an instance node");
+    if (!inst) throw new ParseError("LML parse tree: expected an instance node");
     // The quoted-name header form (Type "Name") captures the name with
     // its quotes; normalize to the bare identifier.
     const rawName = inst.name?.value ?? "";
     const name = rawName.startsWith('"') ? unquote(rawName) : rawName;
     const type = inst.type?.value;
-    if (!name || !type) throw new Error("LML parse tree: instance needs name and type");
+    if (!name || !type) throw new ParseError("LML parse tree: instance needs name and type");
     const properties: Record<string, any> = {};
     for (const entry of items(inst.block)) {
       const attr = entry?.attr;
       if (!attr) continue;
       properties[attr.key.value] = mapValue(attr as ValueNode);
     }
-    instances[name] = { name, type, properties };
+    entries.push({ name, type, properties });
   }
+  validateProfileEntries(entries);
+  const instances: Record<string, Instance> = {};
+  for (const entry of entries) instances[entry.name] = entry;
   return new Profile(instances);
 }
