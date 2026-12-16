@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project does not tag releases; versions are anchored on the version-bump commits.
 
+## [Unreleased]
+
+- Fixed: the golden parity loop runs the newest vector sets —
+  ledger-financial, i18n-sota and cldr-plurals — and `npm test`
+  registers the CLDR-plurals suite (test/cldr-plurals.test.ts).
+
 ## [0.1.18] - 2026-12-15
 
 - Changed: the Fluent catalog layer is the **rhoella engine** (the npm

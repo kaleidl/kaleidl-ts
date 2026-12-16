@@ -3,6 +3,8 @@ import assert from "node:assert";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Engine, loadProfile, Element } from "../src/index.js";
+// Wires the rhoella-cldr plural tables for the CLDR vector below.
+import "../src/node.js";
 
 const VECTORS = path.resolve(import.meta.dirname ?? ".", "..", "vectors");
 
@@ -42,6 +44,19 @@ const VECTOR_SETS = [
   { profile: "gb_2020_label_style.yaml", document: "gb-terms-tree.json", expected: "gb-terms-tree-labels.json" },
   { profile: "jis_2019_label_style.yaml", document: "jis-tree.json", expected: "jis-tree-labels.json" },
   { profile: "numerals_2_label_style.yaml", document: "numerals-2-tree.json", expected: "numerals-2-tree-labels.json" },
+  { profile: "chinese_ledger_financial_label_style.yaml", document: "ledger-financial-tree.json", expected: "ledger-financial-tree-labels.json" },
+  {
+    profile: "i18n_sota_label_style.yaml",
+    document: "i18n-sota-tree.json",
+    expected: "i18n-sota-tree-labels.json",
+    labels: "i18n-sota-labels.json",
+  },
+  {
+    profile: "cldr_plurals_label_style.yaml",
+    document: "cldr-plurals-tree.json",
+    expected: "cldr-plurals-tree-labels.json",
+    labels: "cldr-plurals-labels.json",
+  },
 ];
 
 for (const set of VECTOR_SETS) {
