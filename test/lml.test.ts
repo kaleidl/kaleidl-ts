@@ -84,3 +84,20 @@ test("single-instance and single-item LML documents map through the flattening l
     .labels;
   assert.deepStrictEqual(labels.get("c1")?.value, "Clause 1");
 });
+
+test("body isa statements load the same instance type as the header form", async () => {
+  const { loadLml } = await import("../src/node.js");
+
+  const header = await loadLml('instance Doc < LabelContext {\n  name = "document"\n}');
+  const quoted = await loadLml('instance "Doc" {\n  isa LabelContext;\n  name = "document"\n}');
+  const bare = await loadLml('instance Doc {\n  isa LabelContext\n  name = "document"\n}');
+  for (const profile of [header, quoted, bare]) {
+    assert.equal(profile.instances.Doc.type, "LabelContext");
+    assert.deepStrictEqual(profile.instances.Doc.properties, { name: "document" });
+  }
+
+  await assert.rejects(
+    loadLml('instance "Doc" {\n  name = "document"\n}'),
+    /instance needs name and type/,
+  );
+});
