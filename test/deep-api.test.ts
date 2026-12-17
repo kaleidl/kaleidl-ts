@@ -27,7 +27,7 @@ import {
   loadProfile,
   lookupSequence,
   valueFor,
-  type Profile,
+  Profile,
   type Result,
 } from "../src/index.js";
 
@@ -202,6 +202,22 @@ test("Profile named tables list exactly the typed instances", () => {
   for (const name of profile.templateNames) {
     assert.strictEqual(profile.template(name)?.type, "LabelTemplate");
   }
+});
+
+test("Profile.style, element and label tables match the gem", () => {
+  const profile = loadVectorProfile("iso_iec_label_style.yaml");
+  assert.strictEqual(profile.style?.name, "ISOIECLabelStyle");
+  assert.strictEqual(profile.style?.type, "LabelStyle");
+  const withModels = new Profile({
+    S: { name: "S", type: "LabelStyle", properties: {} },
+    CE: { name: "CE", type: "ContentElement", properties: {} },
+    L: { name: "L", type: "Label", properties: {} },
+  });
+  assert.strictEqual(withModels.style?.name, "S");
+  assert.strictEqual(withModels.element("CE")?.name, "CE");
+  assert.strictEqual(withModels.label("L")?.name, "L");
+  assert.strictEqual(withModels.element("S"), null);
+  assert.strictEqual(withModels.label("CE"), null);
 });
 
 test("valueFor reproduces the sequences-tree expected values", () => {

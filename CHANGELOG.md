@@ -12,6 +12,9 @@ This project does not tag releases; versions are anchored on the version-bump co
 - Added: `Labeller.hierarchical_separator` and the `%h` hierarchical-path
   placeholder (MN 112 "Hierarchical paths") — the mixed ancestor join
   "A 1", "A 1.1".
+- Added: `Profile.style`, `Profile.element` and `Profile.label` typed
+  lookups (the gem's Profile tables over LabelStyle, ContentElement and
+  Label instances).
 - Added: `loadProfile` and `profileFromLmlTree` enforce the MN 112
   "Validation" rejection list — wrong schema or missing/extra keys,
   duplicate instance names, unknown model types, malformed or
