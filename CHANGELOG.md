@@ -6,6 +6,10 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+- Added: the sealed LML grammar artifact and mapper accept the
+  lutaml-lml `isa Type;` body statement form alongside the MN 112
+  headers (quoted or bare names; a header `< Type` takes precedence, the
+  last `isa` wins).
 - Fixed: the golden parity loop runs the newest vector sets —
   ledger-financial, i18n-sota and cldr-plurals — and `npm test`
   registers the CLDR-plurals suite (test/cldr-plurals.test.ts).
