@@ -117,6 +117,7 @@ test("the full Label surface matches the Ruby reference walk of the golden tree"
     assert.strictEqual(label.sequenceValue, sequenceValue, `${id}.sequenceValue`);
     assert.strictEqual(label.position, position, `${id}.position`);
     assert.strictEqual(label.labellerId, labellerId, `${id}.labellerId`);
+    assert.strictEqual(label.contentElement, id, `${id}.contentElement`);
   }
 });
 

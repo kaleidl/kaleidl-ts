@@ -19,6 +19,8 @@ This project does not tag releases; versions are anchored on the version-bump co
   labeller-context validation at construction, plus `contextName`,
   `contextsWithParent`, `contextsNamed`, `lookupSequence`, `sequenceValue`,
   `descendantLabeller` and `parentLabellerName`.
+- Added: `Label.contentElement` carries the id of the labeled element
+  (the gem's `content_element`), beside the Result identity lookup.
 - Added: `loadProfile` and `profileFromLmlTree` enforce the MN 112
   "Validation" rejection list — wrong schema or missing/extra keys,
   duplicate instance names, unknown model types, malformed or
