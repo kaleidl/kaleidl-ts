@@ -152,13 +152,22 @@ export class Element {
    */
   number?: string | null;
 
-  constructor(init?: Partial<Element>) {
+  constructor(init?: Partial<Element> & { labelContext?: string | null }) {
     this.type = init?.type ?? "";
     this.id = init?.id ?? "";
-    this.context = init?.context ?? null;
+    this.context = init?.context ?? init?.labelContext ?? null;
     this.children = init?.children ?? [];
     this.definition = init?.definition ?? null;
     this.number = init?.number ?? null;
+  }
+
+  /** The gem's `label_context` name for the declared association. */
+  get labelContext(): string | null | undefined {
+    return this.context;
+  }
+
+  set labelContext(value: string | null | undefined) {
+    this.context = value;
   }
 
   // ContentElement#add_child: appends the child and returns it.
@@ -1433,7 +1442,7 @@ function joinHierarchical(
 
 export class Engine {
   labels = new Map<string, Label>();
-  private resolved: Resolver;
+  readonly resolved: Resolver;
   private labelsInput: Record<string, string>;
   private plan: Entry[] = [];
   /// The last position taken per counter key (an all-digit explicit
@@ -1444,8 +1453,8 @@ export class Engine {
   private counts = new Map<string, number>();
   private _result = new Result();
 
-  constructor(profile: Profile, labels?: Record<string, string>) {
-    this.resolved = new Resolver(profile);
+  constructor(profile: Profile | Resolver, labels?: Record<string, string>) {
+    this.resolved = profile instanceof Resolver ? profile : new Resolver(profile);
     this.labelsInput = labels ?? {};
   }
 
