@@ -15,6 +15,10 @@ This project does not tag releases; versions are anchored on the version-bump co
 - Added: `Profile.style`, `Profile.element` and `Profile.label` typed
   lookups (the gem's Profile tables over LabelStyle, ContentElement and
   Label instances).
+- Added: `Resolver` parity with the gem — LabelStyle reference and
+  labeller-context validation at construction, plus `contextName`,
+  `contextsWithParent`, `contextsNamed`, `lookupSequence`, `sequenceValue`,
+  `descendantLabeller` and `parentLabellerName`.
 - Added: `loadProfile` and `profileFromLmlTree` enforce the MN 112
   "Validation" rejection list — wrong schema or missing/extra keys,
   duplicate instance names, unknown model types, malformed or

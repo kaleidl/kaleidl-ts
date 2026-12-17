@@ -1180,11 +1180,48 @@ export class Resolver {
 
   constructor(profile: Profile) {
     this.profile = profile;
+    const style = profile.style;
+    if (style) {
+      const missing: string[] = [];
+      for (const reference of refs(style, "labellers")) {
+        const identifier = reference.startsWith("id:")
+          ? reference.slice(3)
+          : reference;
+        if (!profile.labellerById(identifier) && !profile.labeller(reference)) {
+          missing.push(reference);
+        }
+      }
+      for (const reference of refs(style, "contexts")) {
+        if (!profile.context(reference)) missing.push(reference);
+      }
+      for (const reference of refs(style, "templates")) {
+        if (!profile.template(reference)) missing.push(reference);
+      }
+      for (const reference of refs(style, "sequences")) {
+        if (!profile.sequence(reference) && !lookupSequence(reference)) {
+          missing.push(reference);
+        }
+      }
+      if (missing.length) {
+        const styleName =
+          typeof style.properties?.name === "string"
+            ? style.properties.name
+            : style.name;
+        throw new ResolutionError(
+          `label style ${JSON.stringify(styleName)} references undefined instances: ${missing.join(", ")}`,
+        );
+      }
+    }
     for (const inst of Object.values(profile.instances)) {
       if (inst.type !== "Labeller") continue;
       const context = ref(inst, "context");
       if (!context) {
         throw new ResolutionError(`labeller ${inst.name} declares no context`);
+      }
+      if (!profile.context(context)) {
+        throw new ResolutionError(
+          `labeller ${inst.name} references undefined context ${JSON.stringify(context)}`,
+        );
       }
       this.nameOf.set(inst, inst.name);
       if (!this.labellersByContext.has(context)) {
@@ -1193,6 +1230,52 @@ export class Resolver {
       this.labellersByContext
         .get(context)!.set(inst.properties?.type, inst);
     }
+  }
+
+  contextName(instanceName: string): string | null {
+    const context = this.profile.context(instanceName);
+    if (!context) return null;
+    const name = context.properties?.name;
+    return name == null ? null : String(name);
+  }
+
+  contextsWithParent(instanceName: string): string[] {
+    return this.profile.contextNames.filter((name) => {
+      const context = this.profile.context(name);
+      return context != null && ref(context, "parent") === instanceName;
+    });
+  }
+
+  contextsNamed(elementType: string): string[] {
+    return this.profile.contextNames.filter(
+      (name) => this.contextName(name) === elementType,
+    );
+  }
+
+  lookupSequence(name: string): Instance | null {
+    return this.profile.sequence(name) ?? DEFAULT_SEQUENCES[name] ?? null;
+  }
+
+  sequenceValue(sequenceName: string, position: number): string | null {
+    if (!sequenceName) return null;
+    const sequence = this.lookupSequence(sequenceName);
+    if (!sequence) {
+      throw new ResolutionError(
+        `undefined sequence: ${JSON.stringify(sequenceName)}`,
+      );
+    }
+    return valueFor(sequence, position, (name) => this.lookupSequence(name));
+  }
+
+  descendantLabeller(ancestorName: string, labellerName: string): boolean {
+    return (
+      labellerName !== ancestorName &&
+      this.ancestorChain(labellerName).includes(ancestorName)
+    );
+  }
+
+  parentLabellerName(labeller: Instance): string | null {
+    return ref(labeller, "parent") || null;
   }
 
   labellerForContext(context: string, elementType: string): Instance | null {

@@ -25,6 +25,7 @@ import {
   Element,
   Engine,
   loadProfile,
+  Resolver,
   lookupSequence,
   valueFor,
   Profile,
@@ -218,6 +219,56 @@ test("Profile.style, element and label tables match the gem", () => {
   assert.strictEqual(withModels.label("L")?.name, "L");
   assert.strictEqual(withModels.element("S"), null);
   assert.strictEqual(withModels.label("CE"), null);
+});
+
+test("Resolver validates LabelStyle references and exposes the gem accessors", () => {
+  const missing = new Profile({
+    S: {
+      name: "S",
+      type: "LabelStyle",
+      properties: { name: "S", labellers: ["id:nope"] },
+    },
+    DocumentContext: {
+      name: "DocumentContext",
+      type: "LabelContext",
+      properties: { name: "document" },
+    },
+  });
+  assert.throws(
+    () => new Resolver(missing),
+    /references undefined instances: id:nope/,
+  );
+  const badContext = new Profile({
+    L: {
+      name: "L",
+      type: "Labeller",
+      properties: { id: "l", context: { ref: "NoSuch" }, type: "clause" },
+    },
+  });
+  assert.throws(() => new Resolver(badContext), /references undefined context/);
+
+  const resolver = new Resolver(loadVectorProfile("iso_iec_label_style.yaml"));
+  assert.strictEqual(resolver.contextName("ClauseContext"), "clause");
+  assert.ok(resolver.contextsWithParent("ClauseContext").includes("SubclauseContext"));
+  assert.ok(resolver.contextsNamed("clause").includes("ClauseContext"));
+  assert.strictEqual(
+    resolver.lookupSequence("DecimalNumericSequence")?.name,
+    "DecimalNumericSequence",
+  );
+  assert.strictEqual(resolver.sequenceValue("DecimalNumericSequence", 2), "2");
+  assert.strictEqual(resolver.sequenceValue("", 2), null);
+  assert.throws(() => resolver.sequenceValue("NoSuchSequence", 1), /undefined sequence/);
+  assert.strictEqual(
+    resolver.descendantLabeller("ClauseLabeller", "SubclauseLabeller"),
+    true,
+  );
+  assert.strictEqual(
+    resolver.descendantLabeller("SubclauseLabeller", "ClauseLabeller"),
+    false,
+  );
+  const subclause = resolver.profile.labeller("SubclauseLabeller");
+  assert.ok(subclause);
+  assert.strictEqual(resolver.parentLabellerName(subclause!), "ClauseLabeller");
 });
 
 test("valueFor reproduces the sequences-tree expected values", () => {
