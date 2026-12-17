@@ -79,6 +79,17 @@ test("a variant pattern holds placeables, references and selectors of its own", 
   assert.strictEqual(resolveMessage(`Article ${FR_ORDINAL}`, { n: "4" }), "Article 4e");
 });
 
+test("a referenced message keeps the catalog locale for its plural selectors", () => {
+  // The selector lives in a message the entry reaches through a
+  // reference: the bundle locale must survive the reference.
+  const labels: Record<string, string> = {
+    _locale: "ru",
+    subclause_term: "{ $n -> [one] Punkt [few] Punkte *[many] Punkten }",
+    subclause: "{subclause_term} { $n }",
+  };
+  assert.strictEqual(resolveMessage("{subclause}", { n: "2", labels }), "Punkte 2");
+});
+
 test("an unbound variable selects on the empty string", () => {
   // No `n` bound: neither `[1]` nor `[2]` matches, so the default is
   // taken and its own `{ $n }` renders empty.

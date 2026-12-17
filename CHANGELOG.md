@@ -6,6 +6,9 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+- Fixed: a catalog message reference keeps the bundle locale, so a plural
+  selector inside a referenced message resolves through the catalog's
+  `_locale` (rhoella updated to 0.3.40).
 - Added: the sealed LML grammar artifact and mapper accept the
   lutaml-lml `isa Type;` body statement form alongside the MN 112
   headers (quoted or bare names; a header `< Type` takes precedence, the
