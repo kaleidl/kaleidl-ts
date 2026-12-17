@@ -78,6 +78,24 @@ export class Profile {
       : null;
   }
 
+  /** The profile's LabelStyle instance (the gem's Profile#style). */
+  get style(): Instance | null {
+    for (const instance of Object.values(this.instances)) {
+      if (instance.type === "LabelStyle") return instance;
+    }
+    return null;
+  }
+
+  /** A ContentElement instance by name (the gem's Profile#element). */
+  element(name: string): Instance | null {
+    return this.typed(name, "ContentElement");
+  }
+
+  /** A Label instance by name (the gem's Profile#label). */
+  label(name: string): Instance | null {
+    return this.typed(name, "Label");
+  }
+
   get labellerNames(): string[] {
     return this.namesOfType("Labeller");
   }
