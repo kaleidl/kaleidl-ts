@@ -198,6 +198,8 @@ export interface Label {
   position?: number;
   /** The model id of the labeller that produced this label. */
   labellerId?: string | null;
+  /** The id of the labeled content element (the gem's content_element). */
+  contentElement?: string | null;
 }
 
 // Error taxonomy mirroring Kaleidl::Error and its subclasses
@@ -1697,6 +1699,7 @@ export class Engine {
         // An explicit-numbered element takes no sequence position.
         position: entry.position ?? undefined,
         labellerId: ref(labeller, "id") || null,
+        contentElement: entry.element.id || null,
       };
       this._result.add(label, entry.element);
       if (entry.element.id) {
