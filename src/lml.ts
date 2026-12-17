@@ -5,7 +5,7 @@
  * platform I/O; runtimes (node.ts, the websites) own the wasm glue.
  *
  * Provenance: parsanol/grammars grammars/lml.parg, artifact
- * sha256:2be6267c036caef844bb7abb7dd4f3d38613a9126647a1eb8c4b8cca4cfe2d4e,
+ * sha256:f393f86ee9962f2003d977998e49f38fbf42a6ead19712b0cf979c25fd1333a4,
  * compiled with parsanol 1.5.26. The registry's corpus freezes the
  * kaleidl golden fixtures. Re-vendor the artifact from parsanol/grammars
  * when its seal changes — never hand-edit it here.
@@ -14,7 +14,7 @@ import { LML_ARTIFACT } from "./lml-artifact.js";
 import { ParseError, Profile, validateProfileEntries, type Instance } from "./index.js";
 
 export { LML_ARTIFACT } from "./lml-artifact.js";
-export const LML_ARTIFACT_CHECKSUM = "sha256:2be6267c036caef844bb7abb7dd4f3d38613a9126647a1eb8c4b8cca4cfe2d4e";
+export const LML_ARTIFACT_CHECKSUM = "sha256:f393f86ee9962f2003d977998e49f38fbf42a6ead19712b0cf979c25fd1333a4";
 
 type Span = { value: string };
 type ValueNode =
@@ -67,14 +67,20 @@ export function profileFromLmlTree(tree: any): Profile {
     // its quotes; normalize to the bare identifier.
     const rawName = inst.name?.value ?? "";
     const name = rawName.startsWith('"') ? unquote(rawName) : rawName;
-    const type = inst.type?.value;
-    if (!name || !type) throw new ParseError("LML parse tree: instance needs name and type");
     const properties: Record<string, any> = {};
+    let isaType: string | undefined;
     for (const entry of items(inst.block)) {
+      const isa = entry?.isa;
+      if (isa) {
+        isaType = isa.type?.value;
+        continue;
+      }
       const attr = entry?.attr;
       if (!attr) continue;
       properties[attr.key.value] = mapValue(attr as ValueNode);
     }
+    const type = inst.type?.value ?? isaType;
+    if (!name || !type) throw new ParseError("LML parse tree: instance needs name and type");
     entries.push({ name, type, properties });
   }
   validateProfileEntries(entries);
