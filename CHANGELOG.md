@@ -21,6 +21,9 @@ This project does not tag releases; versions are anchored on the version-bump co
   `descendantLabeller` and `parentLabellerName`.
 - Added: `Label.contentElement` carries the id of the labeled element
   (the gem's `content_element`), beside the Result identity lookup.
+- Added: `Engine` accepts a `Profile` or an existing `Resolver` and
+  exposes `engine.resolved`; `Element.labelContext` aliases `context`
+  (constructor init too).
 - Added: `loadProfile` and `profileFromLmlTree` enforce the MN 112
   "Validation" rejection list — wrong schema or missing/extra keys,
   duplicate instance names, unknown model types, malformed or

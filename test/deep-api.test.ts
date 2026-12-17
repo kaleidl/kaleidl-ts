@@ -395,3 +395,19 @@ test("Element: addChild returns the child and iteration walks depth-first", () =
       "tab_a1", "annex_b"],
   );
 });
+
+test("Engine accepts a Resolver and Element.labelContext aliases context", () => {
+  const profile = loadVectorProfile("iso_iec_label_style.yaml");
+  const resolver = new Resolver(profile);
+  const engine = new Engine(resolver);
+  assert.strictEqual(engine.resolved, resolver);
+  const element = new Element({
+    type: "clause",
+    id: "c1",
+    labelContext: "ClauseContext",
+  });
+  assert.strictEqual(element.context, "ClauseContext");
+  assert.strictEqual(element.labelContext, "ClauseContext");
+  element.labelContext = null;
+  assert.strictEqual(element.context, null);
+});
