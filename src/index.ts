@@ -23,6 +23,7 @@
  * iteration).
  */
 import * as yaml from "js-yaml";
+import { BUILTINS_DATA } from "./builtins-data.js";
 
 export interface Instance {
   name: string;
@@ -218,28 +219,15 @@ export class KaleidlError extends Error {}
 export class ParseError extends KaleidlError {}
 export class ResolutionError extends KaleidlError {}
 
-export const LABEL_VOCABULARY: Record<string, string> = {
-  clause: "Clause",
-  subclause: "Clause",
-  annex: "Annex",
-  appendix: "Appendix",
-  section: "Section",
-  figure: "Figure",
-  table: "Table",
-  formula: "Formula",
-  inequality: "Inequality",
-  note: "NOTE",
-  note_xref: "NOTE",
-  note_to_entry: "Note { $n } to entry",
-  note_to_entry_xref: "{ $parent }, Note { $n } to entry",
-  example: "EXAMPLE",
-  example_xref: "EXAMPLE",
-  termexample: "EXAMPLE",
-  list: "List",
-  introduction: "Introduction",
-  norm_annex: "normative",
-  inform_annex: "informative",
+const BUILTINS = BUILTINS_DATA as {
+  profile_schema: string;
+  profile_instance_types: string[];
+  formats: Record<string, any>;
+  sequences: Record<string, { type: string; properties: Record<string, any> }>;
+  label_vocabulary: Record<string, string>;
 };
+
+export const LABEL_VOCABULARY: Record<string, string> = BUILTINS.label_vocabulary;
 
 export function ref(instance: Instance, key: string): string {
   const value = instance.properties?.[key];
@@ -399,18 +387,6 @@ export function render(pattern: string, bindings: Record<string, any>): string {
   });
 }
 
-const PROFILE_SCHEMA = "mn112/1";
-const PROFILE_INSTANCE_TYPES = new Set([
-  "LabelStyle",
-  "LabelContext",
-  "Labeller",
-  "LabelTemplate",
-  "NumericSequence",
-  "CharacterSequence",
-  "ContentElement",
-  "Label",
-]);
-
 function isPlainObject(value: unknown): value is Record<string, any> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
@@ -531,7 +507,7 @@ export function validateProfileEntries(
     throw new ParseError(`duplicate instance name in profile: ${repeated.join(", ")}`);
   }
   for (const entry of entries) {
-    if (!PROFILE_INSTANCE_TYPES.has(entry.type)) {
+    if (!BUILTINS.profile_instance_types.includes(entry.type)) {
       throw new ParseError(
         `instance ${JSON.stringify(entry.name)} realizes unknown model ${JSON.stringify(entry.type)}`,
       );
@@ -574,9 +550,9 @@ export function loadProfile(text: string): Profile {
       "a YAML realization is a mapping with exactly the keys `schema` and `instances`",
     );
   }
-  if (data.schema !== PROFILE_SCHEMA) {
+  if (data.schema !== BUILTINS.profile_schema) {
     throw new ParseError(
-      `unsupported schema ${JSON.stringify(data.schema)}; expected ${JSON.stringify(PROFILE_SCHEMA)}`,
+      `unsupported schema ${JSON.stringify(data.schema)}; expected ${JSON.stringify(BUILTINS.profile_schema)}`,
     );
   }
   if (!Array.isArray(data.instances)) {
@@ -622,241 +598,12 @@ export function loadProfile(text: string): Profile {
 
 export class SequenceExhaustedError extends KaleidlError {}
 
-const CYRILLIC_UPPER = [
-  "А", "Б", "В", "Г", "Д", "Е", "Ж", "З", "И", "Й", "К", "Л", "М", "Н",
-  "О", "П", "Р", "С", "Т", "У", "Ф", "Х", "Ц", "Ч", "Ш", "Щ", "Ъ", "Ы",
-  "Ь", "Э", "Ю", "Я",
-];
-const CYRILLIC_LOWER = CYRILLIC_UPPER.map((c) => c.toLowerCase());
-const GREEK_UPPER = [
-  "Α", "Β", "Γ", "Δ", "Ε", "Ζ", "Η", "Θ", "Ι", "Κ", "Λ", "Μ", "Ν", "Ξ",
-  "Ο", "Π", "Ρ", "Σ", "Τ", "Υ", "Φ", "Χ", "Ψ", "Ω",
-];
-const GREEK_LOWER = GREEK_UPPER.map((c) => c.toLowerCase());
-const HEBREW = [
-  "א", "ב", "ג", "ד", "ה", "ו", "ז", "ח", "ט", "י", "כ", "ל", "מ", "נ",
-  "ס", "ע", "פ", "צ", "ק", "ר", "ש", "ת",
-];
-const KATAKANA_IROHA = [
-  "イ", "ロ", "ハ", "ニ", "ホ", "ヘ", "ト", "チ", "リ", "ヌ", "ル", "ヲ",
-  "ワ", "カ", "ヨ", "タ", "レ", "ソ", "ツ", "ネ", "ナ", "ラ", "ム", "ウ",
-  "ヰ", "ノ", "オ", "ク", "ヤ", "マ", "ケ", "フ", "コ", "エ", "テ", "ア",
-  "サ", "キ", "ユ", "メ", "ミ", "シ", "ヱ", "ヒ", "モ", "セ", "ス",
-];
-const KATAKANA = [
-  "ア", "イ", "ウ", "エ", "オ", "カ", "キ", "ク", "ケ", "コ", "サ", "シ",
-  "ス", "セ", "ソ", "タ", "チ", "ツ", "テ", "ト", "ナ", "ニ", "ヌ", "ネ",
-  "ノ", "ハ", "ヒ", "フ", "ヘ", "ホ", "マ", "ミ", "ム", "メ", "モ", "ヤ",
-  "ユ", "ヨ", "ラ", "リ", "ル", "レ", "ロ", "ワ", "ヲ", "ン",
-];
-const HANGUL = [
-  "가", "나", "다", "라", "마", "바", "사", "아", "자", "차", "카", "타",
-  "파", "하",
-];
-const ARABIC_ABJAD = [
-  "أ", "ب", "ج", "د", "ه", "و", "ز", "ح", "ط", "ي", "ك", "ل", "م", "ن",
-  "س", "ع", "ف", "ص", "ق", "ر", "ش", "ت", "ث", "خ", "ذ", "ض", "ظ", "غ",
-];
-const ROMAN: [number, string][] = [
-  [1000, "M"], [900, "CM"], [500, "D"], [400, "CD"], [100, "C"],
-  [90, "XC"], [50, "L"], [40, "XL"], [10, "X"], [9, "IX"],
-  [5, "V"], [4, "IV"], [1, "I"],
-];
-
-// The Armenian letter-numeral tradition (MN 112 "Letter-numeral
-// traditions"), descending: units Ա–Թ (1–9, U+0531–U+0539), decades
-// Ժ–Ղ (10–90, U+053A–U+0542), hundreds Ճ–Ջ (100–900, U+0543–U+054B) and
-// thousands Ռ onwards (1000–9000, U+054C–U+0554). Additive with no
-// subtractive forms — ԺԱ = 11 — as in CLDR's `%armenian-upper` rules.
-const ARMENIAN: [number, string][] = [
-  [9000, "Ք"], [8000, "Փ"], [7000, "Ւ"], [6000, "Ց"], [5000, "Ր"],
-  [4000, "Տ"], [3000, "Վ"], [2000, "Ս"], [1000, "Ռ"],
-  [900, "Ջ"], [800, "Պ"], [700, "Չ"], [600, "Ո"], [500, "Շ"],
-  [400, "Ն"], [300, "Յ"], [200, "Մ"], [100, "Ճ"],
-  [90, "Ղ"], [80, "Ձ"], [70, "Հ"], [60, "Կ"], [50, "Ծ"],
-  [40, "Խ"], [30, "Լ"], [20, "Ի"], [10, "Ժ"],
-  [9, "Թ"], [8, "Ը"], [7, "Է"], [6, "Զ"], [5, "Ե"],
-  [4, "Դ"], [3, "Գ"], [2, "Բ"], [1, "Ա"],
-];
-
-// The Georgian letter-numeral tradition, descending. Unlike Armenian the
-// numeral alphabet is not the modern letter order — it runs through the
-// archaic letters ჱ (8), ჲ (60), ჴ (7000) and ჵ (10000) — so the values
-// are spelled out one by one (CLDR's `%georgian` rules; the Mkhedruli
-// letters carry no numeric property in the UCD).
-const GEORGIAN: [number, string][] = [
-  [10000, "ჵ"], [9000, "ჰ"], [8000, "ჯ"], [7000, "ჴ"], [6000, "ხ"],
-  [5000, "ჭ"], [4000, "წ"], [3000, "ძ"], [2000, "ც"], [1000, "ჩ"],
-  [900, "შ"], [800, "ყ"], [700, "ღ"], [600, "ქ"], [500, "ფ"],
-  [400, "უ"], [300, "ტ"], [200, "ს"], [100, "რ"],
-  [90, "ჟ"], [80, "პ"], [70, "ო"], [60, "ჲ"], [50, "ნ"],
-  [40, "მ"], [30, "ლ"], [20, "კ"], [10, "ი"],
-  [9, "თ"], [8, "ჱ"], [7, "ზ"], [6, "ვ"], [5, "ე"],
-  [4, "დ"], [3, "გ"], [2, "ბ"], [1, "ა"],
-];
-
-// One East-Asian compound-numeral grammar: the digit table and the three
-// magnitude markers. The Chinese, Japanese and Korean systems and the
-// amendment's Chinese ledger variant all compound identically — they
-// differ only in this table.
-interface CjkGrammar {
-  units: string[];
-  ten: string;
-  hundred: string;
-  thousand: string;
-  groups: [string, string];
-  mandatoryUnitOnTens: boolean;
-  zeroOnEmptyPosition: boolean;
-}
-
-const LEDGER_UNITS = ["零", "壹", "贰", "叁", "肆", "伍", "陆", "柒", "捌", "玖"];
-
-const CJK: Record<string, CjkGrammar> = {
-  chinese: {
-    units: ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
-    ten: "十",
-    hundred: "百",
-    thousand: "千",
-    groups: ["万", "亿"],
-    mandatoryUnitOnTens: false,
-    zeroOnEmptyPosition: false,
-  },
-  japanese: {
-    units: ["零", "一", "二", "三", "四", "五", "六", "七", "八", "九"],
-    ten: "十",
-    hundred: "百",
-    thousand: "千",
-    groups: ["万", "億"],
-    mandatoryUnitOnTens: false,
-    zeroOnEmptyPosition: false,
-  },
-  korean: {
-    units: ["영", "일", "이", "삼", "사", "오", "육", "칠", "팔", "구"],
-    ten: "십",
-    hundred: "백",
-    thousand: "천",
-    groups: ["만", "억"],
-    mandatoryUnitOnTens: false,
-    zeroOnEmptyPosition: false,
-  },
-  chinese_ledger: {
-    units: LEDGER_UNITS,
-    ten: "拾",
-    hundred: "佰",
-    thousand: "仟",
-    groups: ["万", "亿"],
-    mandatoryUnitOnTens: false,
-    zeroOnEmptyPosition: false,
-  },
-  chinese_ledger_financial: {
-    units: LEDGER_UNITS,
-    ten: "拾",
-    hundred: "佰",
-    thousand: "仟",
-    groups: ["万", "亿"],
-    mandatoryUnitOnTens: true,
-    zeroOnEmptyPosition: true,
-  },
-};
-
-function numericSpec(fmt: string) {
-  return { type: "NumericSequence", properties: { initial_value: 1, increment: 1, format: fmt } };
-}
-
 // The default sequences required of a LADL-compliant runtime (MN 112
-// "NumericSequence").
+// "NumericSequence") — loaded from the shared builtins.json definitions.
 export const BUILTIN_SEQUENCE_SPECS: Record<
   string, { type: string; properties: Record<string, any> }
-> = {
-  DecimalNumericSequence: numericSpec("decimal"),
-  ArabicNumericSequence: numericSpec("arabic_indic"),
-  ArabicIndicNumericSequence: {
-    type: "NumericSequence",
-    properties: { initial_value: 1, increment: 1, format: "arabic_indic", char_direction: "rtl" },
-  },
-  RomanUpperNumericSequence: numericSpec("roman_upper"),
-  RomanLowerNumericSequence: numericSpec("roman_lower"),
-  AlphaUpperNumericSequence: numericSpec("alpha_upper"),
-  AlphaLowerNumericSequence: numericSpec("alpha_lower"),
-  ChineseNumericSequence: numericSpec("chinese"),
-  JapaneseNumericSequence: numericSpec("japanese"),
-  KoreanNumericSequence: numericSpec("korean"),
-  // MN 112 "Enclosed sequences".
-  CircledNumericSequence: numericSpec("circled"),
-  ParenthesizedNumericSequence: numericSpec("parenthesized"),
-  CJKCircledNumericSequence: numericSpec("cjk_circled"),
-  // MN 112 "Positional numeral systems (extended)".
-  ThaiNumericSequence: numericSpec("thai"),
-  DevanagariNumericSequence: numericSpec("devanagari"),
-  BengaliNumericSequence: numericSpec("bengali"),
-  KhmerNumericSequence: numericSpec("khmer"),
-  LaoNumericSequence: numericSpec("lao"),
-  MyanmarNumericSequence: numericSpec("myanmar"),
-  // The extended Arabic-Indic digits are a right-to-left sequence.
-  ExtendedArabicNumericSequence: {
-    type: "NumericSequence",
-    properties: { initial_value: 1, increment: 1, format: "extended_arabic", char_direction: "rtl" },
-  },
-  // MN 112 "Letter-numeral traditions".
-  ArmenianNumericSequence: numericSpec("armenian"),
-  GeorgianNumericSequence: numericSpec("georgian"),
-  EthiopicNumericSequence: numericSpec("ethiopic"),
-  // MN 112 "Ledger numerals".
-  ChineseLedgerNumericSequence: numericSpec("chinese_ledger"),
-  ChineseLedgerFinancialNumericSequence: numericSpec("chinese_ledger_financial"),
-  CyrillicUpperCharacterSequence: {
-    type: "CharacterSequence",
-    properties: { characters: [...CYRILLIC_UPPER], expansion_rule: "prepend_prefix" },
-  },
-  CyrillicLowerCharacterSequence: {
-    type: "CharacterSequence",
-    properties: { characters: [...CYRILLIC_LOWER], expansion_rule: "prepend_prefix" },
-  },
-  GreekUpperCharacterSequence: {
-    type: "CharacterSequence",
-    properties: { characters: [...GREEK_UPPER], expansion_rule: "prepend_prefix" },
-  },
-  GreekLowerCharacterSequence: {
-    type: "CharacterSequence",
-    properties: { characters: [...GREEK_LOWER], expansion_rule: "prepend_prefix" },
-  },
-  HebrewNumericSequence: {
-    type: "CharacterSequence",
-    properties: { characters: [...HEBREW], expansion_rule: "prepend_prefix" },
-  },
-  KatakanaIrohaCharacterSequence: {
-    type: "CharacterSequence",
-    properties: { characters: [...KATAKANA_IROHA], expansion_rule: "prepend_prefix" },
-  },
-  KatakanaCharacterSequence: {
-    type: "CharacterSequence",
-    properties: { characters: [...KATAKANA], expansion_rule: "prepend_prefix" },
-  },
-  HangulCharacterSequence: {
-    type: "CharacterSequence",
-    properties: { characters: [...HANGUL], expansion_rule: "prepend_prefix" },
-  },
-  // The Arabic abjad is a right-to-left sequence.
-  ArabicAbjadCharacterSequence: {
-    type: "CharacterSequence",
-    properties: {
-      characters: [...ARABIC_ABJAD],
-      expansion_rule: "prepend_prefix",
-      char_direction: "rtl",
-    },
-  },
-};
+> = BUILTINS.sequences;
 
-// The default registry (lib/kaleidl/sequences/registry.rb): the
-// thirty-four built-in sequences a LADL-compliant runtime must provide,
-// as resolved instances — the fifteen the published spec requires, the
-// enclosed, positional, letter-numeral and ledger families its
-// sequences amendment rules on, and the national standards character
-// sequences (Cyrillic, Greek, Hebrew, the two kana syllabaries, Hangul
-// and the Arabic abjad). Sharing them across labellers is safe —
-// sequence evaluation is a pure position→string function with no
-// internal counter, and the engine treats the instances as read-only
-// (the gem memoizes the same registry).
 export const DEFAULT_SEQUENCES: Record<string, Instance> = Object.fromEntries(
   Object.entries(BUILTIN_SEQUENCE_SPECS).map(([name, spec]) => [
     name,
@@ -875,214 +622,212 @@ export function lookupSequence(name: string): Instance | null {
 // registry only.
 export type SequenceLookup = (name: string) => Instance | null;
 
+function bijectiveDigits(number: number, radix: number): number[] {
+  const digits: number[] = [];
+  let n = number;
+  while (n > 0) {
+    n -= 1;
+    digits.unshift((n % radix) + 1);
+    n = Math.floor(n / radix);
+  }
+  return digits;
+}
+
+function configAdditive(number: number, table: any): string {
+  let out = "";
+  let n = number;
+  for (const pair of (table ?? []) as [number, string][]) {
+    const value = Number(pair[0]);
+    const letters = String(pair[1]);
+    while (value > 0 && n >= value) {
+      out += letters;
+      n -= value;
+    }
+  }
+  return out;
+}
+
+function configPositional(zero: number, number: number): string {
+  let out = "";
+  for (const ch of String(number)) {
+    const digit = ch >= "0" && ch <= "9" ? ch.charCodeAt(0) - 48 : 0;
+    out += String.fromCharCode(zero + digit);
+  }
+  return out;
+}
+
+function configEnclosed(fmt: string, spec: any, number: number): string {
+  for (const range of (spec.ranges ?? []) as number[][]) {
+    const [from, to, base] = range;
+    if (number >= from && number <= to) {
+      return String.fromCharCode(base + (number - from));
+    }
+  }
+  const fallback = String(spec.fallback_format ?? "decimal");
+  let rendered = configFormat(fallback, number);
+  if (spec.fallback_template != null) {
+    rendered = String(spec.fallback_template).replace("{value}", rendered);
+  }
+  return rendered;
+}
+
+function configCjk(spec: any, number: number): string {
+  const units: string[] = spec.units ?? [];
+  const markers = [spec.thousand, spec.hundred, spec.ten] as string[];
+  const groupMarkers: string[] = spec.groups ?? [];
+  const mandatory = Boolean(spec.mandatory_unit_on_tens);
+  const zeroOnEmpty = Boolean(spec.zero_on_empty_position);
+  const groups: number[] = [];
+  let rest = number;
+  while (rest > 0) {
+    groups.unshift(rest % 10000);
+    rest = Math.floor(rest / 10000);
+  }
+  let out = "";
+  let emptyPosition = false;
+  for (let index = 0; index < groups.length; index++) {
+    const group = groups[index];
+    if (group === 0) continue;
+    const groupDigits = [
+      Math.floor(group / 1000),
+      Math.floor(group / 100) % 10,
+      Math.floor(group / 10) % 10,
+      group % 10,
+    ];
+    for (let position = 0; position < groupDigits.length; position++) {
+      const digit = groupDigits[position];
+      if (digit === 0) {
+        if (out.length > 0) emptyPosition = true;
+        continue;
+      }
+      if (emptyPosition && zeroOnEmpty) out += units[0] ?? "";
+      emptyPosition = false;
+      if (position < 3) {
+        const dropSingle = position === 2 && !mandatory;
+        const prefix = digit === 1 && dropSingle ? "" : (units[digit] ?? "");
+        out += `${prefix}${markers[position] ?? ""}`;
+      } else {
+        out += units[digit] ?? "";
+      }
+    }
+    const groupIndex = groups.length - index - 1;
+    if (groupIndex > 0 && groupMarkers.length > 0) {
+      out += groupMarkers[Math.min(groupIndex - 1, groupMarkers.length - 1)];
+    }
+  }
+  return out;
+}
+
+function configEthiopic(spec: any, number: number): string {
+  if (number >= 10_000) return ethiopicMark(number, 10_000, spec.ten_thousand_mark, spec);
+  if (number >= 100) return ethiopicMark(number, 100, spec.hundred_mark, spec);
+  const units: string[] = spec.units ?? [];
+  const tens: string[] = spec.tens ?? [];
+  let out = "";
+  const t = Math.floor(number / 10);
+  if (t > 0) out += tens[t - 1] ?? "";
+  const o = number % 10;
+  if (o > 0) out += units[o - 1] ?? "";
+  return out;
+}
+
+function ethiopicMark(number: number, scale: number, mark: string, spec: any): string {
+  const count = Math.floor(number / scale);
+  let out = "";
+  if (count > 1) out += configEthiopic(spec, count);
+  out += mark ?? "";
+  const rest = number % scale;
+  if (rest > 0) out += configEthiopic(spec, rest);
+  return out;
+}
+
+function configFormat(fmt: string, number: number): string {
+  const spec = BUILTINS.formats[fmt];
+  if (!spec) throw new ResolutionError(`unknown labeling format: ${JSON.stringify(fmt)}`);
+  switch (spec.kind) {
+    case "decimal":
+      return String(number);
+    case "additive": {
+      let out = configAdditive(number, spec.table);
+      if (spec.lowercase) out = out.toLowerCase();
+      return out;
+    }
+    case "bijective_alpha": {
+      const radix = Number(spec.radix ?? 26);
+      const first = Number(spec.first ?? 65);
+      return bijectiveDigits(number, radix)
+        .map((d) => String.fromCharCode(first + d - 1))
+        .join("");
+    }
+    case "positional":
+      return configPositional(Number(spec.zero), number);
+    case "enclosed":
+      return configEnclosed(fmt, spec, number);
+    case "cjk":
+      return configCjk(spec, number);
+    case "ethiopic":
+      return configEthiopic(spec, number);
+    default:
+      throw new ResolutionError(`unknown labeling format: ${JSON.stringify(fmt)}`);
+  }
+}
+
 // Labeling formats: renders a 1-based numeric value in a particular
 // alphanumeric system (MN 112 "labeling format"; the gem's
-// Sequences::Formatters.format). Raises on an unknown format or a
-// non-positive value.
+// Sequences::Formatters.format). The rules are data-driven from
+// builtins.json's formats section.
 export const Formatters = {
   format(fmt: string, number: number): string {
     if (number < 1) {
       throw new ResolutionError(`sequence value must be positive, got ${number}`);
     }
-    switch (fmt) {
-      case "decimal": return String(number);
-      case "roman_upper": return Formatters.roman(number);
-      case "roman_lower": return Formatters.roman(number).toLowerCase();
-      case "alpha_upper": return Formatters.alpha(number);
-      case "alpha_lower": return Formatters.alpha(number).toLowerCase();
-      case "arabic_indic": return Formatters.positional(0x0660, number);
-      case "thai": return Formatters.positional(0x0e50, number);
-      case "devanagari": return Formatters.positional(0x0966, number);
-      case "bengali": return Formatters.positional(0x09e6, number);
-      case "khmer": return Formatters.positional(0x17e0, number);
-      case "lao": return Formatters.positional(0x0ed0, number);
-      case "myanmar": return Formatters.positional(0x1040, number);
-      case "extended_arabic": return Formatters.positional(0x06f0, number);
-      case "circled": return Formatters.circled(number);
-      case "parenthesized": return Formatters.parenthesized(number);
-      case "cjk_circled": return Formatters.cjkCircled(number);
-      case "armenian": return Formatters.additive(number, ARMENIAN);
-      case "georgian": return Formatters.additive(number, GEORGIAN);
-      case "ethiopic": return Formatters.ethiopic(number);
-      case "chinese":
-      case "japanese":
-      case "korean":
-      case "chinese_ledger":
-      case "chinese_ledger_financial":
-        return Formatters.eastAsian(fmt, number);
-      default:
-        throw new ResolutionError(`unknown labeling format: ${JSON.stringify(fmt)}`);
-    }
+    return configFormat(fmt, number);
   },
 
-  // The positional numeral systems are digit mappings of the decimal
-  // positional system (MN 112 "Positional numeral systems (extended)"):
-  // each carries the same compounding behavior as the decimal digits and
-  // differs only in the code point its zero sits at.
   positional(zero: number, number: number): string {
-    let out = "";
-    for (const ch of String(number)) {
-      const digit = ch >= "0" && ch <= "9" ? ch.charCodeAt(0) - 48 : 0;
-      out += String.fromCharCode(zero + digit);
-    }
-    return out;
+    return configPositional(zero, number);
   },
 
-  // The greedy descending additive algorithm — the Roman-numeral
-  // algorithm, shared by every additive letter-numeral tradition: the
-  // largest table value not above the remainder is emitted and
-  // subtracted. A value above the table's largest entry therefore repeats
-  // that entry (4000 = MMMM), which is how the traditions without a mark
-  // above their top letter extend.
   additive(number: number, table: [number, string][]): string {
-    let out = "";
-    let n = number;
-    for (const [value, letters] of table) {
-      while (n >= value) { out += letters; n -= value; }
-    }
-    return out;
+    return configAdditive(number, table);
   },
 
   roman(number: number): string {
-    return Formatters.additive(number, ROMAN);
+    return Formatters.format("roman_upper", number);
   },
 
   alpha(number: number): string {
-    return Formatters.digits(number, 26).map((d) => String.fromCharCode(64 + d)).join("");
+    return Formatters.format("alpha_upper", number);
   },
 
   eastAsian(fmt: string, number: number): string {
-    const grammar = CJK[fmt];
-    const units = grammar.units;
-    const markers = [grammar.thousand, grammar.hundred, grammar.ten];
-    const groups: number[] = [];
-    let rest = number;
-    while (rest > 0) {
-      groups.unshift(rest % 10000);
-      rest = Math.floor(rest / 10000);
-    }
-    let out = "";
-    let emptyPosition = false;
-    for (let index = 0; index < groups.length; index++) {
-      const group = groups[index];
-      if (group === 0) continue;
-      const groupDigits = [
-        Math.floor(group / 1000),
-        Math.floor(group / 100) % 10,
-        Math.floor(group / 10) % 10,
-        group % 10,
-      ];
-      for (let position = 0; position < groupDigits.length; position++) {
-        const digit = groupDigits[position];
-        if (digit === 0) {
-          if (out.length > 0) emptyPosition = true;
-          continue;
-        }
-        if (emptyPosition && grammar.zeroOnEmptyPosition) {
-          out += units[0];
-        }
-        emptyPosition = false;
-        if (position < 3) {
-          out += Formatters.compound(
-            units,
-            digit,
-            markers[position],
-            position === 2 && !grammar.mandatoryUnitOnTens,
-          );
-        } else {
-          out += units[digit];
-        }
-      }
-      const groupIndex = groups.length - index - 1;
-      if (groupIndex > 0) {
-        out += grammar.groups[Math.min(groupIndex - 1, grammar.groups.length - 1)];
-      }
-    }
-    return out;
+    return configFormat(fmt, number);
   },
 
-  // Enclosed numerals (MN 112 "Enclosed sequences"): the enclosed forms
-  // cover a fixed range and the sequence falls back past it — to the
-  // plain decimal for the circled (beyond 50) and parenthesized (beyond
-  // 20) forms, and to the Chinese compound numerals for the circled CJK
-  // forms (beyond 10).
   enclosed(codePoint: number): string {
     return String.fromCharCode(codePoint);
   },
 
-  // Circled decimal numbers: ① … ⑳ (U+2460–U+2473), then the extended
-  // circled forms ㉑ … ㉟ (U+3251–U+325F) and ㊱ … ㊿ (U+32B1–U+32BF),
-  // then plain decimals.
   circled(number: number): string {
-    if (number >= 1 && number <= 20) return Formatters.enclosed(0x2460 + (number - 1));
-    if (number >= 21 && number <= 35) return Formatters.enclosed(0x3251 + (number - 21));
-    if (number >= 36 && number <= 50) return Formatters.enclosed(0x32b1 + (number - 36));
-    return String(number);
+    return Formatters.format("circled", number);
   },
 
-  // Decimal numbers in parentheses: ⑴ … ⒇ (U+2474–U+2487), then the
-  // plain decimal in ordinary parentheses — (21), (22).
   parenthesized(number: number): string {
-    if (number >= 1 && number <= 20) return Formatters.enclosed(0x2474 + (number - 1));
-    return `(${number})`;
+    return Formatters.format("parenthesized", number);
   },
 
-  // Circled CJK numerals: ㊀ … ㊉ (U+3280–U+3289), then the plain
-  // Chinese compound numerals — 十一, 十二.
   cjkCircled(number: number): string {
-    if (number >= 1 && number <= 10) return Formatters.enclosed(0x3280 + (number - 1));
-    return Formatters.eastAsian("chinese", number);
+    return Formatters.format("cjk_circled", number);
   },
 
-  // Ethiopic numerals, the huēta tradition (MN 112 "Letter-numeral
-  // traditions"): units ፩–፱ (U+1369–U+1371), tens ፲–፺ (U+1372–U+137A),
-  // the hundred mark ፻ (U+137B) and the ten-thousand mark ፼ (U+137C).
-  // Tens precede units (፲፩ = 11); a mark carries the count before it,
-  // the bare mark standing for one — ፻ = 100, ፪፻ = 200, ፲፻ = 1000,
-  // ፼ = 10000 — as in CLDR's `%ethiopic` rules.
   ethiopic(number: number): string {
-    if (number >= 10_000) return Formatters.ethiopicMark(number, 10_000, 0x137c);
-    if (number >= 100) return Formatters.ethiopicMark(number, 100, 0x137b);
-    let out = "";
-    const tens = Math.floor(number / 10);
-    if (tens > 0) out += Formatters.ethiopicDigit(0x1372, tens);
-    const ones = number % 10;
-    if (ones > 0) out += Formatters.ethiopicDigit(0x1369, ones);
-    return out;
-  },
-
-  // The Ethiopic mark composition: the count before `mark` — spelled out
-  // again, and omitted when it is one — then the remainder.
-  ethiopicMark(number: number, scale: number, mark: number): string {
-    const count = Math.floor(number / scale);
-    let out = "";
-    if (count > 1) out += Formatters.ethiopic(count);
-    out += String.fromCharCode(mark);
-    const rest = number % scale;
-    if (rest > 0) out += Formatters.ethiopic(rest);
-    return out;
-  },
-
-  ethiopicDigit(base: number, digit: number): string {
-    return String.fromCharCode(base + digit - 1);
-  },
-
-  compound(units: string[], count: number, marker: string, dropSingleUnit: boolean): string {
-    const prefix = count === 1 && dropSingleUnit ? "" : units[count];
-    return `${prefix}${marker}`;
+    return Formatters.format("ethiopic", number);
   },
 
   // Bijective (spreadsheet-style) decomposition of a 1-based number
   // into digits of the given radix.
   digits(number: number, radix: number): number[] {
-    const digits: number[] = [];
-    let n = number;
-    while (n > 0) {
-      n -= 1;
-      digits.unshift((n % radix) + 1);
-      n = Math.floor(n / radix);
-    }
-    return digits;
+    return bijectiveDigits(number, radix);
   },
 };
 

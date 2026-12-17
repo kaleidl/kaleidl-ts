@@ -21,6 +21,10 @@ This project does not tag releases; versions are anchored on the version-bump co
   `descendantLabeller` and `parentLabellerName`.
 - Added: `Label.contentElement` carries the id of the labeled element
   (the gem's `content_element`), beside the Result identity lookup.
+- Changed: built-in sequences, labeling formats and the default label
+  vocabulary load from the shared `builtins.json` SSOT via the generated
+  `src/builtins-data.ts` module; no sequence or format tables are
+  hard-coded.
 - Added: `Engine` accepts a `Profile` or an existing `Resolver` and
   exposes `engine.resolved`; `Element.labelContext` aliases `context`
   (constructor init too).
