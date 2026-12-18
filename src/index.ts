@@ -1281,9 +1281,11 @@ export class Engine {
     // MN 112 Labeller#hierarchical_separator: the separator written
     // after the parent entry's labeller value in the hierarchical path
     // (default "."). A lettered-part labeller declares " ".
-    const sepValue = parent
-      ? parent.labeller.properties?.hierarchical_separator
-      : undefined;
+    // This labeller's own `parent_separator` overrides it, so an asset
+    // can join "1-1" under a clause whose subclauses stay "1.1".
+    const sepValue =
+      labeller.properties?.parent_separator ??
+      (parent ? parent.labeller.properties?.hierarchical_separator : undefined);
     const hierarchicalSeparator = sepValue == null ? "." : String(sepValue);
     // An element with an explicit number uses it verbatim as the
     // sequence value and takes no sequence position; an all-digit

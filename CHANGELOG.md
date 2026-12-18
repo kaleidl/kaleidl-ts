@@ -6,6 +6,10 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+- Added: `Labeller.parent_separator` (MN 112 "Hierarchical paths") — the
+  separator joining a labeller's value to its parent's hierarchical path,
+  overriding the parent's `hierarchical_separator` (e.g. subfigures
+  "1-1"); vectors synced to kaleidl-testsuite v0.1.8.
 - Added: the sealed LML grammar allows whitespace and comments around
   the `ref:` reference tokens (`ref : (Name)`), matching the pure-Ruby
   parser.
