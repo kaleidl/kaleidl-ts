@@ -5,7 +5,7 @@
  * platform I/O; runtimes (node.ts, the websites) own the wasm glue.
  *
  * Provenance: parsanol/grammars grammars/lml.parg, artifact
- * sha256:372daf421d08a663a0e987578ef1c80b8b0f44b7553a119aa27f568b7f89c583,
+ * sha256:9ee1ece53ac8b405c6f21fa2c801a976ebcfefbbb46003a2ffbab5cb5d4c9048,
  * compiled with parsanol 1.5.26. The registry's corpus freezes the
  * kaleidl golden fixtures. Re-vendor the artifact from parsanol/grammars
  * when its seal changes — never hand-edit it here.
@@ -14,7 +14,7 @@ import { LML_ARTIFACT } from "./lml-artifact.js";
 import { ParseError, Profile, validateProfileEntries, type Instance } from "./index.js";
 
 export { LML_ARTIFACT } from "./lml-artifact.js";
-export const LML_ARTIFACT_CHECKSUM = "sha256:372daf421d08a663a0e987578ef1c80b8b0f44b7553a119aa27f568b7f89c583";
+export const LML_ARTIFACT_CHECKSUM = "sha256:9ee1ece53ac8b405c6f21fa2c801a976ebcfefbbb46003a2ffbab5cb5d4c9048";
 
 type Span = { value: string };
 type ValueNode =

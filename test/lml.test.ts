@@ -113,3 +113,10 @@ test("negative integers map through the LML loader", async () => {
   );
   assert.equal(threshold.instances.A.properties.condition.threshold, -2);
 });
+
+test("the definition shorthand is limited to definition", async () => {
+  const { loadLml } = await import("../src/node.js");
+  await assert.rejects(loadLml('instance A < LabelTemplate {\n  name "x"\n}'));
+  const profile = await loadLml('instance A < LabelTemplate {\n  definition = "ordinary"\n}');
+  assert.equal(profile.instances.A.properties.definition, "ordinary");
+});
