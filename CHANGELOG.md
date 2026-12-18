@@ -6,6 +6,9 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+- Added: the sealed LML grammar allows whitespace and comments around
+  the `ref:` reference tokens (`ref : (Name)`), matching the pure-Ruby
+  parser.
 - Added: the sealed LML grammar accepts integer array items
   (`values = [1, -2]`), matching the pure-Ruby parser.
 - Added: the sealed LML grammar restricts the `definition` shorthand to
