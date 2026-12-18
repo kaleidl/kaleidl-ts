@@ -101,3 +101,15 @@ test("body isa statements load the same instance type as the header form", async
     /instance needs name and type/,
   );
 });
+
+test("negative integers map through the LML loader", async () => {
+  const { loadLml } = await import("../src/node.js");
+  const profile = await loadLml(
+    'instance S < NumericSequence {\n  definition = "descending"\n  increment = -1\n}',
+  );
+  assert.equal(profile.instances.S.properties.increment, -1);
+  const threshold = await loadLml(
+    'instance A < Labeller {\n  condition = {\n    type = "element_count_gt"\n    threshold = -2\n  }\n}',
+  );
+  assert.equal(threshold.instances.A.properties.condition.threshold, -2);
+});

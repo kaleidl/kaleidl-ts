@@ -6,6 +6,9 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+- Added: the sealed LML grammar artifact accepts negative integers
+  (descending sequence `increment`, negative condition thresholds),
+  matching the pure-Ruby parser.
 - Fixed: a catalog message reference keeps the bundle locale, so a plural
   selector inside a referenced message resolves through the catalog's
   `_locale` (rhoella updated to 0.3.40).
