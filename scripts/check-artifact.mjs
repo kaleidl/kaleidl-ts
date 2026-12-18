@@ -4,7 +4,7 @@
 // makes the same failure loud at build time instead.
 import { readFileSync } from "node:fs";
 
-const SEAL = "9ee1ece53ac8b405c6f21fa2c801a976ebcfefbbb46003a2ffbab5cb5d4c9048";
+const SEAL = "da23b858e9fca5c71f1a949d25e6aa19e1d80625d380d7e14a60b2f58a14fa7e";
 const dist = new URL("../dist/", import.meta.url);
 
 for (const name of ["lml-artifact.js", "lml-artifact.cjs"]) {

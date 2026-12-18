@@ -120,3 +120,9 @@ test("the definition shorthand is limited to definition", async () => {
   const profile = await loadLml('instance A < LabelTemplate {\n  definition = "ordinary"\n}');
   assert.equal(profile.instances.A.properties.definition, "ordinary");
 });
+
+test("integer array items map through the LML loader", async () => {
+  const { loadLml } = await import("../src/node.js");
+  const profile = await loadLml("instance A < LabelStyle {\n  values = [1, -2]\n}");
+  assert.deepStrictEqual(profile.instances.A.properties.values, [1, -2]);
+});
