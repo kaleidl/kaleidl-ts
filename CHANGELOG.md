@@ -6,6 +6,8 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+- Added: the sealed LML grammar accepts integer array items
+  (`values = [1, -2]`), matching the pure-Ruby parser.
 - Added: the sealed LML grammar restricts the `definition` shorthand to
   the `definition` key and accepts `definition = "..."` as an ordinary
   assignment.
