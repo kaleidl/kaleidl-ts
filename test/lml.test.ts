@@ -126,3 +126,9 @@ test("integer array items map through the LML loader", async () => {
   const profile = await loadLml("instance A < LabelStyle {\n  values = [1, -2]\n}");
   assert.deepStrictEqual(profile.instances.A.properties.values, [1, -2]);
 });
+
+test("spaced reference tokens map through the LML loader", async () => {
+  const { loadLml } = await import("../src/node.js");
+  const profile = await loadLml("instance A < Labeller {\n  x = ref : (DecimalNumericSequence)\n}");
+  assert.deepStrictEqual(profile.instances.A.properties.x, { ref: "DecimalNumericSequence" });
+});
