@@ -1470,3 +1470,5 @@ export class Engine {
       .filter((t): t is Instance => t != null);
   }
 }
+
+export { profileToLml, writeInstance } from "./lml-writer.js";
