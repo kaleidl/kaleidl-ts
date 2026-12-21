@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project does not tag releases; versions are anchored on the version-bump commits.
 
+## [0.1.23] - 2026-12-22
+
+- Added: `profileToLml` and `writeInstance` (exported from the package
+  root) — write a loaded profile back to canonical LML. The writer emits
+  `ref:(Name)` tokens for reference paths and round-trips: parsing the
+  output yields the same instance data and the same labels.
+
 ## [0.1.22] - 2026-12-20
 
 - Changed: the sealed LML grammar artifact is re-vendored from the
