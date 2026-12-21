@@ -29,6 +29,16 @@ npm run pack-smoke  # pack the tarball, smoke-test require() and import()
 The pack smoke test is the gate before any publish: the release workflow
 publishes whatever this tree packs.
 
+## Releases
+
+The fleet shares one version number across the core crate and the
+runtimes; the maintainer sets the number and bumps the manifest in a PR
+(`package.json` and `package-lock.json` here) together with the changelog
+entry. Publishing goes through the `release` workflow
+(`workflow_dispatch`), which publishes the manifest version to npm via
+Trusted Publishing. Never publish by hand and never pick a version number
+unasked.
+
 ## Shared examples
 
 Profiles and worked documents live in
