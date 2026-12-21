@@ -57,3 +57,14 @@ the site.
 - CI must be green before merge.
 - Keep a pull request to one concern.
 - Commits carry their human author only — no tool attribution trailers.
+
+## Code of Conduct
+
+Participation in this project is governed by the [Code of Conduct](CODE_OF_CONDUCT.md).
+Report unacceptable behavior to open.source@ribose.com.
+
+## Issues and discussions
+
+Use the issue templates for bug reports, feature requests and
+conformance-vector proposals. Questions and ideas are welcome in
+[Discussions](https://github.com/kaleidl/kaleidl-ts/discussions).
