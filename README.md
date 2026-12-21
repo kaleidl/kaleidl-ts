@@ -1,5 +1,9 @@
 # kaleidl (TypeScript)
 
+[![ci](https://github.com/kaleidl/kaleidl-ts/actions/workflows/ci.yml/badge.svg)](https://github.com/kaleidl/kaleidl-ts/actions/workflows/ci.yml)
+[![npm](https://img.shields.io/npm/v/kaleidl)](https://www.npmjs.com/package/kaleidl)
+[![license](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 Kaleidl computes every clause, annex, figure, table, note and list label
 of your document from one declarative profile: describe once how your
 document family counts, walk your content tree through the engine, and
@@ -52,6 +56,8 @@ console.log(labels["general"].value);   // => 1.1
 `value` is the label on the element; `reference` is how other elements
 cite it. Nested sections chain through their parents (`1.1`, `A.1.2`, …),
 and the label words switch language with a dictionary you pass to `Engine`.
+
+A runnable quickstart lives in [`examples/quickstart.mjs`](examples/quickstart.mjs).
 
 The same worked documents are run against every runtime on every change —
 the labels are identical across platforms.

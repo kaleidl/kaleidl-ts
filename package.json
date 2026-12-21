@@ -2,6 +2,20 @@
   "name": "kaleidl",
   "version": "0.1.22",
   "description": "MN 112 labeling engine (TypeScript port of kaleidl)",
+  "keywords": [
+    "mn-112",
+    "ladl",
+    "labeling",
+    "numbering",
+    "cross-reference",
+    "standards",
+    "document"
+  ],
+  "homepage": "https://www.kaleidl.org",
+  "bugs": {
+    "url": "https://github.com/kaleidl/kaleidl-ts/issues"
+  },
+  "author": "Ribose Inc. <open.source@ribose.com>",
   "license": "MIT",
   "repository": "github:kaleidl/kaleidl-ts",
   "files": [
