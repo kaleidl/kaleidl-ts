@@ -4,6 +4,12 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project does not tag releases; versions are anchored on the version-bump commits.
 
+## [0.1.25] - 2026-12-22
+
+- Version aligned to the fleet-wide 0.1.25 line (no functional change;
+  the release carries Ractor support in the Ruby runtimes and the Ruby
+  4.1 CI matrices).
+
 ## [0.1.24] - 2026-12-22
 
 - Version aligned to the fleet-wide 0.1.24 line (no functional change;
