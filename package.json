@@ -1,6 +1,6 @@
 {
   "name": "kaleidl",
-  "version": "0.1.23",
+  "version": "0.1.24",
   "description": "MN 112 labeling engine (TypeScript port of kaleidl)",
   "keywords": [
     "mn-112",
