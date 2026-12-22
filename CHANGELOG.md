@@ -4,6 +4,11 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project does not tag releases; versions are anchored on the version-bump commits.
 
+## [0.1.24] - 2026-12-22
+
+- Version aligned to the fleet-wide 0.1.24 line (no functional change;
+  the release carries the kaleidl-py parsanol 1.8.19.1 requirement bump).
+
 ## [0.1.23] - 2026-12-22
 
 - Added: `profileToLml` and `writeInstance` (exported from the package
