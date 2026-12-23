@@ -6,6 +6,9 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+- Dependency floors raised: `js-yaml` ^4.3.3, `parsanol` ^1.8.200,
+  `rhoella` ^0.3.61, `rhoella-cldr` ^0.2.44; dev floors `@types/node`
+  ^22.20.8, `tsx` ^4.23.16, `typescript` ^5.9.3.
 - Added `engines: { node: ">=22" }` to `package.json`.
 - CI/release hygiene: least-privilege `permissions`, per-PR concurrency,
   a serialized release concurrency group, aligned `actions/checkout@v7`,

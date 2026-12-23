@@ -50,15 +50,15 @@
     "pack-smoke": "bash scripts/pack-smoke.sh"
   },
   "dependencies": {
-    "js-yaml": "^4.1.0",
-    "parsanol": "^1.8.180",
-    "rhoella": "^0.3.0",
-    "rhoella-cldr": "^0.2.11"
+    "js-yaml": "^4.3.3",
+    "parsanol": "^1.8.200",
+    "rhoella": "^0.3.61",
+    "rhoella-cldr": "^0.2.44"
   },
   "devDependencies": {
     "@types/js-yaml": "^4.0.9",
-    "@types/node": "^22",
-    "tsx": "^4",
-    "typescript": "^5"
+    "@types/node": "^22.20.8",
+    "tsx": "^4.23.16",
+    "typescript": "^5.9.3"
   }
 }
