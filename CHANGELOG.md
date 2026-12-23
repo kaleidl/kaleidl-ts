@@ -4,6 +4,13 @@ All notable changes to this project are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 This project does not tag releases; versions are anchored on the version-bump commits.
 
+## [Unreleased]
+
+- Added `engines: { node: ">=22" }` to `package.json`.
+- CI/release hygiene: least-privilege `permissions`, per-PR concurrency,
+  a serialized release concurrency group, aligned `actions/checkout@v7`,
+  and a Dependabot config (github-actions + npm).
+
 ## [0.1.25] - 2026-12-22
 
 - Version aligned to the fleet-wide 0.1.25 line (no functional change;

@@ -13,6 +13,13 @@ on:
     branches: [main]
   pull_request:
 
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   # TESTSUITE_REF pins the published snapshot (kaleidl/kaleidl-testsuite
   # v0.1.9, the isa-syntax conformance profile).
