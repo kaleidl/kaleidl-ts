@@ -1,0 +1,41 @@
+{
+  "name": "kaleidl-lml",
+  "displayName": "LML (LADL) syntax",
+  "description": "Syntax highlighting for LML — the MN 112 (LADL) label profile language",
+  "version": "0.1.0",
+  "publisher": "kaleidl",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kaleidl/kaleidl-ts"
+  },
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": ["Programming Languages"],
+  "contributes": {
+    "languages": [
+      {
+        "id": "lml",
+        "aliases": ["LML", "lml", "LADL"],
+        "extensions": [".lml"],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "lml",
+        "scopeName": "source.lml",
+        "path": "./syntaxes/lml.tmLanguage.json"
+      }
+    ]
+  },
+  "scripts": {
+    "test": "node --test test/tokenize.test.mjs",
+    "package": "npx --yes @vscode/vsce package --no-dependencies"
+  },
+  "devDependencies": {
+    "vscode-oniguruma": "^2.0.1",
+    "vscode-textmate": "^9.2.0"
+  }
+}

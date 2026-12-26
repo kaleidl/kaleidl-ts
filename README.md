@@ -71,6 +71,18 @@ malformed or unresolved `{ref:}` references, YAML aliases or custom tags,
 and repeated mapping keys. Failures throw `ParseError` for shape
 rejections or `ResolutionError` for an undefined reference.
 
+## Editor support
+
+`editors/vscode/` is a syntax-only VS Code extension (`kaleidl-lml`):
+the TextMate grammar `syntaxes/lml.tmLanguage.json` highlights `.lml`
+profiles — instance declarations (`instance Name < Type {`,
+`instance "Name" { isa Type;`, `LabelStyle "Name" {`), properties,
+`ref:(Name)` references, comments, the `definition { … }` prose block,
+numbers, and the `%n` / `%pn` / `%h` / `%parent` / `%self` and Fluent
+`{token}` placeholders in strings. The same grammar serves any editor
+built on TextMate grammars; `npm test` in that directory tokenizes the
+vendored `.lml` profiles with vscode-textmate.
+
 ## Links
 
 - [Playground](https://www.kaleidl.org/playground) — try a profile in the browser

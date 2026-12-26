@@ -60,3 +60,21 @@ jobs:
       - run: npm ci
       - name: Pack the tarball and smoke-test plain require() and import()
         run: npm run pack-smoke
+
+  # The LML TextMate grammar (editors/vscode, kaleidl/kaleidl-ts#70):
+  # tokenize the vendored .lml profiles with vscode-textmate — the
+  # tokenizer VS Code uses — and assert the scopes the grammar emits.
+  # A broken grammar degrades silently in an editor, so it is a CI job.
+  grammar:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Install the tokenizer (vscode-textmate, vscode-oniguruma)
+        working-directory: editors/vscode
+        run: npm ci
+      - name: Tokenize the vendored LML profiles with the grammar
+        working-directory: editors/vscode
+        run: npm test
