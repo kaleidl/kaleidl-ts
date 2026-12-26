@@ -6,6 +6,16 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+- LML syntax highlighting (kaleidl/kaleidl-ts#70): `editors/vscode/` is a
+  syntax-only VS Code extension (`kaleidl-lml`) carrying the TextMate
+  grammar `syntaxes/lml.tmLanguage.json` for `source.lml` — the
+  `instance Name < Type {` and `instance "Name" { isa Type;` forms, the
+  typed positional `LabelStyle "Name" {`, `key = value` / `key "value"`
+  properties, `ref:(Name)` references, numbers, `//` comments, the
+  `definition { … }` prose block, and the `%n` / `%pn` / `%h` /
+  `%parent` / `%self` and Fluent `{token}` string placeholders.
+  `test/tokenize.test.mjs` tokenizes the vendored `.lml` profiles with
+  vscode-textmate and asserts the scopes; the CI `grammar` job runs it.
 - Dependency floors raised: `js-yaml` ^4.3.3, `parsanol` ^1.8.200,
   `rhoella` ^0.3.61, `rhoella-cldr` ^0.2.44; dev floors `@types/node`
   ^22.20.8, `tsx` ^4.23.16, `typescript` ^5.9.3.

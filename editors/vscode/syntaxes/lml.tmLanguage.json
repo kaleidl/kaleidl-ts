@@ -1,0 +1,107 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "LML (LADL)",
+  "scopeName": "source.lml",
+  "fileTypes": ["lml"],
+  "patterns": [
+    { "include": "#comment" },
+    { "include": "#instance" },
+    { "include": "#typed-instance" },
+    { "include": "#isa" },
+    { "include": "#definition-block" },
+    { "include": "#property" },
+    { "include": "#positional-property" },
+    { "include": "#reference" },
+    { "include": "#string" },
+    { "include": "#number" },
+    { "include": "#type" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comment": {
+      "name": "comment.line.double-slash.lml",
+      "match": "//.*$"
+    },
+    "instance": {
+      "match": "^\\s*(instance)\\s+(\"[^\"]*\"|[A-Za-z_][\\w-]*)(?:\\s*(<)\\s*([A-Za-z_][\\w-]*))?",
+      "captures": {
+        "1": { "name": "keyword.control.instance.lml" },
+        "2": { "name": "entity.name.type.instance.lml" },
+        "3": { "name": "keyword.operator.inheritance.lml" },
+        "4": { "name": "entity.name.type.lml" }
+      }
+    },
+    "typed-instance": {
+      "match": "^\\s*([A-Z][A-Za-z0-9_]*)\\s+(\"[^\"]*\")\\s*(\\{)",
+      "captures": {
+        "1": { "name": "entity.name.type.lml" },
+        "2": { "name": "entity.name.type.instance.lml" },
+        "3": { "name": "punctuation.section.block.begin.lml" }
+      }
+    },
+    "isa": {
+      "match": "\\b(isa)\\s+([A-Za-z_][\\w-]*)",
+      "captures": {
+        "1": { "name": "keyword.control.isa.lml" },
+        "2": { "name": "entity.name.type.lml" }
+      }
+    },
+    "definition-block": {
+      "begin": "^(\\s*)(definition)\\s*(\\{)\\s*$",
+      "beginCaptures": {
+        "2": { "name": "keyword.other.definition.lml" },
+        "3": { "name": "punctuation.section.block.begin.lml" }
+      },
+      "end": "^\\s*(\\})",
+      "endCaptures": {
+        "1": { "name": "punctuation.section.block.end.lml" }
+      },
+      "contentName": "markup.raw.block.lml",
+      "patterns": [{ "include": "#comment" }]
+    },
+    "property": {
+      "match": "^\\s*([A-Za-z_][\\w-]*)\\s*(=)",
+      "captures": {
+        "1": { "name": "variable.other.property.lml" },
+        "2": { "name": "keyword.operator.assignment.lml" }
+      }
+    },
+    "positional-property": {
+      "match": "^\\s*([A-Za-z_][\\w-]*)\\s+(?=\")",
+      "captures": {
+        "1": { "name": "variable.other.property.lml" }
+      }
+    },
+    "reference": {
+      "match": "\\b(ref)\\s*(:)\\s*(\\()\\s*([A-Za-z_][\\w.-]*)\\s*(?=\\))",
+      "captures": {
+        "1": { "name": "keyword.other.ref.lml" },
+        "2": { "name": "punctuation.separator.lml" },
+        "3": { "name": "punctuation.section.parens.begin.lml" },
+        "4": { "name": "entity.name.type.lml" }
+      }
+    },
+    "string": {
+      "begin": "\"",
+      "end": "\"",
+      "name": "string.quoted.double.lml",
+      "patterns": [
+        { "name": "constant.other.placeholder.lml", "match": "%[a-z]+" },
+        { "name": "variable.other.fluent.lml", "match": "\\{[A-Za-z_][\\w-]*\\}" },
+        { "name": "constant.character.escape.lml", "match": "\\\\." }
+      ]
+    },
+    "number": {
+      "name": "constant.numeric.lml",
+      "match": "\\b\\d+\\b"
+    },
+    "type": {
+      "name": "entity.name.type.lml",
+      "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+    },
+    "punctuation": {
+      "name": "punctuation.separator.lml",
+      "match": "[{}\\[\\]();,<>]"
+    }
+  }
+}
