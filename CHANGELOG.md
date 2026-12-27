@@ -6,6 +6,14 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+- Compiled profiles in the TypeScript port (kaleidl/kaleidl-rs#92):
+  `profileToCompiled(profile)` writes the core's `kaleidl-profile-compiled/1`
+  envelope, `loadProfileCompiled(source)` restores the Profile with the
+  loaders' validation (a foreign schema tag is a `ParseError`, an
+  unresolved `{ref:}` a `ResolutionError`) — byte-identical to the Rust
+  core's output on the vector profiles; `WasmCore.compileProfile(source)`
+  and a compiled profile accepted wherever the source text goes (the
+  grammar is skipped on every label).
 - The LML language server (kaleidl/kaleidl-ts#73): `editors/vscode` is
   no longer syntax-only — `server.js` (the `kaleidl-lsp` bin, stdio)
   serves diagnostics from the engine's own errors (the parser's
