@@ -128,15 +128,34 @@ KALEIDL_WASM_PKG=$PWD/wasm/pkg node --experimental-strip-types --import tsx test
 
 ## Editor support
 
-`editors/vscode/` is a syntax-only VS Code extension (`kaleidl-lml`):
-the TextMate grammar `syntaxes/lml.tmLanguage.json` highlights `.lml`
-profiles — instance declarations (`instance Name < Type {`,
-`instance "Name" { isa Type;`, `LabelStyle "Name" {`), properties,
-`ref:(Name)` references, comments, the `definition { … }` prose block,
-numbers, and the `%n` / `%pn` / `%h` / `%parent` / `%self` and Fluent
-`{token}` placeholders in strings. The same grammar serves any editor
-built on TextMate grammars; `npm test` in that directory tokenizes the
-vendored `.lml` profiles with vscode-textmate.
+`editors/vscode/` is the VS Code extension (`kaleidl-lml`) for `.lml`
+profiles:
+
+- **Highlighting** — the TextMate grammar `syntaxes/lml.tmLanguage.json`:
+  instance declarations (`instance Name < Type {`, `instance "Name" { isa
+  Type;`, `LabelStyle "Name" {`), properties, `ref:(Name)` references,
+  comments, the `definition { … }` prose block, numbers, and the `%n` /
+  `%pn` / `%h` / `%parent` / `%self` and Fluent `{token}` placeholders in
+  strings. The same grammar serves any editor built on TextMate grammars.
+- **A language server** (`kaleidl/kaleidl-ts#73`, `server.js`; also the
+  `kaleidl-lsp` bin, stdio) over the engine itself:
+  - *diagnostics* — the sealed parser's own position (`Parse failed at
+    offset … (line L, column C)`) and the validators' typed errors,
+    located at the instance they name;
+  - *completion* — the declared instance names then the built-in
+    sequences inside `ref:(…)`, the model types after `<` / `isa`, the
+    keywords on an empty line;
+  - *hover* — an instance's type and properties, a model type, a
+    built-in sequence;
+  - *document symbols* — every instance, its block as the range and its
+    name selected;
+  - *go to definition* — `ref:(Name)` to the instance's header.
+
+  The work is in `lib/lsp-core.js` (pure functions over the text and the
+  loaded profile); `main.js` is the client. `npm test` in that directory
+  tokenizes the vendored `.lml` profiles with vscode-textmate, exercises
+  the core over the vectors, and drives the server over stdio; the CI
+  `editors` job runs it against the built package.
 
 ## Links
 

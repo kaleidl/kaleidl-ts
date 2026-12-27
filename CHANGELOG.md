@@ -6,6 +6,21 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+- The LML language server (kaleidl/kaleidl-ts#73): `editors/vscode` is
+  no longer syntax-only — `server.js` (the `kaleidl-lsp` bin, stdio)
+  serves diagnostics from the engine's own errors (the parser's
+  line/column; the validators' errors located at the instance they
+  name), completion of the declared instance names and the built-in
+  sequences inside `ref:(…)`, of the model types after `<` / `isa` and
+  of the keywords, hover with an instance's type and properties,
+  document symbols (every instance, its block as the range) and
+  go-to-definition from `ref:(Name)` to the header. The core is
+  `lib/lsp-core.js` (pure functions over the text and the loaded
+  profile); `main.js` is the client. Tests: the core over the vectors
+  (`test/lsp.test.mjs`) and the server over stdio
+  (`test/lsp-server.test.mjs`); the CI `editors` job runs them against
+  the built package. The extension depends on `kaleidl` (`file:../..`)
+  and the vscode-languageserver packages.
 - The wasm core (kaleidl/kaleidl.github.io#115): `WasmCore` wraps the
   `kaleidl-wasm` package (the kaleidl-rs conformance core, wasm-bindgen
   `--target web`) and returns the same `Result` of the same `Label`
