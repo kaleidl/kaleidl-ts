@@ -39,6 +39,7 @@ async function loadCore(): Promise<WasmCore> {
       manifest: pkg.manifest,
       manifest_compiled: pkg.manifest_compiled,
       compile_profile: pkg.compile_profile,
+      Session: pkg.Session,
       version: pkg.version,
     },
     { module_or_path: response },
@@ -113,6 +114,47 @@ test("the wasm core carries the full label record and the same manifest bytes", 
   const pure = new Engine(await loadLmlFile(path.join(VECTORS, "profiles", "iso_iec_label_style.lml")))
     .label(tree).result;
   assert.deepStrictEqual([...result], [...pure]);
+});
+
+// Incremental relabel through the core (kaleidl/kaleidl-rs#91): a session
+// labels the golden tree once, then a replaced subtree relabels to the
+// full labeling of the edited document — labels and manifest alike.
+test("a wasm session relabels a subtree to the full labeling", { skip: SKIP }, async () => {
+  const core = await loadCore();
+  const tree = loadTree("golden-tree.json");
+  const profile = loadProfileText("iso_iec_label_style.lml");
+  const session = core.session(profile, tree);
+  const full = () => [...core.label(profile, session.document)].map((label) => ({ ...label }));
+  assert.deepStrictEqual([...session.result()].map((label) => ({ ...label })), full());
+
+  // Append a clause to the annex's children, the way an edit would.
+  const annexIndex = tree.children.findIndex((child) => child.id === "annex_a");
+  const annex = tree.children[annexIndex];
+  const edited = new Element({
+    type: annex.type,
+    id: annex.id,
+    context: annex.context,
+    children: [
+      ...annex.children,
+      new Element({ type: "clause", id: "added_clause", context: "ClauseContext" }),
+    ],
+  });
+  const relabeled = session.relabel([annexIndex], edited);
+  assert.deepStrictEqual([...relabeled].map((label) => ({ ...label })), full());
+  assert.deepStrictEqual(relabeled.manifest(), core.manifest(profile, session.document));
+
+  // A second relabel on the same session stays equal too.
+  const twice = new Element({
+    type: edited.type,
+    id: edited.id,
+    context: edited.context,
+    children: edited.children.slice(0, -1),
+  });
+  const relabeledTwice = session.relabel([annexIndex], twice);
+  assert.deepStrictEqual([...relabeledTwice].map((label) => ({ ...label })), full());
+
+  // The core validates the path.
+  assert.throws(() => session.relabel([99], twice), /not in the labeled tree/);
 });
 
 test("the wasm core applies a host label catalog", { skip: SKIP }, async () => {

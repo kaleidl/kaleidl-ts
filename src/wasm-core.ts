@@ -11,6 +11,8 @@
  *   import init, * as pkg from "./pkg/kaleidl_wasm.js";
  *   const core = await WasmCore.load({ init: pkg.default, ...pkg }, new URL("./pkg/kaleidl_wasm_bg.wasm", import.meta.url));
  *   const result = core.label(profileText, tree, vocabulary);
+ *   const session = core.session(profileText, tree, vocabulary);   // label once, then
+ *   session.relabel([1, 0], editedSubtree);                        // edit per change
  *
  * `profileText` is the profile source — the LML realization or the YAML
  * one, detected by a `schema:` line as the bindings do — so this path does
@@ -32,7 +34,19 @@ export interface WasmPkg {
     labels_json?: string | null,
   ): string;
   compile_profile?(profile_source: string): string;
+  /** The stateful relabel session (kaleidl/kaleidl-rs#91). */
+  Session?: new (
+    compiled: string,
+    document_json: string,
+    labels_json?: string | null,
+  ) => WasmSessionPkg;
   version(): string;
+}
+
+/** The wasm `Session` object: `relabel` returns the edited document's manifest JSON. */
+export interface WasmSessionPkg {
+  relabel(path: Uint32Array, subtree_json: string): string;
+  manifest(): string;
 }
 
 /** The compiled-profile envelope's tag (kaleidl/kaleidl-rs#86). */
@@ -47,7 +61,7 @@ function elementJson(element: Element): Record<string, unknown> {
   if (element.context) out.context = element.context;
   if (element.definition) out.definition = element.definition;
   if (element.number) out.number = element.number;
-  out.children = element.children.map(elementJson);
+  out.children = (element.children ?? []).map(elementJson);
   return out;
 }
 
@@ -124,13 +138,91 @@ export class WasmCore {
    */
   label(profile: string, tree: Element, labels: Record<string, string> = {}): Result {
     const manifest = this.manifest(profile, tree, labels);
-    const result = new Result();
-    const walk = (element: Element) => {
-      const entry = element.id ? manifest[element.id] : undefined;
-      if (entry) result.add(labelFrom(element.id, entry), element);
-      for (const child of element.children) walk(child);
-    };
-    walk(tree);
-    return result;
+    return resultOver(manifest, tree);
+  }
+
+  /**
+   * A stateful session over the document (kaleidl/kaleidl-rs#91): the
+   * core labels `tree` once from the profile (compiled here when it is
+   * not already), and `session.relabel(path, subtree)` re-labels a
+   * replaced subtree without re-walking the document. `profile` is the
+   * profile source or its compiled form, as for `label`.
+   */
+  session(profile: string, tree: Element, labels: Record<string, string> = {}): WasmSession {
+    if (!this.pkg.Session) {
+      throw new Error("this kaleidl-wasm package predates Session");
+    }
+    const compiled = isCompiled(profile) ? profile : this.compileProfile(profile);
+    const catalog = Object.keys(labels).length ? JSON.stringify(labels) : null;
+    const session = new this.pkg.Session(compiled, JSON.stringify(elementJson(tree)), catalog);
+    return new WasmSession(session, tree);
+  }
+}
+
+/** The `Result` of a manifest over a tree: every element with an id the
+ * manifest records, in document order. */
+function resultOver(manifest: Record<string, ManifestEntry>, tree: Element): Result {
+  const result = new Result();
+  const walk = (element: Element) => {
+    const entry = element.id ? manifest[element.id] : undefined;
+    if (entry) result.add(labelFrom(element.id, entry), element);
+    for (const child of element.children ?? []) walk(child);
+  };
+  walk(tree);
+  return result;
+}
+
+/**
+ * The conformance core's relabel session (kaleidl/kaleidl-rs#91): the
+ * document is labeled once by `WasmCore#session`; `relabel(path,
+ * subtree)` hands a replaced subtree to the core and returns the `Result`
+ * of the edited document — the same labels a full `WasmCore#label` of
+ * it produces. The tree the session holds is edited in place (the
+ * replacement becomes its subtree at `path`), so the `Result` keys the
+ * caller's own elements.
+ */
+export class WasmSession {
+  private manifest: Record<string, ManifestEntry>;
+
+  // Created by `WasmCore#session`.
+  constructor(
+    private readonly session: WasmSessionPkg,
+    private tree: Element,
+  ) {
+    this.manifest = JSON.parse(session.manifest());
+  }
+
+  /** The document as last labeled or relabeled. */
+  get document(): Element {
+    return this.tree;
+  }
+
+  /** The labels of the document as last labeled or relabeled. */
+  result(): Result {
+    return resultOver(this.manifest, this.tree);
+  }
+
+  /**
+   * Re-labels the subtree at `path` (child-index path from the root)
+   * with `subtree`; returns the `Result` of the edited document.
+   */
+  relabel(path: number[], subtree: Element): Result {
+    const manifestJson = this.session.relabel(
+      Uint32Array.from(path),
+      JSON.stringify(elementJson(subtree)),
+    );
+    this.splice(path, subtree);
+    this.manifest = JSON.parse(manifestJson);
+    return this.result();
+  }
+
+  private splice(path: number[], subtree: Element): void {
+    if (path.length === 0) {
+      this.tree = subtree;
+      return;
+    }
+    let node = this.tree;
+    for (let i = 0; i < path.length - 1; i++) node = node.children[path[i]];
+    node.children[path[path.length - 1]] = subtree;
   }
 }

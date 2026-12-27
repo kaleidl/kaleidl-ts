@@ -8,6 +8,15 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ### Added
 
+- Incremental relabel (kaleidl/kaleidl-rs#91): `Engine#relabel(path,
+  subtree)` re-labels one replaced subtree from the checkpoint the last
+  `label` (or `relabel`) left — `path` is the child-index path from the
+  root — and `result` / `labels` then equal a full `label` of the edited
+  tree (test/relabel.test.ts: every subtree of the 15 vector documents,
+  three edits each, chained). `WasmCore#session(profile, tree, labels)`
+  returns a `WasmSession` over the core's `Session`: `relabel(path,
+  subtree)` runs the same incremental relabel in the conformance core.
+  The wasm pin moves to 5e7bf9a (the core `Session`).
 - Profile lint (kaleidl/kaleidl-rs#101): `lint(profile)` — the same checks and codes as the core's `kaleidl::lint` (`unreachable_instance`, `context_without_labeller`, `labeller_without_template`, `duplicate_labeller_id`, `sequence_shadows_builtin`), most severe first; exported from the engine and surfaced as diagnostics by the LML language server (each finding located at the header of the instance it names), with `test/lint.test.ts`.
 
 - Compiled profiles in the TypeScript port (kaleidl/kaleidl-rs#92):
