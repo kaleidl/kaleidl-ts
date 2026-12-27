@@ -132,3 +132,19 @@ test("spaced reference tokens map through the LML loader", async () => {
   const profile = await loadLml("instance A < Labeller {\n  x = ref : (DecimalNumericSequence)\n}");
   assert.deepStrictEqual(profile.instances.A.properties.x, { ref: "DecimalNumericSequence" });
 });
+
+// A document of blank lines is the empty profile, as the reference reads
+// it (the core's LML fuzz target found the mapper refusing the parse
+// tree's bare whitespace span); the canonical LML of the empty profile
+// reads back.
+test("a document of blank lines is the empty profile and round-trips", async () => {
+  const { loadLml } = await import("../src/node.js");
+  const { profileToLml } = await import("../src/index.js");
+  for (const text of ["", "\n", "  \n\n"]) {
+    const profile = await loadLml(text);
+    assert.equal(Object.keys(profile.instances).length, 0, JSON.stringify(text));
+  }
+  const empty = await loadLml("");
+  assert.equal(profileToLml(empty), "\n");
+  assert.equal(Object.keys((await loadLml(profileToLml(empty))).instances).length, 0);
+});

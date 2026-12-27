@@ -73,14 +73,28 @@ function mapValue(node: ValueNode): any {
 }
 
 /** Map a parsanol `lml` parse tree to the Profile the engine consumes. */
+// A bare span node holding only whitespace — the parse tree of a
+// document of blank lines, which carries no instance.
+function isBlankSpan(node: any): boolean {
+  return (
+    node != null &&
+    typeof node === "object" &&
+    typeof node.offset === "number" &&
+    typeof node.value === "string" &&
+    node.value.trim() === ""
+  );
+}
+
 export function profileFromLmlTree(tree: any): Profile {
   const entries: { name: string; type: string; properties: Record<string, any> }[] = [];
   for (const node of items(tree)) {
     const inst = node?.instance;
     if (!inst) {
       // Comments are captured by the `ladl` artifact wherever `sp` appears;
-      // skip them at the instance spine.
-      if (node?.comment_line) continue;
+      // skip them at the instance spine. A document of blank lines parses to
+      // a bare whitespace span: nothing to map either, and the empty profile,
+      // as the reference reads it.
+      if (node?.comment_line || isBlankSpan(node)) continue;
       throw new ParseError("LML parse tree: expected an instance node");
     }
     // The quoted-name header form (Type "Name") captures the name with

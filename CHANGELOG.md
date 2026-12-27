@@ -6,6 +6,15 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+### Changed
+
+- A document of blank lines is the empty profile: `loadLml("")`, `loadLml("\n")`
+  and `loadLml("  \n\n")` all load, as the pure-Ruby reference reads them —
+  the LML tree mapper skipped comment nodes but refused the parse tree's
+  bare whitespace span, so the canonical LML of the empty profile (a single
+  newline) did not read back (the core's LML fuzz target found it,
+  kaleidl/kaleidl-rs#113; kaleidl-ts mirrors the fix).
+
 ### Added
 
 - CLDR in the wasm core (kaleidl/kaleidl-rs#102): `WasmCore#loadCldrData(manifest, artifacts)`
