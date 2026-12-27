@@ -57,6 +57,30 @@ console.log(labels["general"].value);   // => 1.1
 cite it. Nested sections chain through their parents (`1.1`, `A.1.2`, …),
 and the label words switch language with a dictionary you pass to `Engine`.
 
+Every label is a full record — `value`, `reference`, `hierarchical` (the
+ancestor-chain path), `sequenceValue`, `position` and `labellerId` — and
+the result prints the provenance behind each label
+(kaleidl/kaleidl-rs#85):
+
+```ts
+const result = new Engine(profile).label(tree).result;
+
+result.manifest()["scope"];
+// { assignment: "1", reference: "Clause 1", hierarchical: "1",
+//   sequence_value: "1", position: 1, labeller_id: "clause_labeller" }
+result.manifestJson();        // the same map as pretty JSON, keyed by element
+                              // id in document order — byte-identical to the
+                              // core's `manifest` bin
+labelManifest(labels["scope"]);  // one label's record
+```
+
+`result.manifest()` keys the entries by element id in document order
+(the same entries and order as the Rust `manifest` bin, the Ruby CLI's
+`kaleidl label --format manifest`, the Python `Result.manifest()` and
+the wasm `manifest()`), so a reviewer, a validation tool or an audit log
+can read why an element reads "Figure A.1": which labeller assigned it,
+from which sequence, at which position, under which context path.
+
 A runnable quickstart lives in [`examples/quickstart.mjs`](examples/quickstart.mjs).
 
 The same worked documents are run against every runtime on every change —
@@ -87,6 +111,7 @@ vendored `.lml` profiles with vscode-textmate.
 
 - [Playground](https://www.kaleidl.org/playground) — try a profile in the browser
 - [Performance](https://www.kaleidl.org/performance) — cross-runtime timings over the testsuite vectors
+- [Explainable labels](https://www.kaleidl.org/labels/explained) — the provenance behind every label
 - [Guide](https://www.kaleidl.org/guide) — write your first profile
 - [Examples](https://github.com/kaleidl/kaleidl-testsuite) — shared profiles and worked documents
 

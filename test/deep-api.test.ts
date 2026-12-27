@@ -25,6 +25,7 @@ import {
   Element,
   Engine,
   loadProfile,
+  labelManifest,
   Resolver,
   lookupSequence,
   valueFor,
@@ -103,6 +104,55 @@ test("Result.labelsByElementId matches the golden vector map", () => {
   assert.strictEqual(result.isEmpty(), false);
   // The legacy engine.labels Map keeps working, over the same objects.
   assert.strictEqual(engine.labels.size, result.size);
+});
+
+test("Result.manifest carries every label record in document order", () => {
+  const profile = loadVectorProfile("iso_iec_label_style.yaml");
+  const tree = loadTree("golden-tree.json");
+  const result = new Engine(profile).label(tree).result;
+  const manifest = result.manifest();
+  // Document order is the walk's: the labeled elements' ids as the
+  // tree yields them.
+  const labeledIds: string[] = [];
+  for (const element of tree) {
+    if (result.labelFor(element) !== null) labeledIds.push(element.id);
+  }
+  assert.deepStrictEqual(Object.keys(manifest), labeledIds);
+  const expected = loadExpected("golden-tree-labels.json");
+  for (const [id, entry] of Object.entries(manifest)) {
+    assert.deepStrictEqual(
+      entry,
+      labelManifest(result.labelsByElementId()[id]),
+      `${id}: the entry is the label's own record`,
+    );
+    assert.deepStrictEqual(Object.keys(entry), [
+      "assignment",
+      "reference",
+      "hierarchical",
+      "sequence_value",
+      "position",
+      "labeller_id",
+    ]);
+    assert.strictEqual(entry.assignment, expected[id].assignment, id);
+    assert.strictEqual(entry.reference, expected[id].reference, id);
+  }
+  // The provenance behind three golden-tree labels.
+  assert.deepStrictEqual(manifest.scope, {
+    assignment: "1",
+    reference: "Clause 1",
+    hierarchical: "1",
+    sequence_value: "1",
+    position: 1,
+    labeller_id: "clause_labeller",
+  });
+  assert.strictEqual(manifest.general.hierarchical, "1.1");
+  assert.strictEqual(manifest.fig_arch.labeller_id, "figure_labeller");
+  assert.strictEqual(manifest.note_single.reference, "Clause 2, NOTE");
+  assert.strictEqual(manifest.note_single.labeller_id, "note_labeller");
+  // The text form is the same manifest, newline-terminated.
+  const text = result.manifestJson();
+  assert.ok(text.endsWith("\n"));
+  assert.deepStrictEqual(JSON.parse(text), manifest);
 });
 
 test("the full Label surface matches the Ruby reference walk of the golden tree", () => {

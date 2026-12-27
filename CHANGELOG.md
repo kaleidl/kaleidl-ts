@@ -6,6 +6,12 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+- Explainable labels (kaleidl/kaleidl-rs#85): `Result.manifest()` keys
+  every labeled element's full record (`assignment`, `reference`,
+  `hierarchical`, `sequence_value`, `position`, `labeller_id`) by element
+  id in document order; `Result.manifestJson()` is the same map as pretty
+  JSON — byte-identical to the core's `manifest` bin; `labelManifest(label)`
+  is one label's record (`ManifestEntry`).
 - LML syntax highlighting (kaleidl/kaleidl-ts#70): `editors/vscode/` is a
   syntax-only VS Code extension (`kaleidl-lml`) carrying the TextMate
   grammar `syntaxes/lml.tmLanguage.json` for `source.lml` — the
