@@ -132,6 +132,11 @@ const again = core.label(compiled, tree, vocabulary);
 // returns the Result of the edited document.
 const session = core.session(profileText, tree, vocabulary);
 const relabeled = session.relabel([1, 0], editedSubtree);
+
+// The CLDR package from memory (kaleidl/kaleidl-rs#102): a browser has no
+// filesystem, so the host registers the artifacts it fetched — the plural
+// selectors then resolve in the core instead of falling back.
+core.loadCldrData(manifestText, { "plural-rules.json": pluralRulesText });
 ```
 
 The same compiled form exists in the pure engine:
