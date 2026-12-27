@@ -626,6 +626,74 @@ export function loadProfile(text: string): Profile {
 
 export class SequenceExhaustedError extends KaleidlError {}
 
+/** The schema tag of the compiled-profile form (kaleidl/kaleidl-rs#86). */
+export const COMPILED_PROFILE_SCHEMA = "kaleidl-profile-compiled/1";
+
+/**
+ * The compiled-profile form of a loaded profile (kaleidl/kaleidl-rs#86,
+ * kaleidl/kaleidl-rs#92): the cache envelope the Rust core and the wasm
+ * bindings read without the grammar — the same bytes every runtime
+ * writes for the same profile.
+ */
+export function profileToCompiled(profile: Profile): string {
+  return JSON.stringify({
+    schema: COMPILED_PROFILE_SCHEMA,
+    instances: Object.values(profile.instances).map((instance) => ({
+      name: instance.name,
+      type: instance.type,
+      properties: instance.properties,
+    })),
+  });
+}
+
+/**
+ * Loads a compiled profile (the inverse of `profileToCompiled`). The
+ * loaders' validation applies, so a stale or hand-edited cache never
+ * labels differently from its source: a foreign schema tag is a
+ * `ParseError`, an unresolved `{ref:}` a `ResolutionError`.
+ */
+export function loadProfileCompiled(source: string): Profile {
+  let data: any;
+  try {
+    data = JSON.parse(source);
+  } catch (err: any) {
+    throw new ParseError(`compiled profile parse failed: ${err?.message ?? String(err)}`);
+  }
+  if (!isPlainObject(data)) {
+    throw new ParseError("compiled profile parse failed: expected an object");
+  }
+  if (data.schema !== COMPILED_PROFILE_SCHEMA) {
+    throw new ParseError(
+      `unsupported compiled profile schema ${JSON.stringify(data.schema)}; expected ${JSON.stringify(COMPILED_PROFILE_SCHEMA)}`,
+    );
+  }
+  if (!Array.isArray(data.instances)) {
+    throw new ParseError("compiled profile parse failed: `instances` must be a sequence");
+  }
+  const entries = data.instances.map((raw: any) => {
+    if (
+      !isPlainObject(raw) ||
+      typeof raw.name !== "string" ||
+      raw.name === "" ||
+      typeof raw.type !== "string" ||
+      raw.type === ""
+    ) {
+      throw new ParseError("compiled profile instance must be an object with name and type");
+    }
+    const properties = raw.properties === null || raw.properties === undefined ? {} : raw.properties;
+    if (!isPlainObject(properties)) {
+      throw new ParseError(`instance ${JSON.stringify(raw.name)} properties must be a mapping`);
+    }
+    return { name: raw.name, type: raw.type, properties };
+  });
+  validateProfileEntries(entries);
+  const instances: Record<string, Instance> = {};
+  for (const entry of entries) {
+    instances[entry.name] = entry;
+  }
+  return new Profile(instances);
+}
+
 // The default sequences required of a LADL-compliant runtime (MN 112
 // "NumericSequence") — loaded from the shared builtins.json definitions.
 export const BUILTIN_SEQUENCE_SPECS: Record<

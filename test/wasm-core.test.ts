@@ -11,7 +11,13 @@ import assert from "node:assert";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { pathToFileURL } from "node:url";
-import { Element, loadProfile, Engine, WasmCore } from "../src/index.js";
+import {
+  Element,
+  loadProfile,
+  profileToCompiled,
+  Engine,
+  WasmCore,
+} from "../src/index.js";
 import { loadLmlFile } from "../src/node.js";
 
 const VECTORS = path.resolve(import.meta.dirname ?? ".", "..", "vectors");
@@ -28,7 +34,13 @@ async function loadCore(): Promise<WasmCore> {
   const bytes = fs.readFileSync(PKG_WASM);
   const response = new Response(bytes, { headers: { "Content-Type": "application/wasm" } });
   return WasmCore.load(
-    { init: pkg.default, manifest: pkg.manifest, version: pkg.version },
+    {
+      init: pkg.default,
+      manifest: pkg.manifest,
+      manifest_compiled: pkg.manifest_compiled,
+      compile_profile: pkg.compile_profile,
+      version: pkg.version,
+    },
     { module_or_path: response },
   );
 }
@@ -147,6 +159,21 @@ test("every preset vector set labels identically through the wasm core and the p
       `${profileName} → ${treeName}: the walk matches the pure engine label by label`,
     );
   }
+});
+
+test("the wasm core compiles once and labels from the compiled form identically", {
+  skip: SKIP,
+}, async () => {
+  const core = await loadCore();
+  const tree = loadTree("golden-tree.json");
+  const source = loadProfileText("iso_iec_label_style.lml");
+  // The compiled bytes are the core's: the pure engine writes the same.
+  assert.strictEqual(core.compileProfile(source), profileToCompiled(await loadLmlFile(path.join(VECTORS, "profiles", "iso_iec_label_style.lml"))));
+  const compiled = core.compileProfile(source);
+  const fromSource = core.label(source, tree);
+  const fromCompiled = core.label(compiled, tree);
+  assert.deepStrictEqual([...fromCompiled], [...fromSource]);
+  assert.strictEqual(core.manifestJson(compiled, tree), core.manifestJson(source, tree));
 });
 
 test("the wasm core refuses a broken profile", { skip: SKIP }, async () => {

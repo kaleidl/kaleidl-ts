@@ -9,12 +9,15 @@
  * the site's conformance test hold them to it).
  *
  *   import init, * as pkg from "./pkg/kaleidl_wasm.js";
- *   const core = await WasmCore.load(pkg, new URL("./pkg/kaleidl_wasm_bg.wasm", import.meta.url));
+ *   const core = await WasmCore.load({ init: pkg.default, ...pkg }, new URL("./pkg/kaleidl_wasm_bg.wasm", import.meta.url));
  *   const result = core.label(profileText, tree, vocabulary);
  *
  * `profileText` is the profile source — the LML realization or the YAML
  * one, detected by a `schema:` line as the bindings do — so this path does
- * not need the sealed parser artifact the pure engine loads for LML.
+ * not need the sealed parser artifact the pure engine loads for LML. A
+ * profile that does not change between runs is compiled once
+ * (`compileProfile`, kaleidl/kaleidl-rs#92) and the compiled text passed
+ * where the source would go: the grammar is then skipped on every label.
  */
 
 import { Element, Result, type Label, type ManifestEntry } from "./index.js";
@@ -23,7 +26,20 @@ import { Element, Result, type Label, type ManifestEntry } from "./index.js";
 export interface WasmPkg {
   init(module_or_path?: unknown): Promise<unknown>;
   manifest(profile: string, document_json: string, labels_json?: string | null): string;
+  manifest_compiled?(
+    compiled: string,
+    document_json: string,
+    labels_json?: string | null,
+  ): string;
+  compile_profile?(profile_source: string): string;
   version(): string;
+}
+
+/** The compiled-profile envelope's tag (kaleidl/kaleidl-rs#86). */
+const COMPILED_TAG = '"schema":"kaleidl-profile-compiled/1"';
+
+function isCompiled(profile: string): boolean {
+  return profile.trimStart().startsWith("{") && profile.includes(COMPILED_TAG);
 }
 
 function elementJson(element: Element): Record<string, unknown> {
@@ -58,35 +74,56 @@ export class WasmCore {
   }
 
   /**
+   * The compiled-profile form of a profile source (kaleidl/kaleidl-rs#92):
+   * pass it where the source would go and the grammar is skipped. The
+   * bytes are the core's — the same `profileToCompiled` writes in the
+   * pure engine.
+   */
+  compileProfile(profileSource: string): string {
+    if (!this.pkg.compile_profile) {
+      throw new Error("this kaleidl-wasm package predates compile_profile");
+    }
+    return this.pkg.compile_profile(profileSource);
+  }
+
+  /**
    * The label manifest of a labeled document: every labeled element's full
    * record keyed by element id in document order — the core bin's own
-   * output, parsed.
+   * output, parsed. `profile` is the profile source or its compiled form.
    */
   manifest(
-    profileSource: string,
+    profile: string,
     tree: Element,
     labels: Record<string, string> = {},
   ): Record<string, ManifestEntry> {
-    return JSON.parse(this.manifestJson(profileSource, tree, labels));
+    return JSON.parse(this.manifestJson(profile, tree, labels));
   }
 
   /** The manifest as the core prints it: pretty JSON with a trailing newline. */
   manifestJson(
-    profileSource: string,
+    profile: string,
     tree: Element,
     labels: Record<string, string> = {},
   ): string {
     const catalog = Object.keys(labels).length ? JSON.stringify(labels) : null;
-    return this.pkg.manifest(profileSource, JSON.stringify(elementJson(tree)), catalog);
+    const document = JSON.stringify(elementJson(tree));
+    if (isCompiled(profile)) {
+      if (!this.pkg.manifest_compiled) {
+        throw new Error("this kaleidl-wasm package predates manifest_compiled");
+      }
+      return this.pkg.manifest_compiled(profile, document, catalog);
+    }
+    return this.pkg.manifest(profile, document, catalog);
   }
 
   /**
-   * Labels the tree with the profile source; returns a `Result` of the
-   * same `Label` records the pure engine produces (`Engine#label`), in
-   * document order, keyed by element identity and by id.
+   * Labels the tree with the profile source (or its compiled form);
+   * returns a `Result` of the same `Label` records the pure engine
+   * produces (`Engine#label`), in document order, keyed by element
+   * identity and by id.
    */
-  label(profileSource: string, tree: Element, labels: Record<string, string> = {}): Result {
-    const manifest = this.manifest(profileSource, tree, labels);
+  label(profile: string, tree: Element, labels: Record<string, string> = {}): Result {
+    const manifest = this.manifest(profile, tree, labels);
     const result = new Result();
     const walk = (element: Element) => {
       const entry = element.id ? manifest[element.id] : undefined;

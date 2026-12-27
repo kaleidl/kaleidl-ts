@@ -108,10 +108,20 @@ same `Label` records the pure engine does, for the profile source text
 import init, * as pkg from "./pkg/kaleidl_wasm.js";
 import { WasmCore } from "kaleidl";
 
-const core = await WasmCore.load({ init, manifest: pkg.manifest, version: pkg.version });
+const core = await WasmCore.load({ init, ...pkg });
 const result = core.label(profileText, tree, vocabulary);   // a Result
 result.manifest();    // the full records, document order
+
+// Compile once, label many (kaleidl/kaleidl-rs#92): the compiled text
+// goes where the source does and the grammar is skipped.
+const compiled = core.compileProfile(profileText);
+const again = core.label(compiled, tree, vocabulary);
 ```
+
+The same compiled form exists in the pure engine:
+`profileToCompiled(profile)` / `loadProfileCompiled(source)` write and
+read the core's `kaleidl-profile-compiled/1` envelope — the bytes the
+Rust core writes for the same profile.
 
 A caller uses it where WebAssembly is available (the site playground
 does) and falls back to the pure engine where it is not — the two
