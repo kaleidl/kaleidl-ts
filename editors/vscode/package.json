@@ -1,8 +1,8 @@
 {
   "name": "kaleidl-lml",
-  "displayName": "LML (LADL) syntax",
-  "description": "Syntax highlighting for LML — the MN 112 (LADL) label profile language",
-  "version": "0.1.0",
+  "displayName": "LML (LADL) language support",
+  "description": "LML \u2014 the MN 112 (LADL) label profile language: syntax highlighting, diagnostics, completion, hover, document symbols and go-to-definition from the kaleidl engine",
+  "version": "0.2.0",
   "publisher": "kaleidl",
   "license": "MIT",
   "repository": {
@@ -12,13 +12,25 @@
   "engines": {
     "vscode": "^1.80.0"
   },
-  "categories": ["Programming Languages"],
+  "categories": [
+    "Programming Languages"
+  ],
+  "main": "./main.js",
+  "bin": {
+    "kaleidl-lsp": "./server.js"
+  },
   "contributes": {
     "languages": [
       {
         "id": "lml",
-        "aliases": ["LML", "lml", "LADL"],
-        "extensions": [".lml"],
+        "aliases": [
+          "LML",
+          "lml",
+          "LADL"
+        ],
+        "extensions": [
+          ".lml"
+        ],
         "configuration": "./language-configuration.json"
       }
     ],
@@ -31,8 +43,14 @@
     ]
   },
   "scripts": {
-    "test": "node --test test/tokenize.test.mjs",
+    "test": "node --test test/tokenize.test.mjs test/lsp.test.mjs test/lsp-server.test.mjs",
     "package": "npx --yes @vscode/vsce package --no-dependencies"
+  },
+  "dependencies": {
+    "kaleidl": "file:../..",
+    "vscode-languageclient": "^9.0.1",
+    "vscode-languageserver": "^9.0.1",
+    "vscode-languageserver-textdocument": "^1.0.11"
   },
   "devDependencies": {
     "vscode-oniguruma": "^2.0.1",
