@@ -13,6 +13,7 @@
  *   const result = core.label(profileText, tree, vocabulary);
  *   const session = core.session(profileText, tree, vocabulary);   // label once, then
  *   session.relabel([1, 0], editedSubtree);                        // edit per change
+ *   core.loadCldrData(manifestText, { "plural-rules.json": text }); // plural selectors
  *
  * `profileText` is the profile source — the LML realization or the YAML
  * one, detected by a `schema:` line as the bindings do — so this path does
@@ -40,6 +41,8 @@ export interface WasmPkg {
     document_json: string,
     labels_json?: string | null,
   ) => WasmSessionPkg;
+  load_cldr_data_text?(manifest: string): void;
+  set_cldr_artifact?(path: string, text: string): void;
   version(): string;
 }
 
@@ -139,6 +142,26 @@ export class WasmCore {
   label(profile: string, tree: Element, labels: Record<string, string> = {}): Result {
     const manifest = this.manifest(profile, tree, labels);
     return resultOver(manifest, tree);
+  }
+
+  /**
+   * Installs the rhoella-cldr package from memory (kaleidl/kaleidl-rs#102)
+   * so the CLDR plural selectors resolve in the core: `manifest` is the
+   * package's manifest.json text and `artifacts` maps each manifest path
+   * ("plural-rules.json", "units/en.json", …) to its JSON text — the
+   * artifacts the host fetched. Every read stays checksum-verified against
+   * the manifest, exactly like the directory source the native runtimes
+   * read. Without it, a catalog selector that needs the tables throws and
+   * the caller falls back to the pure engine.
+   */
+  loadCldrData(manifest: string, artifacts: Record<string, string>): void {
+    if (!this.pkg.load_cldr_data_text || !this.pkg.set_cldr_artifact) {
+      throw new Error("this kaleidl-wasm package predates the CLDR loader");
+    }
+    this.pkg.load_cldr_data_text(manifest);
+    for (const [path, text] of Object.entries(artifacts)) {
+      this.pkg.set_cldr_artifact(path, text);
+    }
   }
 
   /**

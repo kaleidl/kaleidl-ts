@@ -8,6 +8,11 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ### Added
 
+- CLDR in the wasm core (kaleidl/kaleidl-rs#102): `WasmCore#loadCldrData(manifest, artifacts)`
+  installs the rhoella-cldr package from memory — the manifest text and
+  each fetched artifact under its manifest path — so the core resolves
+  the plural selectors itself instead of the caller falling back to the
+  pure engine; every read stays checksum-verified against the manifest.
 - Incremental relabel (kaleidl/kaleidl-rs#91): `Engine#relabel(path,
   subtree)` re-labels one replaced subtree from the checkpoint the last
   `label` (or `relabel`) left — `path` is the child-index path from the

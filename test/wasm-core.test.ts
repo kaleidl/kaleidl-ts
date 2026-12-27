@@ -40,11 +40,21 @@ async function loadCore(): Promise<WasmCore> {
       manifest_compiled: pkg.manifest_compiled,
       compile_profile: pkg.compile_profile,
       Session: pkg.Session,
+      load_cldr_data_text: pkg.load_cldr_data_text,
+      set_cldr_artifact: pkg.set_cldr_artifact,
       version: pkg.version,
     },
     { module_or_path: response },
   );
 }
+
+// The rhoella-cldr data the in-memory source is installed from: the
+// directory the native runtimes read (RHOELLA_CLDR_DATA), or the sibling
+// checkout; without one the CLDR cases below skip, saying why.
+const CLDR_DIR =
+  process.env.RHOELLA_CLDR_DATA ??
+  path.resolve(import.meta.dirname ?? ".", "..", "..", "rhoella-cldr", "data");
+const HAVE_CLDR = fs.existsSync(path.join(CLDR_DIR, "manifest.json"));
 
 function loadTree(name: string): Element {
   const data = JSON.parse(fs.readFileSync(path.join(VECTORS, "documents", name), "utf-8"));
@@ -216,6 +226,36 @@ test("the wasm core compiles once and labels from the compiled form identically"
   const fromCompiled = core.label(compiled, tree);
   assert.deepStrictEqual([...fromCompiled], [...fromSource]);
   assert.strictEqual(core.manifestJson(compiled, tree), core.manifestJson(source, tree));
+});
+
+// The CLDR package from memory (kaleidl/kaleidl-rs#102): once the manifest
+// and the plural rules are installed, the wasm core labels the
+// cldr-plurals vector — the case that threw CldrError before — byte-exact
+// against the expected map, and identically to the pure engine.
+test("the wasm core labels the CLDR plurals vector once the package is installed from memory", { skip: SKIP }, async () => {
+  const skipCldr = HAVE_CLDR
+    ? false
+    : `no rhoella-cldr data at ${CLDR_DIR} (set RHOELLA_CLDR_DATA)`;
+  if (skipCldr) {
+    test.skip(skipCldr);
+    return;
+  }
+  const core = await loadCore();
+  const manifest = fs.readFileSync(path.join(CLDR_DIR, "manifest.json"), "utf-8");
+  const pluralRules = fs.readFileSync(path.join(CLDR_DIR, "plural-rules.json"), "utf-8");
+  const catalog = fs.readFileSync(
+    path.join(VECTORS, "documents", "cldr-plurals-labels.json"),
+    "utf-8",
+  );
+  const tree = loadTree("cldr-plurals-tree.json");
+  const profile = loadProfileText("cldr_plurals_label_style.yaml");
+  assert.throws(() => core.label(profile, tree, JSON.parse(catalog)), /CLDR data/);
+  core.loadCldrData(manifest, { "plural-rules.json": pluralRules });
+  const got: Record<string, any> = {};
+  for (const [id, label] of Object.entries(core.label(profile, tree, JSON.parse(catalog)).labelsByElementId())) {
+    got[id] = { assignment: label.value, reference: label.reference };
+  }
+  assert.deepStrictEqual(got, loadExpected("cldr-plurals-tree-labels.json"));
 });
 
 test("the wasm core refuses a broken profile", { skip: SKIP }, async () => {
