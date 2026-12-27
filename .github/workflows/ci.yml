@@ -108,9 +108,9 @@ jobs:
         working-directory: kaleidl-rs
         run: |
           set -euo pipefail
+          cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown
           version=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/version = |"/, ""); print; exit}' wasm/Cargo.lock)
           cargo install wasm-bindgen-cli --version "$version" --locked
-          cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown
           wasm-bindgen --target web --out-dir wasm/pkg \
             wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
       - name: Hold the wasm core to the pure engine
