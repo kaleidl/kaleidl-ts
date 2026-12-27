@@ -27,7 +27,10 @@ async function loadCore(): Promise<WasmCore> {
   const pkg = await import(pathToFileURL(PKG_JS).href);
   const bytes = fs.readFileSync(PKG_WASM);
   const response = new Response(bytes, { headers: { "Content-Type": "application/wasm" } });
-  return WasmCore.load(pkg, { module_or_path: response });
+  return WasmCore.load(
+    { init: pkg.default, manifest: pkg.manifest, version: pkg.version },
+    { module_or_path: response },
+  );
 }
 
 function loadTree(name: string): Element {
