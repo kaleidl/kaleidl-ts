@@ -53,6 +53,16 @@ console.log(labels["scope"].reference); // => Clause 1
 console.log(labels["general"].value);   // => 1.1
 ```
 
+After `label`, an edit to one subtree is `relabel(path, subtree)` —
+`path` is the child-index path of the replaced element from the root —
+which re-labels only what moved (kaleidl/kaleidl-rs#91):
+
+```ts
+const engine = new Engine(profile).label(tree);
+engine.relabel([0, 0], new Element({ type: "subclause", id: "general", context: "ClauseContext" }));
+engine.labels.get("general")?.value;    // the edited document's label
+```
+
 `value` is the label on the element; `reference` is how other elements
 cite it. Nested sections chain through their parents (`1.1`, `A.1.2`, …),
 and the label words switch language with a dictionary you pass to `Engine`.
@@ -116,6 +126,12 @@ result.manifest();    // the full records, document order
 // goes where the source does and the grammar is skipped.
 const compiled = core.compileProfile(profileText);
 const again = core.label(compiled, tree, vocabulary);
+
+// Relabel a changed subtree in the core itself (kaleidl/kaleidl-rs#91):
+// the session labels the tree once; relabel edits it in place and
+// returns the Result of the edited document.
+const session = core.session(profileText, tree, vocabulary);
+const relabeled = session.relabel([1, 0], editedSubtree);
 ```
 
 The same compiled form exists in the pure engine:

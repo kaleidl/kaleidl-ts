@@ -1274,6 +1274,34 @@ interface Entry {
   hierarchical: string | null;
   local: string | null;
   global: string | null;
+  /// The hierarchical separator the entry's path was joined with.
+  separator: string;
+}
+
+/// The labeled tree's mirror (kaleidl/kaleidl-rs#91): what `relabel`
+/// reads the ancestor frames off and splices a replacement into.
+interface Snapshot {
+  element: Element;
+  declared: string | null | undefined;
+  children: Snapshot[];
+}
+
+function snapshotOf(element: Element): Snapshot {
+  return {
+    element,
+    declared: element.context,
+    children: element.children.map(snapshotOf),
+  };
+}
+
+/// Lexicographic order of two child-index paths (a proper prefix sorts
+/// first) — the document order of the plan.
+function comparePaths(a: number[], b: number[]): number {
+  const length = Math.min(a.length, b.length);
+  for (let i = 0; i < length; i++) {
+    if (a[i] !== b[i]) return a[i] < b[i] ? -1 : 1;
+  }
+  return a.length === b.length ? 0 : a.length < b.length ? -1 : 1;
 }
 
 // MN 112 "Label context condition" (lib/kaleidl/label_context_condition.rb):
@@ -1323,6 +1351,12 @@ export class Engine {
   readonly resolved: Resolver;
   private labelsInput: Record<string, string>;
   private plan: Entry[] = [];
+  /// The element path of each plan entry (parallel to `plan`): the
+  /// range a relabel splices (kaleidl/kaleidl-rs#91).
+  private paths: number[][] = [];
+  /// The labeled tree's mirror, set by `label` and spliced by
+  /// `relabel`; null before the first label.
+  private snapshot: Snapshot | null = null;
   /// The last position taken per counter key (an all-digit explicit
   /// number moves it, so the next sibling follows on from it).
   private totals = new Map<string, number>();
@@ -1343,27 +1377,249 @@ export class Engine {
 
   label(tree: Element): this {
     this.plan = [];
+    this.paths = [];
+    this.snapshot = snapshotOf(tree);
     this.totals = new Map();
     this.counts = new Map();
     this.labels = new Map();
     this._result = new Result();
-    this.walk(tree, []);
-    this.render();
+    this.walk(tree, [], []);
+    for (let i = 0; i < this.plan.length; i++) this.renderEntry(i);
+    this.rebuildResult();
     return this;
   }
 
-  private walk(element: Element, ancestors: Frame[]): void {
+  /**
+   * Re-labels one replaced subtree from the checkpoint the last `label`
+   * (or `relabel`) left — the core's `Engine::relabel`
+   * (kaleidl/kaleidl-rs#91). `path` is the child-index path of the
+   * replaced element from the tree root (`[1, 0]` is the first child of
+   * the root's second child) and `subtree` its new content. The rest of
+   * the tree is not walked again: the subtree is planned from the
+   * counters as they stood at its entry, the counters are replayed over
+   * the entries after it, and only the labels that moved are rendered
+   * again — `result` then equals a full `label` of the edited tree.
+   */
+  relabel(path: number[], subtree: Element): this {
+    if (!this.snapshot) {
+      throw new KaleidlError("relabel requires a completed label()");
+    }
+
+    // 1. The ancestor frames, from the snapshot at `path`; a path the
+    //    labeled tree does not have is an error.
+    const ancestors: Frame[] = [];
+    let prefix: number[] = [];
+    let node = this.snapshot;
+    for (const index of path) {
+      ancestors.push({
+        element: node.element,
+        declared: node.declared,
+        entry: this.entryAtPath(prefix),
+      });
+      const child = node.children[index];
+      if (!child) {
+        throw new KaleidlError(
+          `relabel path ${JSON.stringify(path)} is not in the labeled tree`,
+        );
+      }
+      node = child;
+      prefix = [...prefix, index];
+    }
+
+    // 2. The plan range the replaced subtree occupies (contiguous: the
+    //    plan is in document order, the lexicographic path order).
+    const inside = (p: number[]) =>
+      p.length >= path.length &&
+      path.every((index, i) => p[i] === index);
+    let start = 0;
+    let hi = this.paths.length;
+    while (start < hi) {
+      const mid = (start + hi) >> 1;
+      if (!inside(this.paths[mid]) && comparePaths(this.paths[mid], path) < 0) {
+        start = mid + 1;
+      } else {
+        hi = mid;
+      }
+    }
+    let end = start;
+    while (end < this.paths.length && inside(this.paths[end])) end++;
+    const oldRangeLen = end - start;
+
+    // 3. The counter state at the subtree's entry, and the final counts
+    //    before the edit.
+    const preCounts = new Map<string, number>();
+    const preTotals = new Map<string, number>();
+    this.replayCounters(this.plan.slice(0, start), preCounts, preTotals);
+    const oldFinalCounts = new Map(this.counts);
+
+    // 4. Walk the new subtree from the state before the old one.
+    this.counts = preCounts;
+    this.totals = preTotals;
+    const oldPlanLen = this.plan.length;
+    this.walk(subtree, ancestors, [...path]);
+    const added = this.plan.length - oldPlanLen;
+
+    // 5. Splice the new entries over the old range.
+    const newEntries = this.plan.slice(oldPlanLen);
+    const newPaths = this.paths.slice(oldPlanLen);
+    this.plan = [
+      ...this.plan.slice(0, start),
+      ...newEntries,
+      ...this.plan.slice(end, oldPlanLen),
+    ];
+    this.paths = [
+      ...this.paths.slice(0, start),
+      ...newPaths,
+      ...this.paths.slice(end, oldPlanLen),
+    ];
+
+    // 6. Replay the counters over the entries after the subtree:
+    //    positions, raw values and hierarchical paths that moved are
+    //    recomputed; entries whose data did not move keep theirs.
+    const needsRender: boolean[] = new Array(this.plan.length).fill(false);
+    for (let i = start; i < start + added; i++) needsRender[i] = true;
+    for (let i = start + added; i < this.plan.length; i++) {
+      const entry = this.plan[i];
+      const parentHier = entry.parentEntry
+        ? entry.parentEntry.hierarchical
+        : null;
+      let position: number | null;
+      let rawValue: string | null;
+      if (entry.position !== null) {
+        position = this.incrementCounterKey(
+          this.counterKeyOf(entry.carrierObjectId, entry.labellerName, parentHier),
+        );
+        rawValue = this.sequenceRaw(entry.labeller, position);
+      } else {
+        rawValue = entry.rawValue;
+        if (rawValue !== null) {
+          this.takeExplicitKey(
+            this.counterKeyOf(entry.carrierObjectId, entry.labellerName, parentHier),
+            rawValue,
+          );
+        }
+        position = null;
+      }
+      const hierarchical = joinHierarchical(parentHier, rawValue, entry.separator);
+      if (
+        entry.parentHier !== parentHier ||
+        entry.position !== position ||
+        entry.rawValue !== rawValue ||
+        entry.hierarchical !== hierarchical
+      ) {
+        needsRender[i] = true;
+      }
+      entry.parentHier = parentHier;
+      entry.position = position;
+      entry.rawValue = rawValue;
+      entry.hierarchical = hierarchical;
+    }
+
+    // 7. Any entry whose counter key's final count changed (the
+    //    template conditions select by the final count) renders again
+    //    too — the entries before the subtree included.
+    for (let i = 0; i < this.plan.length; i++) {
+      if (needsRender[i]) continue;
+      const entry = this.plan[i];
+      const key = this.counterKeyOf(
+        entry.carrierObjectId,
+        entry.labellerName,
+        entry.parentHier,
+      );
+      if (oldFinalCounts.get(key) !== this.counts.get(key)) {
+        needsRender[i] = true;
+      }
+    }
+
+    // 8. Render the affected entries; an entry whose carrier's label
+    //    changed renders again as well (its `%parent` moved).
+    const oldGlobals = this.plan.map((entry) => entry.global);
+    for (;;) {
+      for (let i = 0; i < this.plan.length; i++) {
+        if (needsRender[i]) this.renderEntry(i);
+      }
+      let propagated = false;
+      for (let j = 0; j < oldGlobals.length; j++) {
+        if (oldGlobals[j] !== this.plan[j].global) {
+          oldGlobals[j] = this.plan[j].global;
+          for (let i = 0; i < this.plan.length; i++) {
+            if (!needsRender[i] && this.plan[i].carrierEntry === this.plan[j]) {
+              needsRender[i] = true;
+              propagated = true;
+            }
+          }
+        }
+      }
+      if (!propagated) break;
+    }
+    this.rebuildResult();
+
+    // 9. Splice the subtree into the snapshot for the next relabel.
+    if (path.length === 0) {
+      this.snapshot = snapshotOf(subtree);
+    } else {
+      let at = this.snapshot;
+      for (let i = 0; i < path.length - 1; i++) at = at.children[path[i]];
+      at.children[path[path.length - 1]] = snapshotOf(subtree);
+    }
+    return this;
+  }
+
+  /// The plan entry at exactly `path`, or null (binary search over the
+  /// document-ordered paths).
+  private entryAtPath(path: number[]): Entry | null {
+    let lo = 0;
+    let hi = this.paths.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (comparePaths(this.paths[mid], path) < 0) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo < this.paths.length &&
+      comparePaths(this.paths[lo], path) === 0
+      ? this.plan[lo]
+      : null;
+  }
+
+  /// Replays the counter steps of `entries` into `counts` and `totals`
+  /// — what the walk did to them — so a relabel rebuilds the state at
+  /// any point of the plan.
+  private replayCounters(
+    entries: Entry[],
+    counts: Map<string, number>,
+    totals: Map<string, number>,
+  ): void {
+    for (const entry of entries) {
+      const key = this.counterKeyOf(
+        entry.carrierObjectId,
+        entry.labellerName,
+        entry.parentHier,
+      );
+      counts.set(key, (counts.get(key) ?? 0) + 1);
+      if (entry.position !== null) {
+        totals.set(key, (totals.get(key) ?? 0) + 1);
+      } else if (entry.rawValue && /^[0-9]+$/.test(entry.rawValue)) {
+        totals.set(key, Number.parseInt(entry.rawValue, 10));
+      }
+    }
+  }
+
+  private walk(element: Element, ancestors: Frame[], path: number[]): void {
     const [labeller, contextName, labelCarrier] =
       this.resolveOwnLabel(element, ancestors);
     const association = this.nearestAssociation(element, ancestors);
     const frame: Frame = { element, declared: element.context, entry: null };
     if (labeller) {
       frame.entry = this.planElement(
-        element, labeller, contextName!, labelCarrier, association, ancestors,
+        element, labeller, contextName!, labelCarrier, association, ancestors, path,
       );
     }
     ancestors.push(frame);
-    for (const child of element.children ?? []) this.walk(child, ancestors);
+    element.children.forEach((child, index) => {
+      path.push(index);
+      this.walk(child, ancestors, path);
+      path.pop();
+    });
     ancestors.pop();
   }
 
@@ -1408,6 +1664,7 @@ export class Engine {
     labelCarrier: Frame | null,
     scopeAssociation: Frame | null,
     ancestors: Frame[],
+    path: number[],
   ): Entry {
     const parent = this.findParentEntry(labeller, ancestors);
     const parentHier = parent ? parent.hierarchical : null;
@@ -1448,12 +1705,14 @@ export class Engine {
       hierarchical: joinHierarchical(parentHier, raw, hierarchicalSeparator),
       local: null,
       global: null,
+      separator: hierarchicalSeparator,
     };
     if (scopeAssociation && scopeAssociation.element === element) {
       scopeAssociation.entry = entry;
       entry.carrierEntry = entry;
     }
     this.plan.push(entry);
+    this.paths.push(path.slice());
     return entry;
   }
 
@@ -1487,9 +1746,21 @@ export class Engine {
     labeller: Instance,
     parentHier: string | null,
   ): string {
-    const key = `${objectId(carrier.element)}\u0000` +
-      `${this.resolved.instanceNameOf(labeller)}\u0000${parentHier ?? ""}`;
-    return key;
+    return this.counterKeyOf(
+      objectId(carrier.element),
+      this.resolved.instanceNameOf(labeller),
+      parentHier,
+    );
+  }
+
+  /// The counter key of a carrier, labeller and hierarchical scope —
+  /// the same key for a frame and for a plan entry's recorded values.
+  private counterKeyOf(
+    carrierObjectId: number,
+    labellerName: string,
+    parentHier: string | null,
+  ): string {
+    return `${carrierObjectId}\u0000${labellerName}\u0000${parentHier ?? ""}`;
   }
 
   private incrementCounter(
@@ -1497,7 +1768,12 @@ export class Engine {
     labeller: Instance,
     parentHier: string | null,
   ): number {
-    const key = this.counterKey(carrier, labeller, parentHier);
+    return this.incrementCounterKey(this.counterKey(carrier, labeller, parentHier));
+  }
+
+  /// Takes the next position of `key`: one more element labeled, one
+  /// more position taken.
+  private incrementCounterKey(key: string): number {
     this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
     const n = (this.totals.get(key) ?? 0) + 1;
     this.totals.set(key, n);
@@ -1515,7 +1791,10 @@ export class Engine {
     parentHier: string | null,
     number: string,
   ): void {
-    const key = this.counterKey(carrier, labeller, parentHier);
+    this.takeExplicitKey(this.counterKey(carrier, labeller, parentHier), number);
+  }
+
+  private takeExplicitKey(key: string, number: string): void {
     this.counts.set(key, (this.counts.get(key) ?? 0) + 1);
     if (/^[0-9]+$/.test(number)) {
       this.totals.set(key, Number.parseInt(number, 10));
@@ -1542,52 +1821,64 @@ export class Engine {
     return this.resolved.profile.sequence(name) ?? lookupSequence(name);
   }
 
-  private render(): void {
-    for (const entry of this.plan) {
-      const labeller = entry.labeller;
-      const key = `${entry.carrierObjectId}\u0000` +
-        `${entry.labellerName}\u0000${entry.parentHier ?? ""}`;
-      // The template conditions count the elements labeled per
-      // counter key, explicit numbers included.
-      const total = this.counts.get(key) ?? 1;
-      const localTemplate = selectTemplate(
-        this.templates(labeller, "template"), total,
+  /// Renders one plan entry: selects its templates by the final count
+  /// of its counter key and fills `local` / `global`.
+  private renderEntry(i: number): void {
+    const entry = this.plan[i];
+    const labeller = entry.labeller;
+    // The template conditions count the elements labeled per
+    // counter key, explicit numbers included.
+    const total =
+      this.counts.get(
+        this.counterKeyOf(entry.carrierObjectId, entry.labellerName, entry.parentHier),
+      ) ?? 1;
+    const localTemplate = selectTemplate(
+      this.templates(labeller, "template"), total,
+    );
+    if (!localTemplate) {
+      throw new ResolutionError(
+        `labeller ${JSON.stringify(entry.labellerName)} has no label template`,
       );
-      if (!localTemplate) {
-        throw new ResolutionError(
-          `labeller ${JSON.stringify(entry.labellerName)} has no label template`,
-        );
-      }
-      const bindings: Record<string, any> = {
-        n: entry.rawValue,
-        pn: entry.parentHier,
-        h: entry.hierarchical,
-        parent: entry.carrierEntry ? entry.carrierEntry.global : null,
-        labels: this.labelsInput,
-        pattern: localTemplate.properties?.pattern,
-      };
-      entry.local = render(localTemplate.properties.pattern, bindings);
-      const globals = this.templates(labeller, "global_template");
-      if (!globals.length) {
-        entry.global = entry.local;
-      } else {
-        const globalTemplate = selectTemplate(globals, total)!;
-        bindings.pattern = globalTemplate.properties?.pattern;
-        bindings.self = entry.local;
-        entry.global = render(globalTemplate.properties.pattern, bindings);
-      }
+    }
+    const bindings: Record<string, any> = {
+      n: entry.rawValue,
+      pn: entry.parentHier,
+      h: entry.hierarchical,
+      parent: entry.carrierEntry ? entry.carrierEntry.global : null,
+      labels: this.labelsInput,
+      pattern: localTemplate.properties?.pattern,
+    };
+    entry.local = render(localTemplate.properties.pattern, bindings);
+    const globals = this.templates(labeller, "global_template");
+    if (!globals.length) {
+      entry.global = entry.local;
+    } else {
+      const globalTemplate = selectTemplate(globals, total)!;
+      bindings.pattern = globalTemplate.properties?.pattern;
+      bindings.self = entry.local;
+      entry.global = render(globalTemplate.properties.pattern, bindings);
+    }
+  }
+
+  /// Rebuilds the run's outputs — the document-order result and the
+  /// id-keyed map — from the rendered plan entries.
+  private rebuildResult(): void {
+    this._result = new Result();
+    this.labels = new Map();
+    for (const entry of this.plan) {
+      if (entry.local === null || entry.global === null) continue;
       // The full Label surface (Engine#build_label): the rendered
       // forms plus the values the walk captured — the hierarchical
       // path, the sequence value, the context position and the
       // labeller's model id.
       const label: Label = {
-        value: entry.local!,
-        reference: entry.global!,
+        value: entry.local,
+        reference: entry.global,
         hierarchical: entry.hierarchical,
         sequenceValue: entry.rawValue,
         // An explicit-numbered element takes no sequence position.
         position: entry.position ?? undefined,
-        labellerId: ref(labeller, "id") || null,
+        labellerId: ref(entry.labeller, "id") || null,
         contentElement: entry.element.id || null,
       };
       this._result.add(label, entry.element);
@@ -1606,4 +1897,4 @@ export class Engine {
 
 export { profileToLml, writeInstance } from "./lml-writer.js";
 export { lint, type Finding } from "./lint.js";
-export { WasmCore, type WasmPkg } from "./wasm-core.js";
+export { WasmCore, WasmSession, type WasmPkg, type WasmSessionPkg } from "./wasm-core.js";
