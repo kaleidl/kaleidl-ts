@@ -1290,7 +1290,7 @@ function snapshotOf(element: Element): Snapshot {
   return {
     element,
     declared: element.context,
-    children: element.children.map(snapshotOf),
+    children: (element.children ?? []).map(snapshotOf),
   };
 }
 
@@ -1615,7 +1615,7 @@ export class Engine {
       );
     }
     ancestors.push(frame);
-    element.children.forEach((child, index) => {
+    (element.children ?? []).forEach((child, index) => {
       path.push(index);
       this.walk(child, ancestors, path);
       path.pop();

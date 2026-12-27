@@ -61,7 +61,7 @@ function elementJson(element: Element): Record<string, unknown> {
   if (element.context) out.context = element.context;
   if (element.definition) out.definition = element.definition;
   if (element.number) out.number = element.number;
-  out.children = element.children.map(elementJson);
+  out.children = (element.children ?? []).map(elementJson);
   return out;
 }
 
@@ -166,7 +166,7 @@ function resultOver(manifest: Record<string, ManifestEntry>, tree: Element): Res
   const walk = (element: Element) => {
     const entry = element.id ? manifest[element.id] : undefined;
     if (entry) result.add(labelFrom(element.id, entry), element);
-    for (const child of element.children) walk(child);
+    for (const child of element.children ?? []) walk(child);
   };
   walk(tree);
   return result;
