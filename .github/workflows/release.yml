@@ -22,6 +22,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      # Registry versions are forever: refuse a dispatch whose number is
+      # already on npm (kaleidl/kaleidl-testsuite#94).
+      - name: The version is unclaimed on npm
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          curl -fsSL --retry 5 --retry-all-errors \
+            https://raw.githubusercontent.com/kaleidl/kaleidl-testsuite/main/tools/check_version_available.sh \
+            -o /tmp/check_version_available.sh
+          bash /tmp/check_version_available.sh "$version" npm
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
