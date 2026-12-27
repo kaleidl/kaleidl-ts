@@ -6,6 +6,10 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+### Added
+
+- Profile lint (kaleidl/kaleidl-rs#101): `lint(profile)` — the same checks and codes as the core's `kaleidl::lint` (`unreachable_instance`, `context_without_labeller`, `labeller_without_template`, `duplicate_labeller_id`, `sequence_shadows_builtin`), most severe first; exported from the engine and surfaced as diagnostics by the LML language server (each finding located at the header of the instance it names), with `test/lint.test.ts`.
+
 - Compiled profiles in the TypeScript port (kaleidl/kaleidl-rs#92):
   `profileToCompiled(profile)` writes the core's `kaleidl-profile-compiled/1`
   envelope, `loadProfileCompiled(source)` restores the Profile with the
