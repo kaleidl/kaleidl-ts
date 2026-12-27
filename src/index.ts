@@ -352,27 +352,43 @@ function checkCatalog(
 /// selector matches first, then the CLDR cardinal category of an
 /// integer value, then the `*` variant; a missing variable renders its
 /// own sigil literal.
+/* The parsed catalog, memoized by the labels table and the entry
+   pattern (kaleidl/kaleidl-rs#96): resolveMessage rebuilt the merged
+   vocabulary, synthesized the FTL source and parsed the whole catalog
+   for every {key} token of every element — the same tables and the same
+   handful of vocabulary entries over and over. The bundle is built and
+   checked once per (labels, value) pair and formatted for each call. */
+const catalogBundleCache = new Map<string, { bundle: RhoellaBundle }>();
+const CATALOG_BUNDLE_CACHE_MAX = 64;
+
 export function resolveMessage(value: string, bindings: Record<string, any>): string {
   const labels: Record<string, string> = {};
   for (const [key, val] of Object.entries(bindings?.labels ?? {})) {
     labels[key] = String(val);
   }
   const locale = labels._locale ?? "en";
-  const source = catalogSource(labels, value);
-  const parsed = rhoellaParse(source);
-  const messages = new Map<string, { references(): string[] }>();
-  for (const message of parsed) messages.set(message.id, message);
-  const entry = messages.get("kaleidl_entry");
-  if (!entry) {
-    // The entry pattern parsed as junk: a malformed catalog value is a
-    // profile parse error (MN 112 "Error reporting"), never a silent
-    // literal.
-    throw new ResolutionError("catalog parse failed: malformed Fluent pattern");
+  const cacheKey = `${locale}\u0000${JSON.stringify(labels)}\u0000${value}`;
+  let cached = catalogBundleCache.get(cacheKey);
+  if (cached === undefined) {
+    const source = catalogSource(labels, value);
+    const parsed = rhoellaParse(source);
+    const messages = new Map<string, { references(): string[] }>();
+    for (const message of parsed) messages.set(message.id, message);
+    const entry = messages.get("kaleidl_entry");
+    if (!entry) {
+      // The entry pattern parsed as junk: a malformed catalog value is a
+      // profile parse error (MN 112 "Error reporting"), never a silent
+      // literal.
+      throw new ResolutionError("catalog parse failed: malformed Fluent pattern");
+    }
+    checkCatalog(entry.references(), messages);
+    const bundle = new RhoellaBundle({ locale });
+    bundle.addResource(source);
+    if (catalogBundleCache.size >= CATALOG_BUNDLE_CACHE_MAX) catalogBundleCache.clear();
+    cached = { bundle };
+    catalogBundleCache.set(cacheKey, cached);
   }
-  checkCatalog(entry.references(), messages);
-  const bundle = new RhoellaBundle({ locale });
-  bundle.addResource(source);
-  const rendered = bundle.format("kaleidl_entry", {
+  const rendered = cached.bundle.format("kaleidl_entry", {
     n: bindings?.n ?? "",
     pn: bindings?.pn ?? "",
     parent: bindings?.parent ?? "",
