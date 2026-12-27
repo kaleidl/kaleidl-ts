@@ -6,6 +6,15 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ## [Unreleased]
 
+- The wasm core (kaleidl/kaleidl.github.io#115): `WasmCore` wraps the
+  `kaleidl-wasm` package (the kaleidl-rs conformance core, wasm-bindgen
+  `--target web`) and returns the same `Result` of the same `Label`
+  records the pure engine does — `label(profileSource, tree, labels?)`,
+  `manifest()`, `manifestJson()`, `version` — with the profile source
+  parsed by the core itself (LML or YAML). `test/wasm-core.test.ts` holds
+  it to the pure engine over the vector sets (skipping when no package
+  is built); the CI `wasm-core` job builds the package from kaleidl-rs at
+  `WASM_CORE_REF` and runs it.
 - Explainable labels (kaleidl/kaleidl-rs#85): `Result.manifest()` keys
   every labeled element's full record (`assignment`, `reference`,
   `hierarchical`, `sequence_value`, `position`, `labeller_id`) by element

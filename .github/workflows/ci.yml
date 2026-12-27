@@ -24,6 +24,10 @@ env:
   # TESTSUITE_REF pins the published snapshot (kaleidl/kaleidl-testsuite
   # v0.1.9, the isa-syntax conformance profile).
   TESTSUITE_REF: "v0.1.9"
+  # WASM_CORE_REF pins the conformance core the wasm-core job builds the
+  # kaleidl-wasm package from (the wasm manifest binding and the
+  # compiled-profile form are in it).
+  WASM_CORE_REF: "e9a10c8c6781bfba43b562f7eafba871c74e5d59"
 
 jobs:
   test:
@@ -78,3 +82,38 @@ jobs:
       - name: Tokenize the vendored LML profiles with the grammar
         working-directory: editors/vscode
         run: npm test
+
+  # The wasm core (kaleidl/kaleidl.github.io#115): build the kaleidl-wasm
+  # package from kaleidl-rs at $WASM_CORE_REF and hold it to the pure
+  # engine — the same Result, label by label, over the vector sets.
+  wasm-core:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check out the kaleidl-rs core at $WASM_CORE_REF
+        uses: actions/checkout@v7
+        with:
+          repository: kaleidl/kaleidl-rs
+          ref: ${{ env.WASM_CORE_REF }}
+          path: kaleidl-rs
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Build the kaleidl-wasm package (wasm-bindgen --target web)
+        working-directory: kaleidl-rs
+        run: |
+          set -euo pipefail
+          version=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/version = |"/, ""); print; exit}' wasm/Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked
+          cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown
+          wasm-bindgen --target web --out-dir wasm/pkg \
+            wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
+      - name: Hold the wasm core to the pure engine
+        env:
+          KALEIDL_WASM_PKG: ${{ github.workspace }}/kaleidl-rs/wasm/pkg
+        run: node --experimental-strip-types --import tsx test/wasm-core.test.ts

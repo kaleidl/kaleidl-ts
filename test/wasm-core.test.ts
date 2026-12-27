@@ -1,0 +1,152 @@
+/**
+ * The wasm core (kaleidl/kaleidl.github.io#115): `WasmCore` wraps the
+ * kaleidl-wasm package — the kaleidl-rs core built by wasm-bindgen
+ * `--target web` — and returns the same `Result` the pure engine does.
+ * The package directory comes from KALEIDL_WASM_PKG (default
+ * `../kaleidl-rs/wasm/pkg`, where kaleidl-rs builds it); the test skips
+ * when no package is present.
+ */
+import { test } from "node:test";
+import assert from "node:assert";
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { pathToFileURL } from "node:url";
+import { Element, loadProfile, Engine, WasmCore } from "../src/index.js";
+import { loadLmlFile } from "../src/node.js";
+
+const VECTORS = path.resolve(import.meta.dirname ?? ".", "..", "vectors");
+const PKG_DIR =
+  process.env.KALEIDL_WASM_PKG ??
+  path.resolve(import.meta.dirname ?? ".", "..", "..", "kaleidl-rs", "wasm", "pkg");
+const PKG_JS = path.join(PKG_DIR, "kaleidl_wasm.js");
+const PKG_WASM = path.join(PKG_DIR, "kaleidl_wasm_bg.wasm");
+const HAVE_PKG = fs.existsSync(PKG_JS) && fs.existsSync(PKG_WASM);
+const SKIP = HAVE_PKG ? false : `no wasm pkg at ${PKG_DIR} (build kaleidl-rs wasm/pkg)`;
+
+async function loadCore(): Promise<WasmCore> {
+  const pkg = await import(pathToFileURL(PKG_JS).href);
+  const bytes = fs.readFileSync(PKG_WASM);
+  const response = new Response(bytes, { headers: { "Content-Type": "application/wasm" } });
+  return WasmCore.load(pkg, { module_or_path: response });
+}
+
+function loadTree(name: string): Element {
+  const data = JSON.parse(fs.readFileSync(path.join(VECTORS, "documents", name), "utf-8"));
+  const build = (node: any): Element =>
+    new Element({
+      type: node.type,
+      id: node.id,
+      context: node.context,
+      definition: node.definition,
+      number: node.number,
+      children: (node.children ?? []).map(build),
+    });
+  return build(data.root);
+}
+
+function loadProfileText(name: string): string {
+  return fs.readFileSync(path.join(VECTORS, "profiles", name), "utf-8");
+}
+
+function loadExpected(name: string): Record<string, any> {
+  return JSON.parse(fs.readFileSync(path.join(VECTORS, "expected", name), "utf-8"));
+}
+
+test("the wasm core labels the golden tree like the pure engine", { skip: SKIP }, async () => {
+  const core = await loadCore();
+  assert.match(core.version, /^\d+\.\d+\.\d+/);
+  const tree = loadTree("golden-tree.json");
+  const expected = loadExpected("golden-tree-labels.json");
+  for (const profile of ["iso_iec_label_style.yaml", "iso_iec_label_style.lml"]) {
+    const result = core.label(loadProfileText(profile), tree);
+    const got: Record<string, any> = {};
+    for (const [id, label] of Object.entries(result.labelsByElementId())) {
+      got[id] = { assignment: label.value, reference: label.reference };
+    }
+    assert.deepStrictEqual(got, expected, profile);
+  }
+});
+
+test("the wasm core carries the full label record and the same manifest bytes", { skip: SKIP }, async () => {
+  const core = await loadCore();
+  const tree = loadTree("golden-tree.json");
+  const profile = loadProfileText("iso_iec_label_style.lml");
+  const result = core.label(profile, tree);
+  const manifest = result.manifest();
+  assert.deepStrictEqual(manifest.scope, {
+    assignment: "1",
+    reference: "Clause 1",
+    hierarchical: "1",
+    sequence_value: "1",
+    position: 1,
+    labeller_id: "clause_labeller",
+  });
+  assert.deepStrictEqual(manifest.fig_a1_a, {
+    assignment: "Figure A.1 a)",
+    reference: "Figure A.1 a)",
+    hierarchical: "A.1.a",
+    sequence_value: "a",
+    position: 1,
+    labeller_id: "subfigure_labeller",
+  });
+  // The Result the wrapper builds prints the same bytes the core prints.
+  const json = result.manifestJson();
+  assert.ok(json.endsWith("\n"));
+  assert.strictEqual(json, core.manifestJson(profile, tree));
+  // The full Label surface of the wrapper equals the pure engine's walk
+  // (the pure engine reads the LML through the sealed parser artifact).
+  const pure = new Engine(await loadLmlFile(path.join(VECTORS, "profiles", "iso_iec_label_style.lml")))
+    .label(tree).result;
+  assert.deepStrictEqual([...result], [...pure]);
+});
+
+test("the wasm core applies a host label catalog", { skip: SKIP }, async () => {
+  const core = await loadCore();
+  const tree = loadTree("vocab-tree.json");
+  const catalog = JSON.parse(
+    fs.readFileSync(path.join(VECTORS, "documents", "labels-fr.json"), "utf-8"),
+  );
+  const result = core.label(loadProfileText("vocab-label-style.yaml"), tree, catalog);
+  const got: Record<string, any> = {};
+  for (const [id, label] of Object.entries(result.labelsByElementId())) {
+    got[id] = { assignment: label.value, reference: label.reference };
+  }
+  assert.deepStrictEqual(got, loadExpected("vocab-tree-labels-fr.json"));
+});
+
+test("every preset vector set labels identically through the wasm core and the pure engine", { skip: SKIP }, async () => {
+  const core = await loadCore();
+  const sets: [string, string, string | null][] = [
+    ["iso_iec_label_style.yaml", "golden-tree.json", null],
+    ["iso_iec_label_style.yaml", "multi-annex-tree.json", null],
+    ["iso_iec_label_style.yaml", "list-levels-tree.json", null],
+    ["iso_iec_label_style.yaml", "directives-rules-tree.json", null],
+    ["mn112a-label-style.yaml", "mn112a-tree.json", null],
+    ["mn112-sequences.yaml", "sequences-tree.json", null],
+    ["sequence_zoo_label_style.yaml", "zoo-tree.json", null],
+    ["gb_2020_label_style.yaml", "gb-tree.json", null],
+    ["jis_2019_label_style.yaml", "jis-tree.json", null],
+    ["numerals_2_label_style.yaml", "numerals-2-tree.json", null],
+    ["mixed_join_label_style.yaml", "mixed-join-tree.json", null],
+    ["parent_separator_label_style.yaml", "parent-separator-tree.json", null],
+  ];
+  for (const [profileName, treeName, catalogName] of sets) {
+    const profileText = loadProfileText(profileName);
+    const tree = loadTree(treeName);
+    const catalog = catalogName
+      ? JSON.parse(fs.readFileSync(path.join(VECTORS, "documents", catalogName), "utf-8"))
+      : {};
+    const wasmResult = core.label(profileText, tree, catalog);
+    const pureResult = new Engine(loadProfile(profileText), catalog).label(tree).result;
+    assert.deepStrictEqual(
+      [...wasmResult],
+      [...pureResult],
+      `${profileName} → ${treeName}: the walk matches the pure engine label by label`,
+    );
+  }
+});
+
+test("the wasm core refuses a broken profile", { skip: SKIP }, async () => {
+  const core = await loadCore();
+  assert.throws(() => core.label("not a profile", loadTree("golden-tree.json")));
+});

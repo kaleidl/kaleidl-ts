@@ -95,6 +95,37 @@ malformed or unresolved `{ref:}` references, YAML aliases or custom tags,
 and repeated mapping keys. Failures throw `ParseError` for shape
 rejections or `ResolutionError` for an undefined reference.
 
+## The wasm core
+
+`WasmCore` (from `kaleidl-ts/wasm-core`) wraps the `kaleidl-wasm`
+package — the kaleidl-rs conformance core compiled to WebAssembly
+(wasm-bindgen `--target web`) — and returns the same `Result` of the
+same `Label` records the pure engine does, for the profile source text
+(LML or YAML, parsed by the core itself) and an `Element` tree
+(kaleidl/kaleidl.github.io#115):
+
+```ts
+import init, * as pkg from "./pkg/kaleidl_wasm.js";
+import { WasmCore } from "kaleidl";
+
+const core = await WasmCore.load({ init, manifest: pkg.manifest, version: pkg.version });
+const result = core.label(profileText, tree, vocabulary);   // a Result
+result.manifest();    // the full records, document order
+```
+
+A caller uses it where WebAssembly is available (the site playground
+does) and falls back to the pure engine where it is not — the two
+produce the same labels, which the `wasm-core` CI job asserts over the
+vector sets and the testsuite's `wasm` fuzz row diffs. Build the package
+from a kaleidl-rs checkout:
+
+```sh
+cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown
+wasm-bindgen --target web --out-dir wasm/pkg \
+  wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
+KALEIDL_WASM_PKG=$PWD/wasm/pkg node --experimental-strip-types --import tsx test/wasm-core.test.ts
+```
+
 ## Editor support
 
 `editors/vscode/` is a syntax-only VS Code extension (`kaleidl-lml`):

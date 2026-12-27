@@ -1521,3 +1521,4 @@ export class Engine {
 }
 
 export { profileToLml, writeInstance } from "./lml-writer.js";
+export { WasmCore, type WasmPkg } from "./wasm-core.js";
