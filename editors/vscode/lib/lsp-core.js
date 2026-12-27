@@ -12,7 +12,7 @@
  */
 
 const { loadLml } = require("kaleidl/node");
-const { BUILTIN_SEQUENCE_SPECS } = require("kaleidl");
+const { BUILTIN_SEQUENCE_SPECS, lint } = require("kaleidl");
 
 /** The MN 112 model types an `instance` header may realize. */
 const INSTANCE_TYPES = [
@@ -98,7 +98,22 @@ async function loadProfileText(text) {
  * 0-based line/character, a length and a severity.
  */
 function diagnostics(text, loaded) {
-  if (loaded.error === null) return [];
+  if (loaded.error === null) {
+    // A profile that loads still gets its lint findings — dead instances,
+    // contexts without a labeller, template-less labellers, duplicate
+    // labeller ids, shadowed built-ins (kaleidl/kaleidl-rs#101) — each
+    // located at the header of the instance it names.
+    return lint(loaded.profile).map((finding) => {
+      const header = finding.instance ? headerOf(text, finding.instance) : null;
+      return {
+        line: header?.line ?? 0,
+        character: header?.nameCharacter ?? 0,
+        length: header?.nameLength ?? 1,
+        message: `lint (${finding.code}): ${finding.message}`,
+        severity: finding.severity === "error" ? "error" : "warning",
+      };
+    });
+  }
   const raw = String(loaded.error?.message ?? loaded.error);
   const parse = PARSE_FAILURE.exec(raw);
   if (parse) {
