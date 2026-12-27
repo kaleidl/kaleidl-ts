@@ -1,0 +1,105 @@
+/**
+ * Direct coverage of two exports that were only exercised indirectly
+ * (kaleidl/kaleidl-ts#79): `writeInstance`, the canonical LML of one
+ * instance, and `validateProfileEntries`, the loader's validation pass.
+ */
+import { test } from "node:test";
+import assert from "node:assert";
+import {
+  BUILTIN_SEQUENCE_SPECS,
+  Instance,
+  ParseError,
+  ResolutionError,
+  validateProfileEntries,
+  writeInstance,
+} from "../src/index.js";
+import { loadLml } from "../src/node.js";
+
+const BUILTIN = Object.keys(BUILTIN_SEQUENCE_SPECS)[0];
+
+test("writeInstance writes the header, properties, refs, arrays and a prose definition", () => {
+  const instance: Instance = {
+    name: "clause_labeller",
+    type: "Labeller",
+    properties: {
+      id: "clause_labeller",
+      sequence: { ref: BUILTIN },
+      template: [{ ref: "clause_template" }],
+      definition: "Line one\nline two.",
+      count: 3,
+    },
+  };
+  assert.equal(
+    writeInstance(instance),
+    [
+      "instance clause_labeller < Labeller {",
+      '  id = "clause_labeller"',
+      `  sequence = ref:(${BUILTIN})`,
+      "  template = [ref:(clause_template)]",
+      "  definition {",
+      "Line one",
+      "line two.",
+      "  }",
+      "  count = 3",
+      "}",
+    ].join("\n"),
+  );
+});
+
+test("writeInstance refuses a non-integer number", () => {
+  const instance: Instance = {
+    name: "broken",
+    type: "NumericSequence",
+    properties: { step: 1.5 },
+  };
+  assert.throws(() => writeInstance(instance), /cannot serialize non-integer number/);
+});
+
+test("writeInstance output parses back and re-writes identically", async () => {
+  const instance: Instance = {
+    name: "plain",
+    type: "NumericSequence",
+    properties: { format: "decimal" },
+  };
+  const lml = `${writeInstance(instance)}\n`;
+  const loaded = await loadLml(lml);
+  assert.equal(writeInstance(loaded.instances["plain"]), writeInstance(instance));
+});
+
+test("validateProfileEntries accepts a profile whose refs resolve", () => {
+  const entries: Instance[] = [
+    { name: "a", type: "Labeller", properties: { sequence: { ref: "b" } } },
+    { name: "b", type: "Labeller", properties: { sequence: { ref: BUILTIN } } },
+  ];
+  assert.doesNotThrow(() => validateProfileEntries(entries));
+});
+
+test("validateProfileEntries refuses a duplicate instance name", () => {
+  const entries: Instance[] = [
+    { name: "dup", type: "Labeller", properties: {} },
+    { name: "dup", type: "Labeller", properties: {} },
+  ];
+  assert.throws(
+    () => validateProfileEntries(entries),
+    (err: unknown) => err instanceof ParseError && /duplicate instance name in profile: dup/.test(err.message),
+  );
+});
+
+test("validateProfileEntries refuses an unknown model type", () => {
+  const entries: Instance[] = [{ name: "x", type: "NotAModel", properties: {} }];
+  assert.throws(
+    () => validateProfileEntries(entries),
+    (err: unknown) => err instanceof ParseError && /realizes unknown model "NotAModel"/.test(err.message),
+  );
+});
+
+test("validateProfileEntries refuses an unresolved reference", () => {
+  const entries: Instance[] = [
+    { name: "a", type: "Labeller", properties: { sequence: { ref: "nowhere" } } },
+  ];
+  assert.throws(
+    () => validateProfileEntries(entries),
+    (err: unknown) =>
+      err instanceof ResolutionError && /references undefined instance "nowhere"/.test(err.message),
+  );
+});
