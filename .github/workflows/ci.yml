@@ -27,7 +27,7 @@ env:
   # WASM_CORE_REF pins the conformance core the wasm-core job builds the
   # kaleidl-wasm package from (the wasm manifest binding and the
   # compiled-profile form are in it).
-  WASM_CORE_REF: "abc2d07be599a1b7175e962ccc6fe2081c8786a5"
+  WASM_CORE_REF: "8f0c630abdf71776da322d80bf34443bdf23917b"
 
 jobs:
   test:
