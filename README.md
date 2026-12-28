@@ -107,15 +107,20 @@ rejections or `ResolutionError` for an undefined reference.
 
 ## The wasm core
 
-`WasmCore` (from `kaleidl-ts/wasm-core`) wraps the `kaleidl-wasm`
-package — the kaleidl-rs conformance core compiled to WebAssembly
-(wasm-bindgen `--target web`) — and returns the same `Result` of the
-same `Label` records the pure engine does, for the profile source text
-(LML or YAML, parsed by the core itself) and an `Element` tree
-(kaleidl/kaleidl.github.io#115):
+`WasmCore` (from `kaleidl/wasm-core`) wraps the wasm core — the
+kaleidl-rs conformance core compiled to WebAssembly (wasm-bindgen
+`--target web`) — and returns the same `Result` of the same `Label`
+records the pure engine does, for the profile source text (LML or YAML,
+parsed by the core itself) and an `Element` tree
+(kaleidl/kaleidl.github.io#115).
+
+The wasm core is not a separate npm package: it ships inside this one,
+as the `kaleidl/wasm` export (kaleidl/kaleidl-rs#79). The release
+workflow builds it from kaleidl-rs at the pinned core revision into the
+package's `wasm/` directory:
 
 ```ts
-import init, * as pkg from "./pkg/kaleidl_wasm.js";
+import init, * as pkg from "kaleidl/wasm";
 import { WasmCore } from "kaleidl";
 
 const core = await WasmCore.load({ init, ...pkg });
@@ -147,14 +152,14 @@ Rust core writes for the same profile.
 A caller uses it where WebAssembly is available (the site playground
 does) and falls back to the pure engine where it is not — the two
 produce the same labels, which the `wasm-core` CI job asserts over the
-vector sets and the testsuite's `wasm` fuzz row diffs. Build the package
-from a kaleidl-rs checkout:
+vector sets and the testsuite's `wasm` fuzz row diffs. To build the
+`kaleidl/wasm` export locally from a kaleidl-rs checkout:
 
 ```sh
 cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown
-wasm-bindgen --target web --out-dir wasm/pkg \
+wasm-bindgen --target web --out-dir ../kaleidl-ts/wasm \
   wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
-KALEIDL_WASM_PKG=$PWD/wasm/pkg node --experimental-strip-types --import tsx test/wasm-core.test.ts
+KALEIDL_WASM_PKG=$PWD/wasm node --experimental-strip-types --import tsx test/wasm-core.test.ts
 ```
 
 ## Editor support

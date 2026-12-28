@@ -20,7 +20,8 @@
   "repository": "github:kaleidl/kaleidl-ts",
   "files": [
     "dist",
-    "src"
+    "src",
+    "wasm"
   ],
   "type": "module",
   "engines": {
@@ -38,6 +39,10 @@
       "types": "./dist/node.d.ts",
       "import": "./dist/node.js",
       "require": "./dist/node.cjs"
+    },
+    "./wasm": {
+      "types": "./wasm/kaleidl_wasm.d.ts",
+      "import": "./wasm/kaleidl_wasm.js"
     },
     "./src/*": "./src/*",
     "./package.json": "./package.json"

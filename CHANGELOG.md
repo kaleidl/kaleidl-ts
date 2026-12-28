@@ -17,6 +17,20 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ### Added
 
+- LML modules (kaleidl/kaleidl-rs#87): a profile may be a module — a
+  top-level `import "path"` directive adopts another LML file's instances
+  (resolved relative to the importing file's directory, depth-first; a
+  diamond loads once; a cycle is an error) and an `override` keyword on
+  an instance replaces the same-named imported instance at its position
+  (same type required); an unmarked duplicate name is refused.
+  `loadLmlFile`/`loadProfile` resolve modules, `loadLmlWithBase(source,
+  basePath)` is the string API with a base directory, and `lml.ts` maps
+  the new artifact seal `sha256:1b1e67d3…` (`lmlModuleFromTree`).
+- The wasm core ships inside this package as the `kaleidl/wasm` export
+  (kaleidl/kaleidl-rs#79): the release workflow builds it from kaleidl-rs
+  at `WASM_CORE_REF` into `wasm/` (wasm-bindgen `--target web`) — the
+  bare-name distribution, no separate `kaleidl-wasm` package.
+
 - CLDR in the wasm core (kaleidl/kaleidl-rs#102): `WasmCore#loadCldrData(manifest, artifacts)`
   installs the rhoella-cldr package from memory — the manifest text and
   each fetched artifact under its manifest path — so the core resolves
