@@ -152,6 +152,12 @@ export class Element {
    * it was.
    */
   number?: string | null;
+  /**
+   * The element's `target` id — the id of another element of the same
+   * content tree whose label the `%target…` placeholders render
+   * (kaleidl/kaleidl-rs#103).
+   */
+  target?: string | null;
 
   constructor(init?: Partial<Element> & { labelContext?: string | null }) {
     this.type = init?.type ?? "";
@@ -160,6 +166,7 @@ export class Element {
     this.children = init?.children ?? [];
     this.definition = init?.definition ?? null;
     this.number = init?.number ?? null;
+    this.target = init?.target ?? null;
   }
 
   /** The gem's `label_context` name for the declared association. */
@@ -270,7 +277,45 @@ export function refs(instance: Instance, key: string): string[] {
   return list.map((v: any) => (typeof v === "object" ? v.ref : String(v)));
 }
 
-const PLACEHOLDER = /%pn|%parent|%self|%h|%n|\{([A-Za-z][A-Za-z0-9_]*)\}/g;
+/// The target placeholder tokens (kaleidl/kaleidl-rs#103): a template
+/// reads the label of the element its `target` names. The forms mirror
+/// the existing placeholders — `%target` is the target's reference form
+/// (as `%parent` is the carrier's global label), `%target_assignment`
+/// its assignment form (as `%self` is the element's own assignment),
+/// `%target_h` its hierarchical path and `%target_parent` the global
+/// label of the target's carrier (the "of Part 2" of a cross-part
+/// citation). A rendered token is a marker until the engine's
+/// `resolveTargets` substitutes the target's rendered forms once the
+/// whole tree is labeled — so forward references resolve.
+const TARGET_MARKER_OPEN = "\u0001";
+const TARGET_MARKER_SEP = "\u0002";
+const TARGET_MARKER_CLOSE = "\u0003";
+
+type TargetForm = "reference" | "assignment" | "hierarchical" | "parent";
+
+const TARGET_TOKENS: Record<string, TargetForm> = {
+  "%target_assignment": "assignment",
+  "%target_parent": "parent",
+  "%target_h": "hierarchical",
+  "%target": "reference",
+};
+
+function isTargetForm(name: string): name is TargetForm {
+  return (
+    name === "reference" ||
+    name === "assignment" ||
+    name === "hierarchical" ||
+    name === "parent"
+  );
+}
+
+function hasTargetMarker(text: string): boolean {
+  return text.includes(TARGET_MARKER_OPEN);
+}
+
+// The longer target tokens precede `%target` in the alternation.
+const PLACEHOLDER =
+  /%target_assignment|%target_parent|%target_h|%target|%pn|%parent|%self|%h|%n|\{([A-Za-z][A-Za-z0-9_]*)\}/g;
 
 
 // Label catalog values are Fluent message patterns (metanorma/
@@ -403,6 +448,22 @@ export function resolveMessage(value: string, bindings: Record<string, any>): st
 
 export function render(pattern: string, bindings: Record<string, any>): string {
   return pattern.replace(PLACEHOLDER, (token, key) => {
+    if (Object.prototype.hasOwnProperty.call(TARGET_TOKENS, token)) {
+      const target = bindings.target;
+      if (target == null) {
+        throw new ResolutionError(
+          `template ${JSON.stringify(bindings.pattern)} uses ${token} ` +
+            "but the element has no target",
+        );
+      }
+      return (
+        TARGET_MARKER_OPEN +
+        TARGET_TOKENS[token] +
+        TARGET_MARKER_SEP +
+        String(target) +
+        TARGET_MARKER_CLOSE
+      );
+    }
     if (
       token === "%n" || token === "%pn" || token === "%h" ||
       token === "%parent" || token === "%self"
@@ -1267,6 +1328,9 @@ interface Entry {
   contextName: string;
   carrierObjectId: number;
   carrierEntry: Entry | null;
+  /// The element's `target` id — the element whose label the
+  /// `%target…` placeholders render (kaleidl/kaleidl-rs#103).
+  target: string | null;
   position: number | null;
   rawValue: string | null;
   parentHier: string | null;
@@ -1346,6 +1410,106 @@ function joinHierarchical(
   return `${parentHier}${separator}${raw}`;
 }
 
+/// Expands the `%target…` markers of one labeling run against the
+/// plan's label map (kaleidl/kaleidl-rs#103): a marker names a target
+/// element id and a label form; the form resolves recursively so a
+/// target that is itself a reference resolves too. `stack` holds the
+/// (entry, form) pair being expanded for cycle detection, `cache` the
+/// forms already expanded.
+class TargetResolver {
+  private cache = new Map<string, string>();
+  private stack: string[] = [];
+
+  constructor(
+    private readonly byId: Map<string, number>,
+    private readonly local: (string | null)[],
+    private readonly global: (string | null)[],
+    private readonly hierarchical: (string | null)[],
+    private readonly carrier: (number | null)[],
+  ) {}
+
+  expand(text: string): string {
+    if (!hasTargetMarker(text)) return text;
+    let out = "";
+    let rest = text;
+    for (;;) {
+      const at = rest.indexOf(TARGET_MARKER_OPEN);
+      if (at === -1) break;
+      out += rest.slice(0, at);
+      const after = rest.slice(at + TARGET_MARKER_OPEN.length);
+      const sep = after.indexOf(TARGET_MARKER_SEP);
+      if (sep === -1) {
+        throw new KaleidlError("malformed target marker in a rendered label");
+      }
+      const form = after.slice(0, sep);
+      if (!isTargetForm(form)) {
+        throw new KaleidlError("malformed target marker in a rendered label");
+      }
+      const afterSep = after.slice(sep + TARGET_MARKER_SEP.length);
+      const close = afterSep.indexOf(TARGET_MARKER_CLOSE);
+      if (close === -1) {
+        throw new KaleidlError("malformed target marker in a rendered label");
+      }
+      const id = afterSep.slice(0, close);
+      out += this.value(id, form);
+      rest = afterSep.slice(close + TARGET_MARKER_CLOSE.length);
+    }
+    out += rest;
+    return out;
+  }
+
+  private value(id: string, form: TargetForm): string {
+    const index = this.byId.get(id);
+    if (index === undefined) {
+      throw new ResolutionError(
+        `target reference names no labeled element: ${JSON.stringify(id)}`,
+      );
+    }
+    const key = `${index} ${form}`;
+    const cached = this.cache.get(key);
+    if (cached !== undefined) return cached;
+    if (this.stack.includes(key)) {
+      throw new ResolutionError(
+        `cyclic target reference through element ${JSON.stringify(id)}`,
+      );
+    }
+    let raw: string;
+    switch (form) {
+      case "reference":
+        raw = this.global[index] ?? "";
+        break;
+      case "assignment":
+        raw = this.local[index] ?? "";
+        break;
+      case "hierarchical": {
+        const hierarchical = this.hierarchical[index];
+        if (hierarchical == null) {
+          throw new ResolutionError(
+            `template uses %target_h but the target element ${JSON.stringify(id)} ` +
+              "has no hierarchical label",
+          );
+        }
+        raw = hierarchical;
+        break;
+      }
+      case "parent": {
+        const carrier = this.carrier[index];
+        raw = carrier != null ? this.global[carrier] ?? "" : "";
+        break;
+      }
+    }
+    this.stack.push(key);
+    let expanded: string;
+    try {
+      expanded = this.expand(raw);
+    } finally {
+      this.stack.pop();
+    }
+    this.cache.set(key, expanded);
+    return expanded;
+  }
+}
+
 export class Engine {
   labels = new Map<string, Label>();
   readonly resolved: Resolver;
@@ -1384,9 +1548,16 @@ export class Engine {
     this.labels = new Map();
     this._result = new Result();
     this.walk(tree, [], []);
-    for (let i = 0; i < this.plan.length; i++) this.renderEntry(i);
-    this.rebuildResult();
+    this.renderPlan();
     return this;
+  }
+
+  /// Renders every plan entry, substitutes the `%target…` markers and
+  /// rebuilds the run's outputs — the core's `render()`.
+  private renderPlan(): void {
+    for (let i = 0; i < this.plan.length; i++) this.renderEntry(i);
+    this.resolveTargets();
+    this.rebuildResult();
   }
 
   /**
@@ -1552,17 +1723,32 @@ export class Engine {
       }
       if (!propagated) break;
     }
+    // A target reference (`%target…`, kaleidl/kaleidl-rs#103) resolves
+    // against the whole label map: a target elsewhere in the tree may
+    // have moved in the replay. With any target in the plan, render the
+    // whole plan again and rebuild, so every reference is re-resolved;
+    // the incremental reuse is skipped.
+    if (this.plan.some((entry) => entry.target !== null)) {
+      this.renderPlan();
+      this.spliceSnapshot(path, subtree);
+      return this;
+    }
     this.rebuildResult();
 
     // 9. Splice the subtree into the snapshot for the next relabel.
+    this.spliceSnapshot(path, subtree);
+    return this;
+  }
+
+  /// Splices a replacement subtree into the snapshot after a relabel.
+  private spliceSnapshot(path: number[], subtree: Element): void {
     if (path.length === 0) {
       this.snapshot = snapshotOf(subtree);
-    } else {
-      let at = this.snapshot;
-      for (let i = 0; i < path.length - 1; i++) at = at.children[path[i]];
-      at.children[path[path.length - 1]] = snapshotOf(subtree);
+      return;
     }
-    return this;
+    let at = this.snapshot!;
+    for (let i = 0; i < path.length - 1; i++) at = at.children[path[i]];
+    at.children[path[path.length - 1]] = snapshotOf(subtree);
   }
 
   /// The plan entry at exactly `path`, or null (binary search over the
@@ -1698,6 +1884,7 @@ export class Engine {
       contextName,
       carrierObjectId: objectId(labelCarrier!.element),
       carrierEntry: scopeAssociation ? scopeAssociation.entry : null,
+      target: element.target ?? null,
       position,
       rawValue: raw,
       parentHier,
@@ -1845,6 +2032,7 @@ export class Engine {
       pn: entry.parentHier,
       h: entry.hierarchical,
       parent: entry.carrierEntry ? entry.carrierEntry.global : null,
+      target: entry.target,
       labels: this.labelsInput,
       pattern: localTemplate.properties?.pattern,
     };
@@ -1857,6 +2045,53 @@ export class Engine {
       bindings.pattern = globalTemplate.properties?.pattern;
       bindings.self = entry.local;
       entry.global = render(globalTemplate.properties.pattern, bindings);
+    }
+  }
+
+  /// Substitutes the `%target…` markers (kaleidl/kaleidl-rs#103) from
+  /// the completed label map: an id lookup over the labeled elements
+  /// (the same map `labelsByElementId` exposes), so a forward
+  /// reference — the target labeled later in the walk — and a
+  /// reference across a collection's parts resolve the same way. A
+  /// target whose own label carries a marker resolves recursively; a
+  /// cycle is an error.
+  private resolveTargets(): void {
+    const hasMarkers = this.plan.some(
+      (entry) =>
+        (entry.local !== null && hasTargetMarker(entry.local)) ||
+        (entry.global !== null && hasTargetMarker(entry.global)),
+    );
+    if (!hasMarkers) return;
+    const byId = new Map<string, number>();
+    this.plan.forEach((entry, index) => {
+      if (entry.element.id) byId.set(entry.element.id, index);
+    });
+    const indexOf = new Map<Entry, number>();
+    this.plan.forEach((entry, index) => indexOf.set(entry, index));
+    const local = this.plan.map((entry) => entry.local);
+    const global = this.plan.map((entry) => entry.global);
+    const hierarchical = this.plan.map((entry) => entry.hierarchical);
+    const carrier = this.plan.map((entry) =>
+      entry.carrierEntry ? indexOf.get(entry.carrierEntry) ?? null : null,
+    );
+    const resolver = new TargetResolver(byId, local, global, hierarchical, carrier);
+    const resolved: [string | null, string | null][] = [];
+    for (let index = 0; index < this.plan.length; index++) {
+      const entryLocal = local[index];
+      const entryGlobal = global[index];
+      const localText =
+        entryLocal !== null && hasTargetMarker(entryLocal)
+          ? resolver.expand(entryLocal)
+          : entryLocal;
+      const globalText =
+        entryGlobal !== null && hasTargetMarker(entryGlobal)
+          ? resolver.expand(entryGlobal)
+          : entryGlobal;
+      resolved.push([localText, globalText]);
+    }
+    for (let index = 0; index < this.plan.length; index++) {
+      this.plan[index].local = resolved[index][0];
+      this.plan[index].global = resolved[index][1];
     }
   }
 
