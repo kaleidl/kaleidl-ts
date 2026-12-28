@@ -1,10 +1,6 @@
-# Changelog
-
-All notable changes to this project are documented in this file.
-The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-This project does not tag releases; versions are anchored on the version-bump commits.
-
 ## [Unreleased]
+
+## [0.1.26] - 2026-12-28
 
 ### Changed
 
@@ -33,6 +29,13 @@ This project does not tag releases; versions are anchored on the version-bump co
   `loadLmlFile`/`loadProfile` resolve modules, `loadLmlWithBase(source,
   basePath)` is the string API with a base directory, and `lml.ts` maps
   the new artifact seal `sha256:1b1e67d3…` (`lmlModuleFromTree`).
+- Cross-references (kaleidl/kaleidl-rs#103): `Element.target` names
+  another element of the same content tree; label templates read its
+  label through the `%target` placeholders — `%target` (the target's
+  reference form), `%target_assignment`, `%target_h` and
+  `%target_parent` — resolved after the whole walk from the id-keyed
+  label map; `Engine#relabel` re-renders when a target is present and
+  `elementJson` carries `target` to the wasm core.
 - The wasm core ships inside this package as the `kaleidl/wasm` export
   (kaleidl/kaleidl-rs#79): the release workflow builds it from kaleidl-rs
   at `WASM_CORE_REF` into `wasm/` (wasm-bindgen `--target web`) — the
