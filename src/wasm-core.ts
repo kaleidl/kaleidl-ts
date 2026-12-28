@@ -64,6 +64,7 @@ function elementJson(element: Element): Record<string, unknown> {
   if (element.context) out.context = element.context;
   if (element.definition) out.definition = element.definition;
   if (element.number) out.number = element.number;
+  if (element.target) out.target = element.target;
   out.children = (element.children ?? []).map(elementJson);
   return out;
 }
