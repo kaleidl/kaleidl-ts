@@ -5,6 +5,12 @@ name: release
 # npm package registers this repo, workflow filename and (blank)
 # environment as its trusted publisher. Versions are bumped by
 # maintainers before dispatching.
+#
+# The published `kaleidl` package carries the wasm core too
+# (kaleidl/kaleidl-rs#79): the core is built from kaleidl-rs at
+# $WASM_CORE_REF and its wasm-bindgen `--target web` output is the
+# package's `kaleidl/wasm` export — the bare-name distribution, no
+# separate kaleidl-wasm package.
 
 on:
   workflow_dispatch:
@@ -16,6 +22,10 @@ concurrency:
 permissions:
   contents: read
   id-token: write
+
+env:
+  # Keep equal to ci.yml's WASM_CORE_REF (the fleet pin wave moves both).
+  WASM_CORE_REF: "3984307a7533745e7bba47087554a99f21fea3d9"
 
 jobs:
   publish:
@@ -32,6 +42,27 @@ jobs:
             https://raw.githubusercontent.com/kaleidl/kaleidl-testsuite/main/tools/check_version_available.sh \
             -o /tmp/check_version_available.sh
           bash /tmp/check_version_available.sh "$version" npm
+      # The wasm core that ships as the `kaleidl/wasm` export.
+      - name: Check out the kaleidl-rs core at $WASM_CORE_REF
+        uses: actions/checkout@v7
+        with:
+          repository: kaleidl/kaleidl-rs
+          ref: ${{ env.WASM_CORE_REF }}
+          path: kaleidl-rs
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - name: Build the wasm core
+        run: cargo build --manifest-path kaleidl-rs/wasm/Cargo.toml --release --target wasm32-unknown-unknown
+      - name: Install wasm-bindgen-cli (the lock's wasm-bindgen version)
+        run: |
+          set -euo pipefail
+          version=$(awk '/^name = "wasm-bindgen"$/{getline; gsub(/version = "/, ""); gsub(/"/, ""); print; exit}' kaleidl-rs/wasm/Cargo.lock)
+          cargo install wasm-bindgen-cli --version "$version" --locked
+      - name: Generate the wasm bindings (kaleidl/wasm)
+        run: |
+          wasm-bindgen --target web --out-dir wasm \
+            kaleidl-rs/wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
@@ -39,4 +70,8 @@ jobs:
       # The prepack hook builds the dual output; devDependencies
       # (tsc, tsx) must be installed before publish.
       - run: npm ci
+      - name: Hold the packaged wasm core to the pure engine
+        env:
+          KALEIDL_WASM_PKG: ${{ github.workspace }}/wasm
+        run: node --experimental-strip-types --import tsx test/wasm-core.test.ts
       - run: npm publish
