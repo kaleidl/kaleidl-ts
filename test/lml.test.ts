@@ -7,6 +7,7 @@
 import { test } from "node:test";
 import assert from "node:assert";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { Engine, Element } from "../src/index.js";
 import { loadLmlFile } from "../src/node.js";
@@ -147,4 +148,87 @@ test("a document of blank lines is the empty profile and round-trips", async () 
   const empty = await loadLml("");
   assert.equal(profileToLml(empty), "\n");
   assert.equal(Object.keys((await loadLml(profileToLml(empty))).instances).length, 0);
+});
+
+/* LML modules (kaleidl/kaleidl-rs#87): `import "path"` adopts another
+   LML file's instances; `override` replaces the same-named instance at
+   its position (same type required). The loader resolves imports
+   relative to the importing file's directory, depth-first, diamond
+   imports load once, cycles are errors. */
+const BASE_MODULE = [
+  'LabelContext "C" {',
+  '  name = "c"',
+  '}',
+  'LabelTemplate "T" {',
+  '  pattern = "%n"',
+  '}',
+  'Labeller "L" {',
+  '  id = "l"',
+  '  type = "clause"',
+  '  context = ref:(C)',
+  '  template = ref:(T)',
+  '  sequence = ref:(DecimalNumericSequence)',
+  '}',
+  '',
+].join("\n");
+
+function scratch(files: Record<string, string>): string {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaleidl-lml-module-"));
+  for (const [name, body] of Object.entries(files)) {
+    fs.writeFileSync(path.join(dir, name), body);
+  }
+  return dir;
+}
+
+test("an LML module imports and an override replaces in place", async () => {
+  const dir = scratch({
+    "base.lml": BASE_MODULE,
+    "child.lml":
+      'import "base.lml"\n\noverride Labeller "L" {\n  id = "l2"\n  type = "clause"\n  context = ref:(C)\n  template = ref:(T)\n  sequence = ref:(DecimalNumericSequence)\n}\n\nLabelTemplate "U" {\n  pattern = "U%n"\n}\n',
+  });
+  const profile = await loadLmlFile(path.join(dir, "child.lml"));
+  assert.deepStrictEqual(Object.keys(profile.instances), ["C", "T", "L", "U"]);
+  assert.equal(profile.instances.L.properties.id, "l2");
+});
+
+test("an import without a base path and a bare override are errors", async () => {
+  const { loadLml } = await import("../src/node.js");
+  await assert.rejects(loadLml('import "base.lml"\n'), /requires a base path/);
+  await assert.rejects(
+    loadLml('override LabelStyle "S" {\n  name = "S"\n}\n'),
+    /no imported base instance/,
+  );
+});
+
+test("module cycles, bad overrides and bare duplicates are refused", async () => {
+  const { loadLmlWithBase, loadLmlFile } = await import("../src/node.js");
+  const cycle = scratch({ "a.lml": 'import "b.lml"\n', "b.lml": 'import "a.lml"\n' });
+  await assert.rejects(loadLmlFile(path.join(cycle, "a.lml")), /import cycle/);
+  const dir = scratch({ "base.lml": BASE_MODULE });
+  await assert.rejects(
+    loadLmlWithBase(
+      'import "base.lml"\n\noverride LabelTemplate "Nope" {\n  pattern = "%n"\n}\n',
+      dir,
+    ),
+    /override of instance/,
+  );
+  await assert.rejects(
+    loadLmlWithBase('import "base.lml"\n\noverride LabelStyle "L" {\n  name = "S"\n}\n', dir),
+    /changes its type/,
+  );
+  await assert.rejects(
+    loadLmlWithBase('import "base.lml"\n\nLabelStyle "L" {\n  name = "S"\n}\n', dir),
+    /duplicate instance name/,
+  );
+});
+
+test("a diamond import loads once", async () => {
+  const { loadLmlWithBase } = await import("../src/node.js");
+  const dir = scratch({
+    "base.lml": BASE_MODULE,
+    "b.lml": 'import "base.lml"\n',
+    "c.lml": 'import "base.lml"\n',
+  });
+  const profile = await loadLmlWithBase('import "b.lml"\nimport "c.lml"\n', dir);
+  assert.deepStrictEqual(Object.keys(profile.instances), ["C", "T", "L"]);
 });

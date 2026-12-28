@@ -17,6 +17,6 @@ import { nodeLoaders } from "./node-loaders.js";
 // hosts provide their own reader (rhoella's useCldrData).
 useNodeCldrData(artifactsPath());
 
-export const { loadProfile, loadProfileFile, loadLml, loadLmlFile } = nodeLoaders(
+export const { loadProfile, loadProfileFile, loadLml, loadLmlFile, loadLmlWithBase } = nodeLoaders(
   (spec) => createRequire(import.meta.url).resolve(spec),
 );
