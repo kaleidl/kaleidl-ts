@@ -8,6 +8,13 @@ This project does not tag releases; versions are anchored on the version-bump co
 
 ### Changed
 
+- The vendored LML `ladl` grammar artifact follows parsanol/grammars'
+  re-baked capture-token seal (`sha256:8589c19b…`, parsanol 1.8.18.3):
+  the registry's `ladl` grammar marks every lexical keyword and
+  punctuation token as a named capture, so the tree mapper strips those
+  capture-only nodes (`decapture`) and unwraps the `definition`
+  shorthand's key capture before mapping — the profile model and every
+  label are unchanged.
 - A document of blank lines is the empty profile: `loadLml("")`, `loadLml("\n")`
   and `loadLml("  \n\n")` all load, as the pure-Ruby reference reads them —
   the LML tree mapper skipped comment nodes but refused the parse tree's

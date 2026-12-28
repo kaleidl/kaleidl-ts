@@ -6,8 +6,8 @@
  *
  * Provenance: parsanol/grammars grammars/ladl.parg (the `ladl` flavor,
  * the MN 112 LADL labeling-profile realization), artifact
- * sha256:1b1e67d30004c56b6dffc487ba901b95e9629a3d840c695462ec5ce4ba48e018,
- * compiled with parsanol 1.8.18.2. This seal carries the module syntax
+ * sha256:8589c19b551a97bdd94c20320c14bf45a4d0bb3b23ada2b47d69dfba9a6e8608,
+ * compiled with parsanol 1.8.18.3. This seal carries the module syntax
  * of kaleidl/kaleidl-rs#87 on top of the previous ladl source: the
  * top-level `import "path"` directive and the `override` instance
  * keyword. The registry's corpus freezes the kaleidl golden fixtures.
@@ -18,7 +18,7 @@ import { LML_ARTIFACT } from "./lml-artifact.js";
 import { ParseError, Profile, validateProfileEntries, type Instance } from "./index.js";
 
 export { LML_ARTIFACT } from "./lml-artifact.js";
-export const LML_ARTIFACT_CHECKSUM = "sha256:1b1e67d30004c56b6dffc487ba901b95e9629a3d840c695462ec5ce4ba48e018";
+export const LML_ARTIFACT_CHECKSUM = "sha256:8589c19b551a97bdd94c20320c14bf45a4d0bb3b23ada2b47d69dfba9a6e8608";
 
 type Span = { value: string };
 type ProseNode = { value?: string; definition_text?: Span };
@@ -102,13 +102,82 @@ export interface LmlModule {
   instances: LmlInstanceDecl[];
 }
 
+/** The lexical-token captures the parsanol/grammars `ladl` artifact adds
+ * around keywords and punctuation. They carry no data for the instance
+ * model; `decapture` strips them so the mapper sees the tree shape the
+ * earlier seal carried. */
+const CAPTURE_TOKENS = new Set([
+  "keyword_instance",
+  "keyword_isa",
+  "keyword_definition",
+  "keyword_ref",
+  "keyword_import",
+  "lt_header",
+  "equals_attr",
+  "semicolon_isa",
+  "colon_ref",
+  "lparen_ref",
+  "rparen_ref",
+  "lbrace_attr_block",
+  "rbrace_attr_block",
+  "lbrace_inline_block",
+  "rbrace_inline_block",
+  "lbrace_prose_block",
+  "rbrace_prose_block",
+  "lbracket_array",
+  "rbracket_array",
+  "comma_array",
+  "comma_array_trailing",
+]);
+
+/** Strip the registry artifact's lexical-token captures from a parse
+ * tree (kaleidl/kaleidl-rs#87): capture-only nodes (punctuation and
+ * keywords) are dropped, and the `definition` shorthand's key capture
+ * (`key: { keyword_definition: span }`) unwraps to the span. */
+export function decapture(node: any): any {
+  if (Array.isArray(node)) {
+    const out: any[] = [];
+    for (const item of node) {
+      const cleaned = decapture(item);
+      if (
+        cleaned &&
+        typeof cleaned === "object" &&
+        !Array.isArray(cleaned) &&
+        Object.keys(cleaned).length === 0
+      ) {
+        continue;
+      }
+      out.push(cleaned);
+    }
+    return out;
+  }
+  if (node && typeof node === "object") {
+    const out: Record<string, any> = {};
+    for (const [key, value] of Object.entries(node)) {
+      if (CAPTURE_TOKENS.has(key)) continue;
+      if (
+        key === "key" &&
+        value &&
+        typeof value === "object" &&
+        "keyword_definition" in (value as Record<string, any>)
+      ) {
+        out[key] = (value as Record<string, any>).keyword_definition;
+        continue;
+      }
+      out[key] = decapture(value);
+    }
+    return out;
+  }
+  return node;
+}
+
 /** Map a parsanol `lml` parse tree to the module it declares (no
  * validation, no import resolution — `profileFromLmlTree` and the
  * node file loaders do that). */
 export function lmlModuleFromTree(tree: any): LmlModule {
   const imports: string[] = [];
   const instances: LmlInstanceDecl[] = [];
-  for (const node of items(tree)) {
+  for (const node of items(decapture(tree))) {
     if (node?.import !== undefined && node?.import !== null) {
       const raw = node.import?.string?.value;
       if (typeof raw !== "string") {
