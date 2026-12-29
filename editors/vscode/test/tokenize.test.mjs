@@ -131,6 +131,31 @@ test("ref:(Name) references and bare type identifiers", () => {
   assert.ok(tokens.some((t) => t.text === "id:clause_labeller" && hasScope(t, "string.quoted.double.lml")));
 });
 
+test("module syntax (import / override) and the %target placeholders are scoped", () => {
+  const text = [
+    'import "base.lml"',
+    "",
+    'override LabelTemplate "X" {',
+    '  pattern = "see %target of %target_parent"',
+    "}",
+    "",
+    "override instance A < LabelStyle {",
+    '  name = "A"',
+    "}",
+    "",
+  ].join("\n");
+  const tokens = tokenize(text);
+  assert.ok(tokens.some((t) => t.text === "import" && hasScope(t, "keyword.control.import.lml")));
+  assert.ok(tokens.some((t) => t.text === '"base.lml"' && hasScope(t, "string.quoted.double.lml")));
+  assert.ok(tokens.some((t) => t.text === "override" && hasScope(t, "keyword.control.override.lml")));
+  assert.ok(tokens.some((t) => t.text === '"X"' && hasScope(t, "entity.name.type.instance.lml")));
+  assert.ok(tokens.some((t) => t.text === "A" && hasScope(t, "entity.name.type.instance.lml")));
+  const placeholders = tokens
+    .filter((t) => hasScope(t, "constant.other.placeholder.lml"))
+    .map((t) => t.text);
+  assert.deepEqual(placeholders, ["%target", "%target_parent"]);
+});
+
 test("the definition block is markup.raw from its brace to the closing brace", () => {
   const tokens = tokenize(SAMPLE);
   const raw = tokens.filter((t) => hasScope(t, "markup.raw.block.lml"));

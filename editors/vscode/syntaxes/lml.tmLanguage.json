@@ -5,6 +5,7 @@
   "fileTypes": ["lml"],
   "patterns": [
     { "include": "#comment" },
+    { "include": "#import" },
     { "include": "#instance" },
     { "include": "#typed-instance" },
     { "include": "#isa" },
@@ -22,21 +23,30 @@
       "name": "comment.line.double-slash.lml",
       "match": "//.*$"
     },
-    "instance": {
-      "match": "^\\s*(instance)\\s+(\"[^\"]*\"|[A-Za-z_][\\w-]*)(?:\\s*(<)\\s*([A-Za-z_][\\w-]*))?",
+    "import": {
+      "match": "^\\s*(import)\\s+(\"[^\"]*\")",
       "captures": {
-        "1": { "name": "keyword.control.instance.lml" },
-        "2": { "name": "entity.name.type.instance.lml" },
-        "3": { "name": "keyword.operator.inheritance.lml" },
-        "4": { "name": "entity.name.type.lml" }
+        "1": { "name": "keyword.control.import.lml" },
+        "2": { "name": "string.quoted.double.lml" }
+      }
+    },
+    "instance": {
+      "match": "^\\s*(?:(override)\\s+)?(instance)\\s+(\"[^\"]*\"|[A-Za-z_][\\w-]*)(?:\\s*(<)\\s*([A-Za-z_][\\w-]*))?",
+      "captures": {
+        "1": { "name": "keyword.control.override.lml" },
+        "2": { "name": "keyword.control.instance.lml" },
+        "3": { "name": "entity.name.type.instance.lml" },
+        "4": { "name": "keyword.operator.inheritance.lml" },
+        "5": { "name": "entity.name.type.lml" }
       }
     },
     "typed-instance": {
-      "match": "^\\s*([A-Z][A-Za-z0-9_]*)\\s+(\"[^\"]*\")\\s*(\\{)",
+      "match": "^\\s*(?:(override)\\s+)?([A-Z][A-Za-z0-9_]*)\\s+(\"[^\"]*\")\\s*(\\{)",
       "captures": {
-        "1": { "name": "entity.name.type.lml" },
-        "2": { "name": "entity.name.type.instance.lml" },
-        "3": { "name": "punctuation.section.block.begin.lml" }
+        "1": { "name": "keyword.control.override.lml" },
+        "2": { "name": "entity.name.type.lml" },
+        "3": { "name": "entity.name.type.instance.lml" },
+        "4": { "name": "punctuation.section.block.begin.lml" }
       }
     },
     "isa": {
@@ -86,7 +96,7 @@
       "end": "\"",
       "name": "string.quoted.double.lml",
       "patterns": [
-        { "name": "constant.other.placeholder.lml", "match": "%[a-z]+" },
+        { "name": "constant.other.placeholder.lml", "match": "%(?:target_assignment|target_parent|target_h|target|pn|parent|self|h|n)\\b" },
         { "name": "variable.other.fluent.lml", "match": "\\{[A-Za-z_][\\w-]*\\}" },
         { "name": "constant.character.escape.lml", "match": "\\\\." }
       ]
