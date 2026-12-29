@@ -1,5 +1,11 @@
 ## [Unreleased]
 
+### Changed
+
+- Vectors at kaleidl-testsuite v0.1.10 (the LML modules, collection
+  cross-references and label manifest tranche); CI pins `TESTSUITE_REF`
+  v0.1.10.
+
 ## [0.1.26] - 2026-12-28
 
 ### Changed
