@@ -22,8 +22,9 @@ concurrency:
 
 env:
   # TESTSUITE_REF pins the published snapshot (kaleidl/kaleidl-testsuite
-  # v0.1.9, the isa-syntax conformance profile).
-  TESTSUITE_REF: "v0.1.9"
+  # v0.1.10, the LML modules, collection cross-references and label
+  # manifest tranche).
+  TESTSUITE_REF: "v0.1.10"
   # WASM_CORE_REF pins the conformance core the wasm-core job builds the
   # kaleidl-wasm package from (the wasm manifest binding and the
   # compiled-profile form are in it).
