@@ -17,12 +17,15 @@ const require = createRequire(import.meta.url);
 const core = require("../lib/lsp-core.js");
 
 const ISO_PROFILE = path.join(ROOT, "vectors", "profiles", "iso_iec_label_style.lml");
+const MODULES_DIR = path.join(ROOT, "vectors", "profiles", "modules");
 let isoText;
 let isoLoaded;
+let childText;
 
 before(async () => {
   isoText = fs.readFileSync(ISO_PROFILE, "utf-8");
   isoLoaded = await core.loadProfileText(isoText);
+  childText = fs.readFileSync(path.join(MODULES_DIR, "child.lml"), "utf-8");
 });
 
 describe("diagnostics", () => {
@@ -78,9 +81,20 @@ describe("completion", () => {
     }
   });
 
-  it("offers the keywords on an empty line", () => {
+  it("offers the keywords on an empty line, including the module syntax", () => {
     const labels = core.completions("  ", 0, 2, null).map((item) => item.label);
-    assert.deepEqual(labels, ["instance", "definition"]);
+    assert.deepEqual(labels, ["instance", "override", "import", "definition"]);
+  });
+
+  it("offers the template placeholders after % inside a string", () => {
+    const line = '  pattern = "see %t';
+    const items = core.completions(line, 0, line.length, isoLoaded.profile);
+    const labels = items.map((item) => item.label);
+    for (const expected of ["%n", "%target", "%target_assignment", "%target_h", "%target_parent"]) {
+      assert.ok(labels.includes(expected), expected);
+    }
+    const target = items.find((item) => item.label === "%target");
+    assert.equal(target.insertText, "target");
   });
 
   it("degrades to the headers by text when the profile does not parse", () => {
@@ -114,6 +128,18 @@ describe("hover", () => {
   it("answers null for a word the profile does not know", () => {
     assert.equal(core.hover("hello world", 0, 2, isoLoaded.profile), null);
   });
+
+  it("describes the cross-reference placeholders", () => {
+    const line = '  pattern = "see %target of %target_parent"';
+    const target = core.hover(line, 0, line.indexOf("%target") + 3, isoLoaded.profile);
+    assert.match(target, /`%target`/);
+    assert.match(target, /reference label/);
+    const parent = core.hover(line, 0, line.indexOf("%target_parent") + 5, isoLoaded.profile);
+    assert.match(parent, /`%target_parent`/);
+    const pnLine = '  pattern = "%pn.%n"';
+    const own = core.hover(pnLine, 0, pnLine.indexOf("%pn") + 2, isoLoaded.profile);
+    assert.match(own, /`%pn`/);
+  });
 });
 
 describe("document symbols", () => {
@@ -143,5 +169,101 @@ describe("definition", () => {
   it("does not jump outside a ref:(…)", () => {
     const line = isoText.split(/\r?\n/).findIndex((l) => l.includes("ClauseContext"));
     assert.ok(line >= 0);
+  });
+});
+
+describe("LML modules (import / override)", () => {
+  it("loads a module document resolving its imports from the base directory", async () => {
+    const loaded = await core.loadProfileText(childText, MODULES_DIR);
+    assert.equal(loaded.error, null);
+    assert.equal(loaded.profile.instances.ClauseLabelTemplate.properties.pattern, "§%n");
+    assert.ok(loaded.profile.instances.ModulesExtraLabelTemplate, "the new instance of the module");
+    assert.deepEqual(
+      core.diagnostics(childText, loaded).filter((diagnostic) => diagnostic.severity === "error"),
+      [],
+      "the import resolves — no error diagnostic",
+    );
+  });
+
+  it("reports the base-path error when no directory is known", async () => {
+    const loaded = await core.loadProfileText(childText);
+    assert.ok(loaded.error);
+    assert.match(String(loaded.error.message ?? loaded.error), /requires a base path/);
+  });
+
+  it("diagnoses a missing import relative to the base directory", async () => {
+    const text = 'import "missing.lml"\n\nLabelStyle "S" {\n  name = "S"\n}\n';
+    const loaded = await core.loadProfileText(text, MODULES_DIR);
+    assert.ok(loaded.error);
+    const [diagnostic] = core.diagnostics(text, loaded);
+    assert.match(diagnostic.message, /cannot read/);
+    assert.match(diagnostic.message, /missing\.lml/);
+    assert.equal(diagnostic.severity, "error");
+  });
+
+  it("lists overridden instances as symbols with their type", () => {
+    const symbols = core.symbols(childText);
+    const overridden = symbols.find((symbol) => symbol.name === "ClauseLabelTemplate");
+    assert.ok(overridden, "the overridden instance is a symbol");
+    assert.equal(overridden.detail, "LabelTemplate");
+    const lineText = childText.split(/\r?\n/)[overridden.startLine];
+    assert.match(lineText, /^\s*override LabelTemplate "ClauseLabelTemplate"/);
+    assert.equal(lineText.slice(overridden.selectionCharacter, overridden.selectionCharacter + overridden.selectionLength), "ClauseLabelTemplate");
+    assert.ok(symbols.some((symbol) => symbol.name === "ModulesExtraLabelTemplate"));
+    assert.ok(!symbols.some((symbol) => symbol.name === "base"), "the import line is not a header");
+  });
+
+  it("hovers an overridden instance through the composed module profile", async () => {
+    const loaded = await core.loadProfileText(childText, MODULES_DIR);
+    const lines = childText.split(/\r?\n/);
+    const line = lines.findIndex((l) => l.includes('override LabelTemplate "ClauseLabelTemplate"'));
+    const character = lines[line].indexOf("ClauseLabelTemplate") + 2;
+    const text = core.hover(childText, line, character, loaded.profile);
+    assert.match(text, /\*\*ClauseLabelTemplate\*\* — LabelTemplate/);
+    assert.match(text, /`pattern` = `§%n`/);
+  });
+
+  it("jumps from a reference to the overridden instance's header", async () => {
+    const text = [
+      'import "base.lml"',
+      '',
+      'override LabelTemplate "ClauseLabelTemplate" {',
+      '  pattern = "§%n"',
+      '}',
+      '',
+      'Labeller "ExtraLabeller" {',
+      '  id = "extra_labeller"',
+      '  type = "clause"',
+      '  context = ref:(DocumentContext)',
+      '  template = ref:(ClauseLabelTemplate)',
+      '  sequence = ref:(DecimalNumericSequence)',
+      '}',
+      '',
+    ].join("\n");
+    const loaded = await core.loadProfileText(text, MODULES_DIR);
+    assert.equal(loaded.error, null);
+    const lines = text.split(/\r?\n/);
+    const line = lines.findIndex((l) => l.includes("ref:(ClauseLabelTemplate)"));
+    const character = lines[line].indexOf("ClauseLabelTemplate") + 2;
+    assert.equal(core.definition(text, line, character), 2);
+  });
+
+  it("matches the override header spellings the grammar accepts", () => {
+    const headers = core.instanceHeaders([
+      'override LabelTemplate "X" {',
+      "override instance A < LabelStyle {",
+      'override instance "B" { isa LabelStyle;',
+      'overrideFoo "N" {',
+      'import "base.lml"',
+    ].join("\n"));
+    assert.deepEqual(
+      headers.map((header) => [header.name, header.type, header.override]),
+      [
+        ["X", "LabelTemplate", true],
+        ["A", "LabelStyle", true],
+        ["B", "LabelStyle", true],
+      ],
+    );
+    assert.deepEqual(core.importPaths('import "base.lml"\nimport "other/x.lml"\n'), ["base.lml", "other/x.lml"]);
   });
 });

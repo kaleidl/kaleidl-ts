@@ -1,5 +1,17 @@
 ## [Unreleased]
 
+### Added
+
+- VS Code language support for LML modules and the cross-reference
+  placeholders (kaleidl/kaleidl-ts#101): the language server loads a
+  module document through `loadLmlWithBase` with the document's
+  directory, so `import "path"` resolves next to it (a missing import is
+  diagnosed); the `override Type "Name" { … }` header form is matched by
+  symbols, hover and go-to-definition; completion offers `import`,
+  `override` and the `%n`/`%pn`/`%h`/`%parent`/`%self`/`%target…`
+  placeholders; hover describes the placeholders; the TextMate grammar
+  scopes `import`, `override` and the `%target…` tokens.
+
 ### Changed
 
 - Vectors at kaleidl-testsuite v0.1.10 (the LML modules, collection

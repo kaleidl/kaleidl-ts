@@ -1,9 +1,10 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as os from "node:os";
 import * as path from "node:path";
 import { spawn } from "node:child_process";
-import { fileURLToPath } from "node:url";
+import { fileURLToPath, pathToFileURL } from "node:url";
 
 /* The LML language server over stdio (kaleidl/kaleidl-ts#73): initialize
    advertises the capabilities, a broken document publishes a diagnostic
@@ -98,6 +99,68 @@ test("a broken document publishes a diagnostic at the parser's position; a valid
     assert.equal(diagnostics[0].range.start.line, 2);
     assert.equal(diagnostics[0].range.start.character, 0);
     assert.match(diagnostics[0].message, /^LML parse failed:/);
+  } finally {
+    server.kill();
+  }
+});
+
+test("a module document resolves its import relative to the document directory", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaleidl-lsp-module-"));
+  fs.writeFileSync(
+    path.join(dir, "base.lml"),
+    [
+      'LabelContext "C" {',
+      '  name = "c"',
+      "}",
+      'LabelTemplate "X" {',
+      '  pattern = "%n"',
+      "}",
+      'Labeller "L" {',
+      '  id = "l"',
+      '  type = "clause"',
+      '  context = ref:(C)',
+      '  template = ref:(X)',
+      '  sequence = ref:(DecimalNumericSequence)',
+      "}",
+      'LabelStyle "S" {',
+      '  name = "s"',
+      '  labellers = ["id:l"]',
+      '  contexts = [ref:(C)]',
+      "  templates = [ref:(X)]",
+      "}",
+      "",
+    ].join("\n"),
+  );
+  const childText = [
+    'import "base.lml"',
+    "",
+    'override LabelTemplate "X" {',
+    '  pattern = "§%n"',
+    "}",
+    "",
+  ].join("\n");
+  const childPath = path.join(dir, "child.lml");
+  fs.writeFileSync(childPath, childText);
+  const uri = pathToFileURL(childPath).href;
+
+  const { server, request, send, notifications } = startServer();
+  try {
+    await request("initialize", { processId: null, rootUri: null, capabilities: {} });
+    send({ jsonrpc: "2.0", method: "initialized", params: {} });
+    send({
+      jsonrpc: "2.0",
+      method: "textDocument/didOpen",
+      params: { textDocument: { uri, languageId: "lml", version: 1, text: childText } },
+    });
+    const got = await waitFor(() => notifications.some((n) => n.uri === uri));
+    assert.ok(got, "diagnostics were published");
+    const published = notifications.find((n) => n.uri === uri);
+    assert.deepEqual(published.diagnostics, [], "the import resolves next to the document");
+
+    const symbols = await request("textDocument/documentSymbol", { textDocument: { uri } });
+    const overridden = symbols.result.find((symbol) => symbol.name === "X");
+    assert.ok(overridden, "the overridden instance is a symbol");
+    assert.equal(overridden.detail, "LabelTemplate");
   } finally {
     server.kill();
   }

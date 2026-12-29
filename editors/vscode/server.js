@@ -17,6 +17,8 @@ const {
   MarkupKind,
 } = require("vscode-languageserver/node");
 const { TextDocument } = require("vscode-languageserver-textdocument");
+const path = require("node:path");
+const { fileURLToPath } = require("node:url");
 const core = require("./lib/lsp-core.js");
 
 // The client (VS Code's LanguageClient) names its transport on the
@@ -30,7 +32,7 @@ const connection = TRANSPORT_FLAG.test(process.argv.slice(2).join(" "))
 connection.onInitialize(() => ({
   capabilities: {
     textDocumentSync: TextDocumentSyncKind.Incremental,
-    completionProvider: { triggerCharacters: ["(", ":", " ", "<", "="] },
+    completionProvider: { triggerCharacters: ["(", ":", " ", "<", "=", "%"] },
     hoverProvider: true,
     documentSymbolProvider: true,
     definitionProvider: true,
@@ -52,9 +54,20 @@ function toDiagnostic(diagnostic) {
   };
 }
 
+/** The directory of a `file:` document URI — the base its LML module
+ * `import` paths resolve from — or undefined for other schemes. */
+function directoryOf(uri) {
+  if (typeof uri !== "string" || !uri.startsWith("file:")) return undefined;
+  try {
+    return path.dirname(fileURLToPath(uri));
+  } catch {
+    return undefined;
+  }
+}
+
 async function refresh(document) {
   const text = document.getText();
-  const state = await core.loadProfileText(text);
+  const state = await core.loadProfileText(text, directoryOf(document.uri));
   loaded.set(document.uri, state);
   connection.sendDiagnostics({
     uri: document.uri,
