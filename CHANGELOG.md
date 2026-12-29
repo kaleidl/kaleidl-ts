@@ -11,6 +11,22 @@
   `override` and the `%n`/`%pn`/`%h`/`%parent`/`%self`/`%target…`
   placeholders; hover describes the placeholders; the TextMate grammar
   scopes `import`, `override` and the `%target…` tokens.
+- Precono (P4) diagnostics and channels (kaleidl/kaleidl-ts#102):
+  `PRECONO_PROFILE` / `preconoProfile()` expose the `kaleidl` profile
+  fragment (source `kaleidl`, the `KALEIDL_ERROR`, `KALEIDL_PARSE_ERROR`,
+  `KALEIDL_RESOLUTION_ERROR`, `KALEIDL_SEQUENCE_EXHAUSTED` codes, the
+  five lint `KALEIDL_*` codes, the `kaleidl.instance` / `kaleidl.path`
+  extensions and the `kaleidl.profile` channel) for
+  `precono.validateProfile` and `precono.Registry`; `diagnosticFor(error)`
+  / `error.diagnostic` return the precono `Diagnostic` for each error
+  kind, and `diagnosticForFinding` / `lintDiagnostics` map `lint`
+  findings to their declared codes; `ChannelLogger` / `log` emit
+  `LogEvent` values on the declared channels only, level-filtered, to a
+  host-installed handler (`setChannelHandler` / `withChannelHandler`,
+  a `NullHandler` by default — nothing is printed); `loadProfile(path)`
+  emits the `kaleidl.profile` profile-load event. The `precono` 0.1.1
+  package joins the runtime dependencies (imported for types only, so
+  the pure entry stays platform-free).
 
 ### Changed
 

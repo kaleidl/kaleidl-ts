@@ -12,6 +12,7 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import {
   loadProfile as loadYamlProfile,
+  logProfileLoaded,
   ParseError,
   Profile,
   validateProfileEntries,
@@ -152,13 +153,17 @@ export function nodeLoaders(resolve: (spec: string) => string): NodeLoaders {
 
   // Kaleidl.load_profile / ProfileLoader.load_file: `.yaml` and `.yml`
   // (case-insensitive) take the YAML realization, every other extension
-  // takes the LML realization.
-  function loadProfileFromPath(pathName: string): Promise<Profile> {
+  // takes the LML realization. A successful load emits the profile-load
+  // telemetry event on the declared `kaleidl.profile` channel
+  // (kaleidl/kaleidl-ts#102).
+  async function loadProfileFromPath(pathName: string): Promise<Profile> {
     const extension = path.extname(pathName).toLowerCase();
-    if (extension === ".yaml" || extension === ".yml") {
-      return Promise.resolve(loadYamlProfile(fs.readFileSync(pathName, "utf-8")));
-    }
-    return loadLmlFile(pathName);
+    const profile =
+      extension === ".yaml" || extension === ".yml"
+        ? loadYamlProfile(fs.readFileSync(pathName, "utf-8"))
+        : await loadLmlFile(pathName);
+    logProfileLoaded(pathName, Object.keys(profile.instances).length);
+    return profile;
   }
 
   return {
