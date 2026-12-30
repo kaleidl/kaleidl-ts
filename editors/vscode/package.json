@@ -1,7 +1,7 @@
 {
   "name": "kaleidl-lml",
   "displayName": "LML (LADL) language support",
-  "description": "LML \u2014 the MN 112 (LADL) label profile language: syntax highlighting, diagnostics, completion, hover, document symbols and go-to-definition from the kaleidl engine",
+  "description": "LML \u2014 the MN 112 (LADL) label profile language: syntax highlighting, diagnostics, quick-fix code actions, formatting, completion, hover, document symbols, go-to-definition, references, rename and semantic tokens from the kaleidl engine",
   "version": "0.2.0",
   "publisher": "kaleidl",
   "license": "MIT",

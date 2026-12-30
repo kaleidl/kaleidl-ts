@@ -2,7 +2,8 @@
  * The VS Code client of the LML language server (kaleidl/kaleidl-ts#73):
  * starts `server.js` for `.lml` documents. The highlighting comes from the
  * grammar declared in package.json; everything the server does
- * (diagnostics, completion, hover, symbols, go-to-definition) from there.
+ * (diagnostics, code actions, formatting, completion, hover, symbols,
+ * go-to-definition, references, rename, semantic tokens) from there.
  */
 "use strict";
 

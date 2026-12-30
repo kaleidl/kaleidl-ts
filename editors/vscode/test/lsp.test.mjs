@@ -267,3 +267,283 @@ describe("LML modules (import / override)", () => {
     assert.deepEqual(core.importPaths('import "base.lml"\nimport "other/x.lml"\n'), ["base.lml", "other/x.lml"]);
   });
 });
+
+/* A profile with an unreachable labeller (a warning with a Precono fix)
+ * and a template-less labeller (an error with no fix). */
+const SMELLY_LML = [
+  'LabelStyle "Style" {',
+  '  name = "Lint style"',
+  '  contexts = [ref:(DocContext)]',
+  '  labellers = ["id:clause_labeller"]',
+  '}',
+  'LabelContext "DocContext" {',
+  '  name = "doc"',
+  '}',
+  'LabelTemplate "ClauseTemplate" {',
+  '  pattern = "%n"',
+  '}',
+  'Labeller "clause_labeller" {',
+  '  id = "clause_labeller"',
+  '  context = ref:(DocContext)',
+  '  type = "clause"',
+  '  sequence = ref:(DecimalNumericSequence)',
+  '  template = [ref:(ClauseTemplate)]',
+  '}',
+  'Labeller "dead_labeller" {',
+  '  id = "dead"',
+  '  context = ref:(DocContext)',
+  '  type = "figure"',
+  '}',
+  '',
+].join("\n");
+
+/* A document exercising every reference site kind of an instance name:
+ * the quoted header, `ref:(Name)`, a bare symbol value, plus mentions in
+ * a comment, a string and a `definition { … }` prose block that are not
+ * references. */
+const RENAME_LML = [
+  "// RenameContext is mentioned in a comment and is not a reference",
+  'LabelContext "RenameContext" {',
+  '  name = "rename"',
+  "}",
+  'LabelContext "OtherContext" {',
+  '  name = "other"',
+  "  parent = ref:(RenameContext)",
+  "}",
+  'Labeller "L" {',
+  '  id = "l"',
+  '  type = "clause"',
+  "  context = RenameContext",
+  "  definition {",
+  "    Mentions RenameContext in prose.",
+  "  }",
+  "  template = ref:(T)",
+  "  sequence = ref:(DecimalNumericSequence)",
+  "}",
+  'LabelTemplate "T" {',
+  '  pattern = "RenameContext %n"',
+  "}",
+  "",
+].join("\n");
+
+describe("code actions", () => {
+  it("derives a quick fix from the Precono fix on a lint diagnostic", async () => {
+    const loaded = await core.loadProfileText(SMELLY_LML);
+    assert.equal(loaded.error, null);
+    const diagnostics = core.diagnostics(SMELLY_LML, loaded);
+    const unreachable = diagnostics.find((diagnostic) => diagnostic.code === "unreachable_instance");
+    assert.ok(unreachable, "the dead labeller is unreachable");
+    assert.equal(unreachable.instance, "dead_labeller");
+    assert.ok(unreachable.fix, "the diagnostic carries the Precono fix");
+    const location = unreachable.fix.edits[0].location;
+    assert.equal(location.symbol, "dead_labeller");
+    assert.equal("range" in location, false);
+    assert.equal("artifact" in location, false);
+    assert.equal("replacement" in unreachable.fix.edits[0], false);
+
+    const actions = core.codeActions(SMELLY_LML, loaded, {
+      start: { line: unreachable.line, character: unreachable.character },
+      end: { line: unreachable.line, character: unreachable.character + unreachable.length },
+    });
+    assert.equal(actions.length, 1);
+    const [action] = actions;
+    assert.equal(action.kind, "quickfix");
+    assert.equal(action.title, 'Delete unreachable instance "dead_labeller"');
+    assert.equal(action.edits.length, 1);
+    const { range, newText } = action.edits[0];
+    assert.equal(newText, "");
+    assert.equal(range.start.line, 18);
+    assert.equal(range.start.character, 0);
+    assert.equal(range.end.line, 23);
+    assert.equal(range.end.character, 0);
+
+    // Applying the edit deletes the instance and its findings.
+    const lines = SMELLY_LML.split("\n");
+    const remaining = lines
+      .slice(0, range.start.line)
+      .concat(lines.slice(range.end.line))
+      .join("\n");
+    const after = await core.loadProfileText(remaining);
+    assert.equal(after.error, null);
+    assert.deepEqual(core.diagnostics(remaining, after), []);
+  });
+
+  it("offers no action away from the diagnostic and only for findings with a fix", async () => {
+    const loaded = await core.loadProfileText(SMELLY_LML);
+    assert.deepEqual(
+      core.codeActions(SMELLY_LML, loaded, {
+        start: { line: 0, character: 0 },
+        end: { line: 0, character: 3 },
+      }),
+      [],
+    );
+    const actions = core.codeActions(SMELLY_LML, loaded, null);
+    assert.equal(actions.length, 1);
+    assert.equal(actions[0].diagnostic.code, "unreachable_instance");
+
+    const broken = 'instance A < LabelStyle {\n  name = "x"\n';
+    const brokenLoaded = await core.loadProfileText(broken);
+    assert.deepEqual(core.codeActions(broken, brokenLoaded, null), []);
+  });
+});
+
+describe("formatting", () => {
+  it("formats a messy document to canonical LML when it parses", async () => {
+    const messy = [
+      "// a comment the canonical form drops",
+      'LabelContext "C" { name = "c" }',
+      'LabelTemplate "T" { pattern = "%n" }',
+      "",
+    ].join("\n");
+    const loaded = await core.loadProfileText(messy);
+    assert.equal(loaded.error, null);
+    const canonical = core.format(messy, loaded);
+    assert.equal(
+      canonical,
+      [
+        "instance C < LabelContext {",
+        '  name = "c"',
+        "}",
+        "",
+        "instance T < LabelTemplate {",
+        '  pattern = "%n"',
+        "}",
+        "",
+      ].join("\n"),
+    );
+    const reparsed = await core.loadProfileText(canonical);
+    assert.equal(reparsed.error, null);
+    assert.deepEqual(reparsed.profile.instances, loaded.profile.instances);
+    assert.equal(core.format(canonical, reparsed), canonical);
+  });
+
+  it("formats nothing for a document that does not parse", async () => {
+    const broken = 'instance A < LabelStyle {\n  name = "x"\n';
+    const loaded = await core.loadProfileText(broken);
+    assert.equal(core.format(broken, loaded), null);
+  });
+
+  it("does not flatten a module document with imports", async () => {
+    const loaded = await core.loadProfileText(childText, MODULES_DIR);
+    assert.equal(loaded.error, null);
+    assert.equal(core.format(childText, loaded), null);
+  });
+});
+
+describe("references and rename", () => {
+  const REFERENCE_LINES = RENAME_LML.split(/\r?\n/);
+  const HEADER_LINE = 1;
+  const HEADER_CHARACTER = REFERENCE_LINES[HEADER_LINE].indexOf("RenameContext");
+  const REF_LINE = 6;
+  const REF_CHARACTER = REFERENCE_LINES[REF_LINE].indexOf("RenameContext");
+  const BARE_LINE = 11;
+  const BARE_CHARACTER = REFERENCE_LINES[BARE_LINE].indexOf("RenameContext");
+
+  it("lists the header and every ref:(Name) and bare symbol reference site", () => {
+    const refs = core.references(RENAME_LML, HEADER_LINE, HEADER_CHARACTER + 2);
+    const expected = [
+      { line: HEADER_LINE, character: HEADER_CHARACTER, length: "RenameContext".length },
+      { line: REF_LINE, character: REF_CHARACTER, length: "RenameContext".length },
+      { line: BARE_LINE, character: BARE_CHARACTER, length: "RenameContext".length },
+    ];
+    assert.deepEqual(refs, expected);
+    // The same from a reference site.
+    assert.deepEqual(core.references(RENAME_LML, REF_LINE, REF_CHARACTER + 1), expected);
+    // includeDeclaration: false counts only the references.
+    assert.deepEqual(core.references(RENAME_LML, REF_LINE, REF_CHARACTER + 1, false), expected.slice(1));
+    // Mentions in comments, strings and prose are not references or cursors.
+    assert.equal(core.references(RENAME_LML, 0, 5), null);
+    assert.equal(core.references(RENAME_LML, 13, 16), null);
+    assert.equal(core.references(RENAME_LML, 19, 15), null);
+    assert.equal(core.references(RENAME_LML, 2, 3), null);
+  });
+
+  it("renames the header and every reference site", async () => {
+    const edits = core.rename(RENAME_LML, HEADER_LINE, HEADER_CHARACTER + 2, "RenamedContext");
+    assert.deepEqual(
+      edits,
+      [
+        { line: HEADER_LINE, character: HEADER_CHARACTER, length: 13, newText: "RenamedContext" },
+        { line: REF_LINE, character: REF_CHARACTER, length: 13, newText: "RenamedContext" },
+        { line: BARE_LINE, character: BARE_CHARACTER, length: 13, newText: "RenamedContext" },
+      ],
+    );
+    // Applying the edits (last first) renames every site and the result
+    // still parses and resolves.
+    const lines = RENAME_LML.split(/\r?\n/);
+    for (const edit of [...edits].reverse()) {
+      const lineText = lines[edit.line];
+      lines[edit.line] =
+        lineText.slice(0, edit.character) +
+        edit.newText +
+        lineText.slice(edit.character + edit.length);
+    }
+    const renamed = lines.join("\n");
+    const loaded = await core.loadProfileText(renamed);
+    assert.equal(loaded.error, null);
+    assert.ok(loaded.profile.instances.RenamedContext);
+    assert.equal(loaded.profile.instances.OtherContext.properties.parent.ref, "RenamedContext");
+    assert.equal(loaded.profile.instances.L.properties.context.ref, "RenamedContext");
+    assert.equal(core.references(renamed, HEADER_LINE, HEADER_CHARACTER + 2).length, 3);
+  });
+
+  it("refuses a rename that is not a free identifier", () => {
+    assert.equal(core.rename(RENAME_LML, HEADER_LINE, HEADER_CHARACTER, "bad name"), null);
+    assert.equal(core.rename(RENAME_LML, HEADER_LINE, HEADER_CHARACTER, "1abc"), null);
+    assert.equal(core.rename(RENAME_LML, HEADER_LINE, HEADER_CHARACTER, "OtherContext"), null);
+    assert.equal(core.rename(RENAME_LML, HEADER_LINE, HEADER_CHARACTER, "RenameContext"), null);
+    assert.equal(core.rename(RENAME_LML, 0, 5, "Elsewhere"), null);
+  });
+});
+
+describe("semantic tokens", () => {
+  it("emits tokens for headers, types, keywords, properties, placeholders and references", () => {
+    const lines = RENAME_LML.split(/\r?\n/);
+    const tokens = core.semanticTokens(RENAME_LML);
+    let previous = { line: -1, character: 0 };
+    for (const token of tokens) {
+      assert.ok(core.SEMANTIC_TOKEN_LEGEND.tokenTypes.includes(token.tokenType), token.tokenType);
+      for (const modifier of token.tokenModifiers) {
+        assert.ok(core.SEMANTIC_TOKEN_LEGEND.tokenModifiers.includes(modifier), modifier);
+      }
+      assert.ok(
+        token.line > previous.line ||
+          (token.line === previous.line && token.character >= previous.character),
+        "document order",
+      );
+      const slice = lines[token.line].slice(token.character, token.character + token.length);
+      assert.ok(slice.length > 0, `token at ${token.line}:${token.character}`);
+      previous = { line: token.line, character: token.character };
+    }
+    const at = (line, value) =>
+      tokens.find(
+        (token) =>
+          token.line === line &&
+          lines[line].slice(token.character, token.character + token.length) === value,
+      );
+    const headerName = at(1, "RenameContext");
+    assert.equal(headerName.tokenType, "class");
+    assert.deepEqual(headerName.tokenModifiers, ["declaration"]);
+    assert.equal(at(1, "LabelContext").tokenType, "type");
+    assert.equal(at(1, "LabelContext").tokenModifiers.length, 0);
+    assert.equal(at(6, "ref").tokenType, "keyword");
+    assert.equal(at(6, "parent").tokenType, "property");
+    const ref = at(6, "RenameContext");
+    assert.ok(ref, "the ref:(Name) name is a token");
+    assert.equal(ref.tokenType, "class");
+    assert.deepEqual(ref.tokenModifiers, []);
+    assert.equal(at(11, "RenameContext").tokenType, "class");
+    assert.equal(at(19, "%n").tokenType, "macro");
+    assert.equal(at(2, '"rename"'), undefined, "string contents are not tokens");
+    assert.ok(tokens.some((token) => token.tokenType === "comment" && token.line === 0));
+    // A `{token}` Fluent placeholder inside a string.
+    const fluent = 'LabelTemplate "T" { pattern = "{clause} %n" }';
+    const fluentTokens = core.semanticTokens(fluent);
+    const placeholder = fluentTokens.find(
+      (token) =>
+        token.tokenType === "parameter" &&
+        fluent.slice(token.character, token.character + token.length) === "clause",
+    );
+    assert.ok(placeholder, "the Fluent placeholder is a parameter token");
+  });
+});

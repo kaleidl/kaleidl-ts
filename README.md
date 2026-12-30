@@ -240,13 +240,25 @@ profiles:
     built-in sequence;
   - *document symbols* — every instance, its block as the range and its
     name selected;
-  - *go to definition* — `ref:(Name)` to the instance's header.
+  - *go to definition* — `ref:(Name)` to the instance's header;
+  - *code actions* — quick fixes from the Precono `fix` on a lint
+    diagnostic: an unreachable instance is deleted through the abstract
+    `Location` symbol mapped to the instance's header block;
+  - *formatting* — the canonical LML (`profileToLml`) when the document
+    parses (a module document with `import` is left untouched);
+  - *references and rename* — an instance name in its header, its
+    `ref:(Name)` references and bare symbol references;
+  - *semantic tokens* — headers, model types, keywords, properties,
+    `%placeholder` / `{token}` tokens in strings, references, comments
+    and numbers.
 
   The work is in `lib/lsp-core.js` (pure functions over the text and the
   loaded profile); `main.js` is the client. `npm test` in that directory
   tokenizes the vendored `.lml` profiles with vscode-textmate, exercises
   the core over the vectors, and drives the server over stdio; the CI
-  `editors` job runs it against the built package.
+  `editors` job runs it against the built package, and the
+  `VS Code extension` workflow packages the extension as a `.vsix`
+  artifact (`@vscode/vsce`, never published to a marketplace).
 
 ## Links
 

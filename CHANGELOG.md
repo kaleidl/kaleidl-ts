@@ -15,6 +15,21 @@
   ESM like `kaleidl/wasm` — `precono` is ESM-only, so the pure entry
   keeps importing it for types only) exposes `diagnosticsSarif` /
   `lintSarif` through the SDK's `toSarif`.
+- LSP code actions, formatting, references/rename and semantic tokens
+  (kaleidl/kaleidl-ts#108): the language server advertises and answers
+  `textDocument/codeAction` (quick fixes from the Precono `fix` on lint
+  diagnostics, mapping the abstract `Location` symbol to the instance's
+  header block as a `WorkspaceEdit`), `textDocument/formatting` (the
+  canonical LML via `profileToLml` when the document parses, leaving
+  module documents with `import` untouched),
+  `textDocument/references` and `textDocument/rename` (an instance name
+  in its header and every `ref:(Name)` / bare symbol reference site),
+  and `textDocument/semanticTokens/full` (headers, types, keywords,
+  properties, `%placeholder` / `{token}` tokens, references, comments
+  and numbers); diagnostics carry their check `code` and Precono `fix`.
+  A new `VS Code extension` workflow packages `editors/vscode` as a
+  `.vsix` artifact with `@vscode/vsce`, never publishing to a
+  marketplace.
 
 ### Changed
 
