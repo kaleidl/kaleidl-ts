@@ -107,6 +107,33 @@ malformed or unresolved `{ref:}` references, YAML aliases or custom tags,
 and repeated mapping keys. Failures throw `ParseError` for shape
 rejections or `ResolutionError` for an undefined reference.
 
+## Command line
+
+The package ships a `kaleidl` bin (`src/cli.ts` → `dist/cli.js`),
+mirroring the Ruby gem's CLI:
+
+```sh
+kaleidl label [--catalog FILE] [--format json|text|manifest] [--compiled] PROFILE DOCUMENT
+kaleidl verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT
+kaleidl compile PROFILE [OUT]
+kaleidl to-lml PROFILE
+kaleidl validate [--json] PROFILE...
+kaleidl lint [--format text|json|sarif] PROFILE...
+kaleidl version
+```
+
+A profile path ending in `.yaml` or `.yml` parses as YAML, anything
+else as LML (modules resolve relative to the profile file); `--compiled`
+reads the compiled form instead. A document is JSON in the testsuite
+vectors' shape (`{ "root": … }` or the bare element). `label` prints
+the labels keyed by element id (`--format json`), `id<TAB>value<TAB>reference`
+lines (`text`) or the manifest (`manifest`); `verify` checks the labels
+a document carries (inline `label` / `kaleidl-assignment` /
+`kaleidl-reference` fields, or a `--labels FILE` map) and exits 1 on
+any drift; `lint` prints each finding per line, a `{path: [findings]}`
+JSON object with `--json`, or a SARIF 2.1.0 log with `--sarif` (through
+`kaleidl/sarif`), and exits 1 on any `error` finding.
+
 ## Diagnostics, channels and SARIF
 
 Failures and lint findings are Precono `Diagnostic` values:

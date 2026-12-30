@@ -9,7 +9,9 @@
     "outDir": "dist/cjs",
     "baseUrl": ".",
     "paths": {
-      "parsanol/browser": ["node_modules/parsanol/dist/browser.d.ts"]
+      "parsanol/browser": ["node_modules/parsanol/dist/browser.d.ts"],
+      "rhoella/node": ["node_modules/rhoella/dist/node.d.ts"],
+      "rhoella-cldr": ["node_modules/rhoella-cldr/dist/index.d.ts"]
     }
   },
   "include": ["src/**/*.ts"],
