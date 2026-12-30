@@ -34,6 +34,13 @@
   cross-references and label manifest tranche); CI pins `TESTSUITE_REF`
   v0.1.10.
 
+### Fixed
+
+- `PRECONO_SCHEMA_VERSION` follows Precono 0.1.2 (schema 0.3.0, which
+  added the optional `classification`/`fix` fields to diagnostics and
+  the optional `classification` to log events); the lockfile resolves
+  `precono` 0.1.2.
+
 ## [0.1.26] - 2026-12-28
 
 ### Changed

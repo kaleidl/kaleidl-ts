@@ -2156,11 +2156,11 @@ export { WasmCore, WasmSession, type WasmPkg, type WasmSessionPkg } from "./wasm
 export const PRECONO_SOURCE = "kaleidl";
 
 /** The Precono schema version the profile fragment and messages target —
- * mirrors `precono.SCHEMA_VERSION` (precono 0.1.1); the tests hold the
+ * mirrors `precono.SCHEMA_VERSION` (precono 0.1.2); the tests hold the
  * two equal. Kept a local constant so the pure entry imports `precono`
  * for types only (the entry stays platform-free, and the CJS build does
  * not require an ESM-only package). */
-export const PRECONO_SCHEMA_VERSION = "0.2.0";
+export const PRECONO_SCHEMA_VERSION = "0.3.0";
 
 /** The Precono log levels, least severe first — mirrors `precono.LEVELS`. */
 export const PRECONO_LEVELS: readonly Level[] = [
