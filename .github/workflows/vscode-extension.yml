@@ -1,0 +1,45 @@
+name: VS Code extension
+
+# Packages the LML extension (editors/vscode) into a .vsix artifact on
+# every push and pull request (kaleidl/kaleidl-ts#108). The artifact is
+# never published to any marketplace; packaging failures fail here, before
+# any publish could ever happen.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            editors/vscode/package-lock.json
+      # The extension's `kaleidl` dependency is `file:../..` — the
+      # language server requires the built package (`dist/`).
+      - run: npm ci
+      - run: npm run build
+      - name: Install the extension dependencies
+        working-directory: editors/vscode
+        run: npm ci
+      - name: Package the extension (.vsix)
+        working-directory: editors/vscode
+        run: npx --yes @vscode/vsce@4.1.1 package --no-dependencies
+      - uses: actions/upload-artifact@v7
+        with:
+          name: kaleidl-lml-vsix
+          path: editors/vscode/*.vsix
+          if-no-files-found: error

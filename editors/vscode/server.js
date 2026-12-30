@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 /**
  * The LML language server (kaleidl/kaleidl-ts#73): diagnostics,
- * completion, hover, document symbols and go-to-definition over the
- * Language Server Protocol (stdio). The work is in `lib/lsp-core.js`;
- * this file is the protocol wiring. Run as `kaleidl-lsp` (the package
- * bin) or through the extension's client (`main.js`).
+ * completion, hover, document symbols, go-to-definition, code actions,
+ * formatting, references, rename and semantic tokens over the Language
+ * Server Protocol (stdio). The work is in `lib/lsp-core.js`; this file is
+ * the protocol wiring. Run as `kaleidl-lsp` (the package bin) or through
+ * the extension's client (`main.js`).
  */
 "use strict";
 
@@ -15,6 +16,7 @@ const {
   TextDocumentSyncKind,
   DiagnosticSeverity,
   MarkupKind,
+  SemanticTokensBuilder,
 } = require("vscode-languageserver/node");
 const { TextDocument } = require("vscode-languageserver-textdocument");
 const path = require("node:path");
@@ -36,22 +38,34 @@ connection.onInitialize(() => ({
     hoverProvider: true,
     documentSymbolProvider: true,
     definitionProvider: true,
+    codeActionProvider: { codeActionKinds: ["quickfix"] },
+    documentFormattingProvider: true,
+    referencesProvider: true,
+    renameProvider: true,
+    semanticTokensProvider: { legend: core.SEMANTIC_TOKEN_LEGEND, full: true },
   },
 }));
 const documents = new TextDocuments(TextDocument);
 /** uri -> { profile, error } of the last parse. */
 const loaded = new Map();
 
-function toDiagnostic(diagnostic) {
+/** The LSP range of a 0-based line/character/length item. */
+function rangeOf(item) {
   return {
-    range: {
-      start: { line: diagnostic.line, character: diagnostic.character },
-      end: { line: diagnostic.line, character: diagnostic.character + diagnostic.length },
-    },
+    start: { line: item.line, character: item.character },
+    end: { line: item.line, character: item.character + item.length },
+  };
+}
+
+function toDiagnostic(diagnostic) {
+  const lsp = {
+    range: rangeOf(diagnostic),
     severity: diagnostic.severity === "warning" ? DiagnosticSeverity.Warning : DiagnosticSeverity.Error,
     source: "kaleidl",
     message: diagnostic.message,
   };
+  if (diagnostic.code !== undefined) lsp.code = diagnostic.code;
+  return lsp;
 }
 
 /** The directory of a `file:` document URI — the base its LML module
@@ -129,6 +143,92 @@ connection.onDefinition(({ textDocument, position }) => {
     uri: textDocument.uri,
     range: { start: { line, character: 0 }, end: { line, character: 0 } },
   };
+});
+
+connection.onCodeAction(({ textDocument, range }) => {
+  const document = documents.get(textDocument.uri);
+  const state = loaded.get(textDocument.uri);
+  if (!document || !state) return [];
+  return core.codeActions(document.getText(), state, range).map((action) => ({
+    title: action.title,
+    kind: action.kind,
+    diagnostics: [toDiagnostic(action.diagnostic)],
+    edit: { changes: { [textDocument.uri]: action.edits } },
+  }));
+});
+
+connection.onDocumentFormatting(({ textDocument }) => {
+  const document = documents.get(textDocument.uri);
+  const state = loaded.get(textDocument.uri);
+  if (!document || !state) return [];
+  const text = document.getText();
+  const formatted = core.format(text, state);
+  if (formatted === null) return [];
+  return [
+    {
+      range: {
+        start: { line: 0, character: 0 },
+        end: document.positionAt(text.length),
+      },
+      newText: formatted,
+    },
+  ];
+});
+
+connection.onReferences(({ textDocument, position, context }) => {
+  const document = documents.get(textDocument.uri);
+  if (!document) return null;
+  const includeDeclaration = context?.includeDeclaration !== false;
+  const occurrences = core.references(
+    document.getText(),
+    position.line,
+    position.character,
+    includeDeclaration,
+  );
+  if (occurrences === null) return null;
+  return occurrences.map((occurrence) => ({
+    uri: textDocument.uri,
+    range: rangeOf(occurrence),
+  }));
+});
+
+connection.onRenameRequest(({ textDocument, position, newName }) => {
+  const document = documents.get(textDocument.uri);
+  if (!document) return null;
+  const edits = core.rename(
+    document.getText(),
+    position.line,
+    position.character,
+    newName,
+  );
+  if (edits === null) return null;
+  return {
+    changes: {
+      [textDocument.uri]: edits.map((edit) => ({
+        range: rangeOf(edit),
+        newText: edit.newText,
+      })),
+    },
+  };
+});
+
+connection.onRequest("textDocument/semanticTokens/full", ({ textDocument }) => {
+  const document = documents.get(textDocument.uri);
+  if (!document) return { data: [] };
+  const types = core.SEMANTIC_TOKEN_LEGEND.tokenTypes;
+  const modifiers = core.SEMANTIC_TOKEN_LEGEND.tokenModifiers;
+  const builder = new SemanticTokensBuilder();
+  for (const token of core.semanticTokens(document.getText())) {
+    const typeIndex = types.indexOf(token.tokenType);
+    if (typeIndex < 0) continue;
+    let modifierBits = 0;
+    for (const modifier of token.tokenModifiers) {
+      const index = modifiers.indexOf(modifier);
+      if (index >= 0) modifierBits |= 1 << index;
+    }
+    builder.push(token.line, token.character, token.length, typeIndex, modifierBits);
+  }
+  return builder.build();
 });
 
 documents.listen(connection);
