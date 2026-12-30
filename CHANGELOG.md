@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.1.27] - 2026-12-30
+
 ### Added
 
 - VS Code language support for LML modules and the cross-reference
