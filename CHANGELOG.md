@@ -1,5 +1,7 @@
 ## [Unreleased]
 
+## [0.1.28] - 2026-12-30
+
 ### Added
 
 - Precono 0.1.2 classification, fixes and SARIF (kaleidl/kaleidl-ts#107):
