@@ -24,8 +24,10 @@ permissions:
   id-token: write
 
 env:
-  # Keep equal to ci.yml's WASM_CORE_REF (the fleet pin wave moves both).
-  WASM_CORE_REF: "3984307a7533745e7bba47087554a99f21fea3d9"
+  # Keep equal to ci.yml's WASM_CORE_REF: the fleet pin wave moves both
+  # and kaleidl-testsuite's tools/check_pins.sh compares them
+  # (kaleidl/kaleidl-rs#128).
+  WASM_CORE_REF: "8f0c630abdf71776da322d80bf34443bdf23917b"
 
 jobs:
   publish:
@@ -53,6 +55,15 @@ jobs:
         with:
           targets: wasm32-unknown-unknown
       - name: Build the wasm core
+        env:
+          # The pinned core predates the wasm manifest's size-optimized
+          # [profile.release] (kaleidl/kaleidl-rs#128): pass the same
+          # settings as cargo env for the pinned build.
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: z
+          CARGO_PROFILE_RELEASE_LTO: "true"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_PANIC: abort
+          CARGO_PROFILE_RELEASE_STRIP: "true"
         run: cargo build --manifest-path kaleidl-rs/wasm/Cargo.toml --release --target wasm32-unknown-unknown
       - name: Install wasm-bindgen-cli (the lock's wasm-bindgen version)
         run: |
@@ -63,6 +74,33 @@ jobs:
         run: |
           wasm-bindgen --target web --out-dir wasm \
             kaleidl-rs/wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
+      # Pinned binaryen (version_134.a) with a verified checksum
+      # (kaleidl/kaleidl-rs#128).
+      - name: Install binaryen (wasm-opt)
+        run: |
+          set -euo pipefail
+          tarball=binaryen-version_134.a-x86_64-linux.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/WebAssembly/binaryen/releases/download/version_134.a/$tarball" \
+            -o "/tmp/$tarball"
+          echo "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  /tmp/$tarball" | sha256sum -c -
+          tar -xzf "/tmp/$tarball" -C /tmp
+          echo "/tmp/binaryen-version_134.a/bin" >> "$GITHUB_PATH"
+      - name: Optimize the wasm core (wasm-opt -Oz)
+        run: |
+          set -euo pipefail
+          # strip = true removes the target_features section, so pass the
+          # default wasm32-unknown-unknown feature set Rust emits
+          # (kaleidl/kaleidl-rs#128).
+          wasm-opt -Oz \
+            --enable-mutable-globals \
+            --enable-nontrapping-float-to-int \
+            --enable-bulk-memory \
+            --enable-sign-ext \
+            --enable-reference-types \
+            --enable-multivalue \
+            wasm/kaleidl_wasm_bg.wasm -o wasm/kaleidl_wasm_bg.wasm.opt
+          mv wasm/kaleidl_wasm_bg.wasm.opt wasm/kaleidl_wasm_bg.wasm
       - uses: actions/setup-node@v7
         with:
           node-version: "24"
