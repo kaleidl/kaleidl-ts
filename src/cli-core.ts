@@ -1,0 +1,654 @@
+/**
+ * The `kaleidl` command line (kaleidl/kaleidl-ts#109): the user-facing
+ * subcommands mirroring kaleidl-ruby's `kaleidl` CLI, dispatched over the
+ * package's public APIs — label, verify, compile, to-lml, validate, lint
+ * and version.
+ *
+ * A profile path ending in `.yaml` or `.yml` parses as YAML, anything
+ * else as LML (modules resolve relative to the profile file); `--compiled`
+ * reads the compiled form instead. A document is JSON in the testsuite
+ * vectors' shape: a `root` element (or the bare element) carrying id,
+ * type, context, definition, number, target and children.
+ *
+ * CJS-safe: the module uses no `import.meta` and no top-level await, so
+ * the dual build compiles it unchanged; the loaders resolve the grammar
+ * through `createRequire` of the running entry, and the SARIF projection
+ * (an ESM-only module, precono being ESM-only) is imported only for
+ * `lint --sarif`.
+ */
+import * as fs from "node:fs";
+import * as path from "node:path";
+import { createRequire } from "node:module";
+import { parseArgs } from "node:util";
+import { useNodeCldrData } from "rhoella/node";
+import { artifactsPath } from "rhoella-cldr";
+import {
+  COMPILED_PROFILE_SCHEMA,
+  Element,
+  Engine,
+  lint,
+  lintDiagnostics,
+  loadProfileCompiled,
+  profileToCompiled,
+  profileToLml,
+  type Finding,
+  type Label,
+  type Profile,
+} from "./index.js";
+import { nodeLoaders, type NodeLoaders } from "./node-loaders.js";
+
+/** The text sinks of a CLI run. */
+export interface CliIo {
+  out(text: string): void;
+  err(text: string): void;
+}
+
+const defaultIo: CliIo = {
+  out: (text) => {
+    process.stdout.write(text);
+  },
+  err: (text) => {
+    process.stderr.write(text);
+  },
+};
+
+export const USAGE = `usage: kaleidl <command> [options] [args]
+
+commands:
+  label [--catalog FILE] [--format json|text|manifest] [--compiled] PROFILE DOCUMENT
+      label the document tree with the profile; prints the labels
+      keyed by element id (assignment and reference); manifest adds
+      each label's provenance: hierarchical path, sequence_value,
+      position and labeller_id; --compiled reads a compiled profile
+  verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT
+      re-label the document and check the labels the document
+      carries — each element's "label" (or "kaleidl-assignment" /
+      "kaleidl-reference") field, or a {id: label} map given with
+      --labels — against the profile; every element whose label
+      differs is reported with its expected label and provenance,
+      and the command exits 1 on any drift
+  compile PROFILE [OUT]
+      compile the profile to the cache form (JSON) — loads without
+      the grammar; printed to stdout, or written to OUT
+  to-lml PROFILE
+      print the canonical LML realization of a profile
+  validate [--json] PROFILE...
+      load each profile; the first failure exits 1 (--json prints a
+      {path: {ok, instances} | {ok: false, error}} object)
+  lint [--format text|json|sarif] PROFILE...
+      the profile lint: instances no path from the style reaches,
+      contexts no labeller labels in, labellers without a template,
+      duplicate labeller ids, sequences shadowing a built-in; one
+      finding per line (path, severity, code, instance, message)
+      with --format text, a {path: [findings]} JSON object with
+      --format json, or a SARIF 2.1.0 log with --format sarif;
+      --json / --sarif are shorthands for those formats; exits 1 on
+      any "error" finding
+  version
+      the package version (the engine has the same version)
+
+A profile path ending in .yaml or .yml parses as YAML, anything else
+as LML. A document is JSON in the testsuite vectors' shape: a "root"
+element (or the bare element) carrying id, type, context, definition,
+number, target and children.
+`;
+
+/** A CLI-level failure carrying its exit status (2 for a usage error,
+ * 1 for a failed run). */
+class Failure extends Error {
+  readonly status: number;
+
+  constructor(message: string, status = 1) {
+    super(message);
+    this.status = status;
+  }
+}
+
+function usageFailure(usageLine: string): Failure {
+  return new Failure(usageLine, 2);
+}
+
+const LABEL_USAGE =
+  "usage: kaleidl label [--catalog FILE] [--format json|text|manifest] [--compiled] PROFILE DOCUMENT";
+const VERIFY_USAGE =
+  "usage: kaleidl verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT";
+const COMPILE_USAGE = "usage: kaleidl compile PROFILE [OUT]";
+const TO_LML_USAGE = "usage: kaleidl to-lml PROFILE";
+const VALIDATE_USAGE = "usage: kaleidl validate [--json] PROFILE...";
+const LINT_USAGE = "usage: kaleidl lint [--format text|json|sarif] [--json] [--sarif] PROFILE...";
+
+type OptionSpec = Record<string, { type: "string" | "boolean" }>;
+
+interface ParsedArgs {
+  values: Record<string, string | boolean | undefined>;
+  positionals: string[];
+}
+
+function parseCommand(argv: string[], options: OptionSpec, usageLine: string): ParsedArgs {
+  try {
+    const parsed = parseArgs({ args: argv, options, allowPositionals: true, strict: true });
+    return {
+      values: parsed.values as Record<string, string | boolean | undefined>,
+      positionals: parsed.positionals,
+    };
+  } catch (error) {
+    throw new Failure(`${(error as Error).message}\n${usageLine}`, 2);
+  }
+}
+
+function stringOption(
+  values: Record<string, string | boolean | undefined>,
+  name: string,
+  usageLine: string,
+): string | undefined {
+  const value = values[name];
+  if (value === undefined) return undefined;
+  if (typeof value !== "string") throw usageFailure(usageLine);
+  return value;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function readJson(pathName: string): unknown {
+  return JSON.parse(fs.readFileSync(pathName, "utf-8"));
+}
+
+let sharedLoaders: NodeLoaders | null = null;
+
+/** The node loaders wired with the CLDR data package and the grammar
+ * resolved from the running entry (the installed bin or `src/cli.ts`
+ * under tsx — neither needs `import.meta`). */
+function profileLoaders(): NodeLoaders {
+  if (sharedLoaders === null) {
+    const entry = process.argv[1]
+      ? path.resolve(process.argv[1])
+      : path.join(process.cwd(), "kaleidl-cli.js");
+    const resolveFromEntry = createRequire(entry);
+    useNodeCldrData(artifactsPath());
+    sharedLoaders = nodeLoaders((spec) => resolveFromEntry.resolve(spec));
+  }
+  return sharedLoaders;
+}
+
+/** The profile a path names: the compiled form with `--compiled`, the
+ * YAML or LML realization otherwise. */
+async function loadProfileArg(profilePath: string, compiled = false): Promise<Profile> {
+  if (compiled) return loadProfileCompiled(fs.readFileSync(profilePath, "utf-8"));
+  return profileLoaders().loadProfile(profilePath);
+}
+
+/** The root element of a document: `{ root: … }` or the bare element. */
+function documentRoot(document: unknown): Record<string, unknown> {
+  if (!isObject(document)) throw new Failure("a document is a JSON object");
+  const root = "root" in document ? document.root : document;
+  if (!isObject(root)) throw new Failure("a document element is a JSON object with a type");
+  return root;
+}
+
+/** The content tree of a document node. */
+function buildElement(node: unknown): Element {
+  if (!isObject(node) || typeof node.type !== "string" || node.type === "") {
+    throw new Failure("a document element is a JSON object with a type");
+  }
+  return new Element({
+    id: typeof node.id === "string" ? node.id : undefined,
+    type: node.type,
+    context: typeof node.context === "string" ? node.context : undefined,
+    definition: typeof node.definition === "string" ? node.definition : undefined,
+    number: typeof node.number === "string" ? node.number : undefined,
+    target: typeof node.target === "string" ? node.target : undefined,
+    children: Array.isArray(node.children) ? node.children.map(buildElement) : [],
+  });
+}
+
+/** The non-empty element ids of a document tree in document order (the
+ * manifest's key order). */
+function walkIds(node: unknown, visit: (id: string) => void): void {
+  if (!isObject(node)) return;
+  if (typeof node.id === "string" && node.id !== "") visit(node.id);
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) walkIds(child, visit);
+  }
+}
+
+function manifestEntry(label: Label) {
+  return {
+    assignment: label.value,
+    reference: label.reference,
+    hierarchical: label.hierarchical ?? null,
+    sequence_value: label.sequenceValue ?? null,
+    position: label.position ?? null,
+    labeller_id: label.labellerId ?? null,
+  };
+}
+
+async function labelCommand(argv: string[], io: CliIo): Promise<number> {
+  const { values, positionals } = parseCommand(
+    argv,
+    {
+      catalog: { type: "string" },
+      format: { type: "string" },
+      compiled: { type: "boolean" },
+      json: { type: "boolean" },
+    },
+    LABEL_USAGE,
+  );
+  const [profilePath, documentPath] = positionals;
+  if (!profilePath || !documentPath) throw usageFailure(LABEL_USAGE);
+  const formatOption = stringOption(values, "format", LABEL_USAGE);
+  if (formatOption !== undefined && values.json) throw usageFailure(LABEL_USAGE);
+  const format = formatOption ?? "json";
+  if (!["json", "text", "manifest"].includes(format)) {
+    throw new Failure(
+      `option --format: invalid value ${JSON.stringify(format)} (expected json, text, manifest)`,
+      2,
+    );
+  }
+  const catalogPath = stringOption(values, "catalog", LABEL_USAGE);
+  const profile = await loadProfileArg(profilePath, Boolean(values.compiled));
+  const element = buildElement(documentRoot(readJson(documentPath)));
+  const catalog =
+    catalogPath === undefined ? {} : (readJson(catalogPath) as Record<string, string>);
+  const result = new Engine(profile, catalog).label(element).result;
+  const labels = result.labelsByElementId();
+  if (format === "text") {
+    for (const [id, label] of Object.entries(labels)) {
+      io.out(`${id}\t${label.value}\t${label.reference}\n`);
+    }
+  } else if (format === "manifest") {
+    io.out(`${JSON.stringify(result.manifest())}\n`);
+  } else {
+    const out: Record<string, { assignment: string; reference: string }> = {};
+    for (const [id, label] of Object.entries(labels)) {
+      out[id] = { assignment: label.value, reference: label.reference };
+    }
+    io.out(`${JSON.stringify(out)}\n`);
+  }
+  return 0;
+}
+
+interface CarriedLabel {
+  assignment?: string;
+  reference?: string;
+}
+
+function foundRecord(value: unknown): CarriedLabel | undefined {
+  if (typeof value === "string") return { assignment: value };
+  if (!isObject(value)) return undefined;
+  const record: CarriedLabel = {};
+  if (value.assignment !== undefined) record.assignment = value.assignment as string;
+  if (value.reference !== undefined) record.reference = value.reference as string;
+  return Object.keys(record).length > 0 ? record : undefined;
+}
+
+/** The labels a tree carries on its elements: any element's `label` (a
+ * string, or an `{assignment, reference}` object) or its
+ * `kaleidl-assignment` / `kaleidl-reference` fields, keyed by id. */
+function foundInTree(node: unknown, found: Record<string, CarriedLabel>): Record<string, CarriedLabel> {
+  if (!isObject(node)) return found;
+  const id = node.id;
+  let record = foundRecord(node.label);
+  if (
+    record === undefined &&
+    ("kaleidl-assignment" in node || "kaleidl-reference" in node)
+  ) {
+    const carried: Record<string, unknown> = {};
+    if (node["kaleidl-assignment"] !== undefined) {
+      carried.assignment = node["kaleidl-assignment"];
+    }
+    if (node["kaleidl-reference"] !== undefined) {
+      carried.reference = node["kaleidl-reference"];
+    }
+    record = foundRecord(carried);
+  }
+  if (record !== undefined && typeof id === "string" && id !== "") found[id] = record;
+  if (Array.isArray(node.children)) {
+    for (const child of node.children) foundInTree(child, found);
+  }
+  return found;
+}
+
+/** A `{id: label}` map from `--labels`, each label a string or an
+ * `{assignment, reference}` object. */
+function foundFromMap(map: unknown): Record<string, CarriedLabel> {
+  if (!isObject(map)) throw new Failure("a labels map is a JSON object");
+  const found: Record<string, CarriedLabel> = {};
+  for (const [id, value] of Object.entries(map)) {
+    found[id] = foundRecord(value) ?? {};
+  }
+  return found;
+}
+
+interface DriftEntry {
+  id: string;
+  kind: "changed" | "missing" | "unexpected";
+  found: CarriedLabel | null;
+  expected: { assignment: string; reference: string } | null;
+  provenance: {
+    hierarchical: string | null;
+    sequence_value: string | null;
+    position: number | null;
+    labeller_id: string | null;
+  } | null;
+}
+
+function verifyEntry(
+  kind: DriftEntry["kind"],
+  id: string,
+  found: CarriedLabel | null,
+  expected: Label | null,
+): DriftEntry {
+  if (expected === null) {
+    return { id, kind, found, expected: null, provenance: null };
+  }
+  const manifest = manifestEntry(expected);
+  return {
+    id,
+    kind,
+    found,
+    expected: { assignment: expected.value, reference: expected.reference },
+    provenance: {
+      hierarchical: manifest.hierarchical,
+      sequence_value: manifest.sequence_value,
+      position: manifest.position,
+      labeller_id: manifest.labeller_id,
+    },
+  };
+}
+
+function compareLabel(
+  id: string,
+  found: CarriedLabel | undefined,
+  expected: Label | undefined,
+  carried: boolean,
+  drift: DriftEntry[],
+): void {
+  if (expected === undefined) {
+    if (carried) drift.push(verifyEntry("unexpected", id, found ?? null, null));
+  } else if (!carried) {
+    drift.push(verifyEntry("missing", id, null, expected));
+  } else if (
+    found!.assignment !== expected.value ||
+    (found!.reference !== undefined && found!.reference !== expected.reference)
+  ) {
+    drift.push(verifyEntry("changed", id, found!, expected));
+  }
+}
+
+/** Every element whose carried label differs from what the profile
+ * produces: changed (assignment or carried reference differs), missing
+ * (the profile labels the element, the document carries no label) or
+ * unexpected (the document carries a label the profile does not give). */
+function verifyDrift(
+  root: Record<string, unknown>,
+  found: Record<string, CarriedLabel>,
+  expected: Record<string, Label>,
+): DriftEntry[] {
+  const drift: DriftEntry[] = [];
+  const seen = new Set<string>();
+  walkIds(root, (id) => {
+    if (seen.has(id)) return;
+    seen.add(id);
+    compareLabel(
+      id,
+      found[id],
+      expected[id],
+      Object.prototype.hasOwnProperty.call(found, id),
+      drift,
+    );
+  });
+  for (const id of Object.keys(found)) {
+    if (!seen.has(id)) drift.push(verifyEntry("unexpected", id, found[id], null));
+  }
+  return drift;
+}
+
+function verifyLine(entry: DriftEntry): string {
+  const provenance = entry.provenance ?? {
+    hierarchical: null,
+    sequence_value: null,
+    position: null,
+    labeller_id: null,
+  };
+  const found: CarriedLabel = entry.found ?? {};
+  const expected: CarriedLabel = entry.expected ?? {};
+  const text = (value: unknown) => (value === null || value === undefined ? "" : String(value));
+  return [
+    entry.kind,
+    entry.id,
+    `found=${text(found.assignment)}`,
+    `expected=${text(expected.assignment)}`,
+    `found_reference=${text(found.reference)}`,
+    `expected_reference=${text(expected.reference)}`,
+    `labeller=${text(provenance.labeller_id)}`,
+    `hierarchical=${text(provenance.hierarchical)}`,
+    `sequence_value=${text(provenance.sequence_value)}`,
+    `position=${text(provenance.position)}`,
+  ].join("\t");
+}
+
+async function verifyCommand(argv: string[], io: CliIo): Promise<number> {
+  const { values, positionals } = parseCommand(
+    argv,
+    {
+      labels: { type: "string" },
+      catalog: { type: "string" },
+      format: { type: "string" },
+      compiled: { type: "boolean" },
+      json: { type: "boolean" },
+    },
+    VERIFY_USAGE,
+  );
+  const [profilePath, documentPath] = positionals;
+  if (!profilePath || !documentPath) throw usageFailure(VERIFY_USAGE);
+  const formatOption = stringOption(values, "format", VERIFY_USAGE);
+  if (formatOption !== undefined && values.json) throw usageFailure(VERIFY_USAGE);
+  const format = formatOption ?? (values.json ? "json" : "text");
+  if (!["text", "json"].includes(format)) {
+    throw new Failure(
+      `option --format: invalid value ${JSON.stringify(format)} (expected text, json)`,
+      2,
+    );
+  }
+  const catalogPath = stringOption(values, "catalog", VERIFY_USAGE);
+  const labelsPath = stringOption(values, "labels", VERIFY_USAGE);
+  const profile = await loadProfileArg(profilePath, Boolean(values.compiled));
+  const document = readJson(documentPath);
+  const root = documentRoot(document);
+  const catalog =
+    catalogPath === undefined ? {} : (readJson(catalogPath) as Record<string, string>);
+  const expected = new Engine(profile, catalog).label(buildElement(root)).result.labelsByElementId();
+  const found = labelsPath
+    ? foundFromMap(readJson(labelsPath))
+    : foundInTree(root, {});
+  const checked = Object.keys(found).length;
+  if (checked === 0) {
+    throw new Failure(
+      `no labels found in ${documentPath} (put label fields on the elements or pass --labels FILE)`,
+      1,
+    );
+  }
+  const drift = verifyDrift(root, found, expected);
+  if (format === "json") {
+    io.out(`${JSON.stringify({ ok: drift.length === 0, checked, drift })}\n`);
+  } else if (drift.length === 0) {
+    io.out(`ok\t${checked} labels\n`);
+  } else {
+    for (const entry of drift) io.out(`${verifyLine(entry)}\n`);
+    io.out(`drift\t${drift.length} of ${checked} labels\n`);
+  }
+  return drift.length === 0 ? 0 : 1;
+}
+
+async function compileCommand(argv: string[], io: CliIo): Promise<number> {
+  const { positionals } = parseCommand(argv, {}, COMPILE_USAGE);
+  const [profilePath, outPath] = positionals;
+  if (!profilePath) throw usageFailure(COMPILE_USAGE);
+  const profile = await loadProfileArg(profilePath);
+  const text = profileToCompiled(profile);
+  if (outPath !== undefined) {
+    fs.writeFileSync(outPath, text, "utf-8");
+    io.out(`${outPath}\t${Buffer.byteLength(text, "utf8")} bytes\t${COMPILED_PROFILE_SCHEMA}\n`);
+  } else {
+    io.out(text.endsWith("\n") ? text : `${text}\n`);
+  }
+  return 0;
+}
+
+async function toLmlCommand(argv: string[], io: CliIo): Promise<number> {
+  const { positionals } = parseCommand(argv, {}, TO_LML_USAGE);
+  const profilePath = positionals[0];
+  if (!profilePath) throw usageFailure(TO_LML_USAGE);
+  const profile = await loadProfileArg(profilePath);
+  const lml = profileToLml(profile);
+  io.out(lml.endsWith("\n") ? lml : `${lml}\n`);
+  return 0;
+}
+
+async function validateCommand(argv: string[], io: CliIo): Promise<number> {
+  const { values, positionals } = parseCommand(argv, { json: { type: "boolean" } }, VALIDATE_USAGE);
+  if (positionals.length === 0) throw usageFailure(VALIDATE_USAGE);
+  const report: Record<string, { ok: boolean; instances?: number; error?: string }> = {};
+  let status = 0;
+  for (const profilePath of positionals) {
+    try {
+      const profile = await loadProfileArg(profilePath);
+      const instances = Object.keys(profile.instances).length;
+      report[profilePath] = { ok: true, instances };
+      if (!values.json) io.out(`ok\t${profilePath}\t${instances} instances\n`);
+    } catch (error) {
+      status = 1;
+      const message = error instanceof Error ? error.message : String(error);
+      report[profilePath] = { ok: false, error: message };
+      if (!values.json) io.err(`kaleidl: ${profilePath}: ${message}\n`);
+    }
+  }
+  if (values.json) io.out(`${JSON.stringify(report)}\n`);
+  return status;
+}
+
+async function lintCommand(argv: string[], io: CliIo): Promise<number> {
+  const { values, positionals } = parseCommand(
+    argv,
+    {
+      format: { type: "string" },
+      json: { type: "boolean" },
+      sarif: { type: "boolean" },
+    },
+    LINT_USAGE,
+  );
+  if (positionals.length === 0) throw usageFailure(LINT_USAGE);
+  const formatOption = stringOption(values, "format", LINT_USAGE);
+  if (formatOption !== undefined && (values.json || values.sarif)) throw usageFailure(LINT_USAGE);
+  const format = formatOption ?? (values.sarif ? "sarif" : values.json ? "json" : "text");
+  if (!["text", "json", "sarif"].includes(format)) {
+    throw new Failure(
+      `option --format: invalid value ${JSON.stringify(format)} (expected text, json, sarif)`,
+      2,
+    );
+  }
+  const findingsByPath: Record<string, Finding[]> = {};
+  for (const profilePath of positionals) {
+    findingsByPath[profilePath] = lint(await loadProfileArg(profilePath));
+  }
+  if (format === "json") {
+    io.out(`${JSON.stringify(findingsByPath)}\n`);
+  } else if (format === "sarif") {
+    const { diagnosticsSarif } = await import("./sarif.js");
+    const diagnostics = lintDiagnostics(Object.values(findingsByPath).flat());
+    io.out(`${JSON.stringify(diagnosticsSarif(diagnostics), null, 2)}\n`);
+  } else {
+    for (const [profilePath, findings] of Object.entries(findingsByPath)) {
+      if (findings.length === 0) {
+        io.out(`${profilePath}\tok\t0 findings\n`);
+      } else {
+        for (const finding of findings) {
+          io.out(
+            `${profilePath}\t${finding.severity}\t${finding.code}\t${finding.instance ?? ""}\t${finding.message}\n`,
+          );
+        }
+      }
+    }
+  }
+  const hasError = Object.values(findingsByPath).some((findings) =>
+    findings.some((finding) => finding.severity === "error"),
+  );
+  return hasError ? 1 : 0;
+}
+
+/** The package version, read from the `package.json` next to the running
+ * entry (`dist/cli.js` or `src/cli.ts` are both one directory down). */
+function packageVersion(): string {
+  const candidates: string[] = [];
+  if (process.argv[1]) {
+    try {
+      const entry = fs.realpathSync(process.argv[1]);
+      candidates.push(path.resolve(path.dirname(entry), "..", "package.json"));
+      candidates.push(path.resolve(path.dirname(entry), "package.json"));
+    } catch {
+      // fall through to "unknown"
+    }
+  }
+  for (const candidate of candidates) {
+    try {
+      const pkg = JSON.parse(fs.readFileSync(candidate, "utf-8"));
+      if (isObject(pkg) && typeof pkg.version === "string") return pkg.version;
+    } catch {
+      // try the next candidate
+    }
+  }
+  return "unknown";
+}
+
+function versionCommand(io: CliIo): number {
+  const version = packageVersion();
+  io.out(`kaleidl ${version} (engine ${version})\n`);
+  return 0;
+}
+
+/** Runs the command line and returns the process exit status. */
+export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<number> {
+  const [command, ...rest] = argv;
+  try {
+    switch (command) {
+      case "label":
+        return await labelCommand(rest, io);
+      case "verify":
+        return await verifyCommand(rest, io);
+      case "compile":
+        return await compileCommand(rest, io);
+      case "to-lml":
+        return await toLmlCommand(rest, io);
+      case "validate":
+        return await validateCommand(rest, io);
+      case "lint":
+        return await lintCommand(rest, io);
+      case "version":
+      case "--version":
+      case "-v":
+        return versionCommand(io);
+      case "help":
+      case "--help":
+      case "-h":
+        io.out(USAGE);
+        return 0;
+      case undefined:
+        throw new Failure("no command given (see `kaleidl help`)", 2);
+      default:
+        throw new Failure(`unknown command ${JSON.stringify(command)} (see \`kaleidl help\`)`, 2);
+    }
+  } catch (error) {
+    if (error instanceof Failure) {
+      io.err(`kaleidl: ${error.message}\n`);
+      return error.status;
+    }
+    if (error instanceof Error) {
+      io.err(`kaleidl: ${error.message}\n`);
+      return 1;
+    }
+    io.err(`kaleidl: ${String(error)}\n`);
+    return 1;
+  }
+}

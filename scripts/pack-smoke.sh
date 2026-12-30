@@ -20,4 +20,17 @@ echo "== plain require() (CJS) =="
 node smoke-cjs.cjs
 echo "== plain import() (ESM) =="
 node smoke-esm.mjs
+# The packaged `kaleidl` bin (kaleidl/kaleidl-ts#109): version, validate
+# and to-lml over a profile written next to the installed tarball.
+cat > profile.yaml <<'YAML'
+schema: mn112/1
+instances:
+- name: C
+  type: LabelContext
+  properties: { name: c }
+YAML
+echo "== bin: kaleidl version / validate / to-lml =="
+./node_modules/.bin/kaleidl version | grep -q '^kaleidl '
+./node_modules/.bin/kaleidl validate profile.yaml | grep -q '^ok'
+./node_modules/.bin/kaleidl to-lml profile.yaml | grep -q '^instance C < LabelContext'
 echo "pack smoke: OK"

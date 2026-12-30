@@ -30,6 +30,14 @@
   A new `VS Code extension` workflow packages `editors/vscode` as a
   `.vsix` artifact with `@vscode/vsce`, never publishing to a
   marketplace.
+- `kaleidl` command line (kaleidl/kaleidl-ts#109): the package ships a
+  `kaleidl` bin (`src/cli.ts` → `dist/cli.js`, compiled in the dual
+  build without `import.meta` or top-level await) mirroring
+  kaleidl-ruby's CLI — `label` (json/text/manifest, `--catalog`,
+  `--compiled`), `verify` (`--labels`, `--json`), `compile`, `to-lml`,
+  `validate` (`--json`), `lint` (text, `--json`, or SARIF 2.1.0 via
+  `kaleidl/sarif` with `--sarif`) and `version`; the pack smoke
+  installs the tarball and runs the installed bin.
 
 ### Changed
 
