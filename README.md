@@ -162,6 +162,24 @@ wasm-bindgen --target web --out-dir ../kaleidl-ts/wasm \
 KALEIDL_WASM_PKG=$PWD/wasm node --experimental-strip-types --import tsx test/wasm-core.test.ts
 ```
 
+The wasm core is size-optimized (kaleidl/kaleidl-rs#128): the wasm
+manifest declares a release profile (`opt-level = "z"`, `lto = true`,
+`codegen-units = 1`, `panic = "abort"`, `strip = true`), both CI and the
+release workflow pass the same settings as cargo env for the pinned
+core, and both run pinned `wasm-opt -Oz` (binaryen `version_134.a`)
+over the wasm-bindgen output. Measured on the 0.1.27 core (Rust 1.100.1
+stable, wasm-bindgen crate 0.2.131, `wasm-bindgen --target web` output):
+
+| build | raw bytes | `gzip -9` bytes |
+| --- | ---: | ---: |
+| default release profile | 5,049,383 | 1,476,114 |
+| size profile | 2,921,936 | 942,769 |
+| size profile + `wasm-opt -Oz` | 2,642,383 | 1,003,432 |
+
+The size profile cuts the raw module by 42% and its gzip by 36%;
+`wasm-opt -Oz` takes another 10% off the raw module (the optimized
+layout compresses ~6% larger with gzip).
+
 ## Editor support
 
 `editors/vscode/` is the VS Code extension (`kaleidl-lml`) for `.lml`

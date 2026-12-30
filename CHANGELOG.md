@@ -1,5 +1,19 @@
 ## [Unreleased]
 
+### Changed
+
+- The wasm core is size-optimized (kaleidl/kaleidl-rs#128): the release
+  workflow's `WASM_CORE_REF` now matches CI's (`8f0c630…`, replacing the
+  stale `3984307…`), both workflows build the pinned core with the
+  size-optimized release profile (`opt-level = "z"`, `lto = true`,
+  `codegen-units = 1`, `panic = "abort"`, `strip = true` — the settings
+  the kaleidl-rs wasm manifest now declares) and run pinned
+  `wasm-opt -Oz` (binaryen `version_134.a`) over the wasm-bindgen
+  output. Measured on the 0.1.27 core (`wasm-bindgen --target web`
+  output): default release profile 5,049,383 bytes raw / 1,476,114
+  `gzip -9`; size profile 2,921,936 / 942,769; size profile plus
+  `wasm-opt -Oz` 2,642,383 / 1,003,432.
+
 ## [0.1.27] - 2026-12-30
 
 ### Added

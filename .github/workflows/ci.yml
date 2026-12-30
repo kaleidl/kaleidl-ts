@@ -27,7 +27,9 @@ env:
   TESTSUITE_REF: "v0.1.10"
   # WASM_CORE_REF pins the conformance core the wasm-core job builds the
   # kaleidl-wasm package from (the wasm manifest binding and the
-  # compiled-profile form are in it).
+  # compiled-profile form are in it). Keep equal to release.yml's
+  # WASM_CORE_REF; kaleidl-testsuite's tools/check_pins.sh compares both
+  # (kaleidl/kaleidl-rs#128).
   WASM_CORE_REF: "8f0c630abdf71776da322d80bf34443bdf23917b"
 
 jobs:
@@ -110,11 +112,13 @@ jobs:
           targets: wasm32-unknown-unknown
       # The wasm core is rebuilt from WASM_CORE_REF on every run: cache
       # its target directory and the matching wasm-bindgen-cli
-      # (kaleidl/kaleidl-testsuite#91).
+      # (kaleidl/kaleidl-testsuite#91). The key also carries the build
+      # profile the wasm crate is compiled with (kaleidl/kaleidl-rs#128).
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: kaleidl-rs/wasm -> kaleidl-rs/wasm/target
           env-vars: WASM_CORE_REF
+          key: wasm-release-profile-v1
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
@@ -122,6 +126,15 @@ jobs:
       - run: npm ci
       - name: Build the wasm crate
         working-directory: kaleidl-rs
+        env:
+          # The pinned core predates the wasm manifest's size-optimized
+          # [profile.release] (kaleidl/kaleidl-rs#128): pass the same
+          # settings as cargo env for the pinned build.
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: z
+          CARGO_PROFILE_RELEASE_LTO: "true"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_PANIC: abort
+          CARGO_PROFILE_RELEASE_STRIP: "true"
         run: cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown
       - name: Cache wasm-bindgen-cli
         uses: actions/cache@v4
@@ -138,6 +151,34 @@ jobs:
           fi
           wasm-bindgen --target web --out-dir wasm/pkg \
             wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
+      # Pinned binaryen (version_134.a) with a verified checksum
+      # (kaleidl/kaleidl-rs#128).
+      - name: Install binaryen (wasm-opt)
+        run: |
+          set -euo pipefail
+          tarball=binaryen-version_134.a-x86_64-linux.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/WebAssembly/binaryen/releases/download/version_134.a/$tarball" \
+            -o "/tmp/$tarball"
+          echo "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  /tmp/$tarball" | sha256sum -c -
+          tar -xzf "/tmp/$tarball" -C /tmp
+          echo "/tmp/binaryen-version_134.a/bin" >> "$GITHUB_PATH"
+      - name: Optimize the wasm core (wasm-opt -Oz)
+        working-directory: kaleidl-rs
+        run: |
+          set -euo pipefail
+          # strip = true removes the target_features section, so pass the
+          # default wasm32-unknown-unknown feature set Rust emits
+          # (kaleidl/kaleidl-rs#128).
+          wasm-opt -Oz \
+            --enable-mutable-globals \
+            --enable-nontrapping-float-to-int \
+            --enable-bulk-memory \
+            --enable-sign-ext \
+            --enable-reference-types \
+            --enable-multivalue \
+            wasm/pkg/kaleidl_wasm_bg.wasm -o wasm/pkg/kaleidl_wasm_bg.wasm.opt
+          mv wasm/pkg/kaleidl_wasm_bg.wasm.opt wasm/pkg/kaleidl_wasm_bg.wasm
       - name: Hold the wasm core to the pure engine
         env:
           KALEIDL_WASM_PKG: ${{ github.workspace }}/kaleidl-rs/wasm/pkg
