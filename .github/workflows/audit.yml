@@ -1,0 +1,31 @@
+name: audit
+
+# Advisory audit (kaleidl/kaleidl-ts#110): npm audit over the
+# committed package-lock.json on every pull request, push to main and
+# weekly on the default branch.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "30 5 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - run: npm ci
+      - name: Audit the dependency tree
+        run: npm audit
