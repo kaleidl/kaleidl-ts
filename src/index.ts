@@ -23,7 +23,7 @@
  * iteration).
  */
 import * as yaml from "js-yaml";
-import type { Diagnostic, Level, LogEvent } from "precono";
+import type { Classification, Diagnostic, Fix, Level, LogEvent } from "precono";
 import { BUILTINS_DATA } from "./builtins-data.js";
 import type { Finding } from "./lint.js";
 
@@ -2150,6 +2150,16 @@ export { WasmCore, WasmSession, type WasmPkg, type WasmSessionPkg } from "./wasm
 // code declared by the `kaleidl` profile fragment, and telemetry is
 // emitted on the declared channels to a handler the host installs. The
 // default `NullHandler` discards every event — the library prints nothing.
+//
+// Precono 0.1.2 (schema 0.3.0, kaleidl/kaleidl-ts#107): every diagnostic
+// and event carries a `classification` (messages carrying the profile
+// path are `internal`, everything else `public`), lint diagnostics whose
+// finding has a machine-applicable remedy carry a `Fix` (an
+// `unreachable_instance` is deleted through an abstract `Location`
+// symbol), and the profile declares the channel and extension
+// classifications. The SARIF projection over the SDK's `toSarif` lives
+// in `sarif.ts` (`kaleidl/sarif`): `precono` is ESM-only, so this pure
+// entry imports it for types only.
 // ---------------------------------------------------------------------------
 
 /** The `source` value of the kaleidl diagnostics and channels. */
@@ -2186,6 +2196,7 @@ export interface PreconoExtensionEntry {
   type: string;
   description?: string;
   applies_to?: string[];
+  classification?: Classification;
 }
 
 export interface PreconoChannelEntry {
@@ -2193,6 +2204,7 @@ export interface PreconoChannelEntry {
   level: Level;
   source: string;
   description?: string;
+  classification?: Classification;
 }
 
 export interface PreconoProfileFragment {
@@ -2216,6 +2228,32 @@ function preconoCode(summary: string, defaultSeverity: "error" | "warning"): Pre
   };
 }
 
+/** The classification ranks, least restrictive first — the order of
+ * `precono.CLASSIFICATIONS` (mirrored locally, like [PRECONO_LEVELS], so
+ * the pure entry imports `precono` for types only). */
+const CLASSIFICATION_RANK: Record<Classification, number> = {
+  public: 0,
+  internal: 1,
+  private: 2,
+  secret: 3,
+};
+
+/** The most restrictive classification the profile declares for any of
+ * `keys` — the extension attributes a message carries (only keys the
+ * profile declares as extensions carry a label) — floored at `fallback`.
+ * A message carrying the profile path is therefore at least `internal`,
+ * everything else keeps the floor (usually `public`). */
+function classificationWith(keys: Iterable<string>, fallback: Classification): Classification {
+  let result = fallback;
+  for (const key of keys) {
+    const label = PRECONO_PROFILE.extensions[key]?.classification;
+    if (label !== undefined && CLASSIFICATION_RANK[label] > CLASSIFICATION_RANK[result]) {
+      result = label;
+    }
+  }
+  return result;
+}
+
 function deepFreeze<T>(value: T): T {
   if (value && typeof value === "object") {
     for (const nested of Object.values(value as Record<string, unknown>)) deepFreeze(nested);
@@ -2227,10 +2265,11 @@ function deepFreeze<T>(value: T): T {
 /**
  * The `kaleidl` Precono profile fragment: source `kaleidl`, the
  * `KALEIDL_*` diagnostic codes the port raises and its lint findings map
- * to, the `kaleidl.*` extension attributes, and the declared
- * `kaleidl.profile` channel. Validated by `precono.validateProfile`; a
- * host aggregates it into a `precono.Registry` ([preconoProfile] returns
- * a copy the host cannot corrupt).
+ * to, the `kaleidl.*` extension attributes with their data
+ * classifications, and the declared `kaleidl.profile` channel. Validated
+ * by `precono.validateProfile`; a host aggregates it into a
+ * `precono.Registry` ([preconoProfile] returns a copy the host cannot
+ * corrupt).
  */
 export const PRECONO_PROFILE: PreconoProfileFragment = deepFreeze({
   profile: PRECONO_SOURCE,
@@ -2283,11 +2322,13 @@ export const PRECONO_PROFILE: PreconoProfileFragment = deepFreeze({
         "Profile instance name involved in the diagnostic, e.g. a lint " +
         "finding's instance.",
       applies_to: ["Diagnostic"],
+      classification: "public",
     },
     "kaleidl.path": {
       type: "string",
       description: "Profile file path involved in the diagnostic or event.",
       applies_to: ["Diagnostic", "LogEvent"],
+      classification: "internal",
     },
   },
   channels: [
@@ -2296,6 +2337,7 @@ export const PRECONO_PROFILE: PreconoProfileFragment = deepFreeze({
       level: "info",
       source: PRECONO_SOURCE,
       description: "Profile loading and linting telemetry.",
+      classification: "internal",
     },
   ],
 });
@@ -2328,6 +2370,7 @@ function makeDiagnostic(
   severity: "error" | "warning" | "info" | "hint",
   message: string,
   metadata?: Record<string, unknown>,
+  fix?: Fix,
 ): Diagnostic {
   const diagnostic: Diagnostic = {
     schema_version: PRECONO_SCHEMA_VERSION,
@@ -2335,9 +2378,14 @@ function makeDiagnostic(
     severity,
     message,
     source: PRECONO_SOURCE,
+    classification: classificationWith(
+      metadata === undefined ? [] : Object.keys(metadata),
+      "public",
+    ),
     unmapped: {},
   };
   if (metadata !== undefined) diagnostic.metadata = metadata;
+  if (fix !== undefined) diagnostic.fix = fix;
   return diagnostic;
 }
 
@@ -2358,9 +2406,41 @@ export function diagnosticFor(error: unknown): Diagnostic {
   return makeDiagnostic(code, "error", message);
 }
 
+/**
+ * The machine-applicable fix for a lint finding, when one exists.
+ *
+ * An `unreachable_instance` finding deletes the instance: the edit is
+ * anchored on an abstract `Location` carrying the instance name as its
+ * `symbol`, and carries no replacement (deletion). Nothing in the style
+ * reaches the instance, so deleting it changes no label. The other lint
+ * findings have no single deterministic edit — a missing template, an
+ * ambiguous labeller id or a shadowed sequence needs a human choice —
+ * and carry no fix.
+ */
+function findingFix(finding: Finding): Fix | undefined {
+  if (finding.code !== "unreachable_instance" || finding.instance == null) return undefined;
+  const instance = JSON.stringify(finding.instance);
+  return {
+    applicability: "safe",
+    confidence: 0.9,
+    rationale:
+      `Instance ${instance} is not reachable from the label style — no context, ` +
+      "labeller or template references it — so deleting it changes no label.",
+    edits: [
+      {
+        location: { symbol: finding.instance, unmapped: {} },
+        unmapped: {},
+      },
+    ],
+    links: ["https://www.precono.org/docs/"],
+    unmapped: {},
+  };
+}
+
 /** The Precono `Diagnostic` for a lint finding: its check code mapped to
- * the `KALEIDL_*` profile code, the finding's severity and message, and
- * its instance carried as the `kaleidl.instance` metadata extension. */
+ * the `KALEIDL_*` profile code, the finding's severity and message, its
+ * instance carried as the `kaleidl.instance` metadata extension, and a
+ * `Fix` where a machine-applicable remediation exists. */
 export function diagnosticForFinding(finding: Finding): Diagnostic {
   const code = LINT_CODES[finding.code] ?? "KALEIDL_ERROR";
   const metadata =
@@ -2370,6 +2450,7 @@ export function diagnosticForFinding(finding: Finding): Diagnostic {
     finding.severity === "error" ? "error" : "warning",
     finding.message,
     metadata,
+    findingFix(finding),
   );
 }
 
@@ -2424,49 +2505,65 @@ export function withChannelHandler<T>(handler: ChannelHandler | null, fn: () => 
  * no event is constructed.
  */
 export class ChannelLogger {
-  private readonly levels: Map<string, number>;
+  private readonly channels: Map<
+    string,
+    { minimum: number; classification: Classification }
+  >;
   readonly handler: ChannelHandler;
 
   constructor(
     channels: readonly PreconoChannelEntry[] = PRECONO_CHANNELS,
     handler: ChannelHandler = channelHandler(),
   ) {
-    this.levels = new Map(
-      channels.map((channel) => [channel.name, PRECONO_LEVELS.indexOf(channel.level)]),
+    this.channels = new Map(
+      channels.map((channel) => [
+        channel.name,
+        {
+          minimum: PRECONO_LEVELS.indexOf(channel.level),
+          classification: channel.classification ?? "public",
+        },
+      ]),
     );
     this.handler = handler;
   }
 
   /** The declared channel names. */
   channelNames(): string[] {
-    return [...this.levels.keys()];
+    return [...this.channels.keys()];
   }
 
   /** Whether `name` is a declared channel. */
   declared(name: string): boolean {
-    return this.levels.has(name);
+    return this.channels.has(name);
   }
 
   /** Emits `level` on a declared `channel`; returns the `LogEvent`, or
    * null when the channel is not declared, the level is below the
    * channel's declared minimum (or not a Precono level), or the handler
-   * is the null handler. */
+   * is the null handler. The event's `classification` is the most
+   * restrictive label the profile declares for the channel and the
+   * extension attributes it carries (the profile-load event, carrying
+   * the path, is `internal`). */
   log(
     channel: string,
     level: Level,
     message?: string,
     attributes?: Record<string, unknown>,
   ): LogEvent | null {
-    const minimum = this.levels.get(channel);
-    if (minimum === undefined) return null;
+    const declared = this.channels.get(channel);
+    if (declared === undefined) return null;
     const rank = PRECONO_LEVELS.indexOf(level);
-    if (rank < 0 || rank < minimum) return null;
+    if (rank < 0 || rank < declared.minimum) return null;
     if (this.handler instanceof NullHandler) return null;
     const event: LogEvent = {
       schema_version: PRECONO_SCHEMA_VERSION,
       timestamp: new Date().toISOString().replace(/\.\d{3}Z$/, "Z"),
       channel,
       level,
+      classification: classificationWith(
+        attributes === undefined ? [] : Object.keys(attributes),
+        declared.classification,
+      ),
       unmapped: {},
     };
     if (message !== undefined) event.message = message;
