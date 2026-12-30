@@ -137,7 +137,7 @@ jobs:
           CARGO_PROFILE_RELEASE_STRIP: "true"
         run: cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown
       - name: Cache wasm-bindgen-cli
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ~/.cargo/bin/wasm-bindgen
           key: wasm-bindgen-cli-${ hashFiles('kaleidl-rs/wasm/Cargo.lock') }
