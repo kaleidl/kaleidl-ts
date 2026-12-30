@@ -15,11 +15,15 @@ import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
 import {
+  APPLICABILITIES,
+  CLASSIFICATIONS,
   LEVELS,
   SCHEMA_VERSION,
   Registry,
   diagnosticToJson,
   logEventToJson,
+  parseFix,
+  toSarif,
   validate,
   validateProfile,
   type Diagnostic,
@@ -56,6 +60,7 @@ import {
   setChannelHandler,
   withChannelHandler,
 } from "../src/index.js";
+import { diagnosticsSarif, lintSarif } from "../src/sarif.js";
 import { loadProfile as loadProfilePath } from "../src/node.js";
 
 const VECTORS = path.resolve(import.meta.dirname ?? ".", "..", "vectors");
@@ -160,9 +165,23 @@ test("the profile fragment validates and declares the codes and the channel", ()
   const channel = profile.channels[0];
   assert.equal(channel.level, "info");
   assert.equal(channel.source, "kaleidl");
+  assert.equal(channel.classification, "internal");
   assert.deepEqual(validate("channel", channel), []);
   assert.deepEqual(PRECONO_CHANNELS, profile.channels);
   assert.equal(PRECONO_PROFILE_CHANNEL, "kaleidl.profile");
+
+  // Precono 0.1.2: the profile declares a classification on the channel
+  // and the extensions (kaleidl/kaleidl-ts#107).
+  assert.ok(CLASSIFICATIONS.includes(channel.classification!));
+  for (const [key, expected] of [
+    ["kaleidl.instance", "public"],
+    ["kaleidl.path", "internal"],
+  ] as const) {
+    const extension = profile.extensions[key];
+    assert.ok(extension, key);
+    assert.equal(extension.classification, expected, key);
+    assert.ok(CLASSIFICATIONS.includes(extension.classification!), key);
+  }
 
   const registry = new Registry([profile]);
   assert.deepEqual(registry.sources(), ["kaleidl"]);
@@ -197,6 +216,9 @@ test("each error class maps to its KALEIDL_* diagnostic", () => {
     assert.equal(diagnostic.source, "kaleidl");
     assert.equal(diagnostic.message, "something went wrong");
     assert.equal(diagnostic.schema_version, SCHEMA_VERSION);
+    assert.equal(diagnostic.classification, "public");
+    assert.ok(CLASSIFICATIONS.includes(diagnostic.classification!));
+    assert.equal(diagnostic.fix, undefined);
     assert.deepEqual(diagnostic.unmapped, {});
     assert.deepEqual(error.diagnostic, diagnostic);
     assertValidDiagnostic(diagnostic);
@@ -265,6 +287,7 @@ test("lint findings map to their declared codes", () => {
     assert.equal(diagnostic.source, "kaleidl");
     assert.equal(diagnostic.message, finding.message);
     assert.equal(diagnostic.severity, finding.severity);
+    assert.equal(diagnostic.classification, "public");
     assert.equal(diagnostic.metadata?.["kaleidl.instance"], finding.instance);
     assertValidDiagnostic(diagnostic);
   }
@@ -280,6 +303,78 @@ test("lint findings map to their declared codes", () => {
   }
 });
 
+test("an unreachable-instance diagnostic carries a validated delete fix", () => {
+  const findings = lint(loadProfile(SMELLY));
+  const diagnostics = lintDiagnostics(findings);
+  const unreachable = diagnostics.filter(
+    (diagnostic) => diagnostic.code === "KALEIDL_UNREACHABLE_INSTANCE",
+  );
+  assert.ok(unreachable.length > 0, "the smelly profile has unreachable instances");
+  for (const diagnostic of unreachable) {
+    const instance = diagnostic.metadata?.["kaleidl.instance"];
+    assert.equal(typeof instance, "string");
+    assert.ok(diagnostic.fix, `${instance} has a fix`);
+    // The fix is validated by the SDK's parseFix in its wire (JSON) form.
+    const parsed = parseFix(diagnosticToJson(diagnostic).fix);
+    assert.equal(parsed.applicability, "safe");
+    assert.ok(APPLICABILITIES.includes(parsed.applicability));
+    assert.equal(parsed.confidence, 0.9);
+    assert.match(parsed.rationale ?? "", /is not reachable from the label style/);
+    assert.equal(parsed.edits.length, 1);
+    // An abstract Location: the instance name as its symbol, no span.
+    assert.deepEqual(parsed.edits[0].location, { symbol: instance, unmapped: {} });
+    assert.equal("range" in parsed.edits[0].location, false);
+    assert.equal("artifact" in parsed.edits[0].location, false);
+    // No replacement: the edit deletes the instance.
+    assert.equal("replacement" in parsed.edits[0], false);
+    assert.deepEqual(parsed.links, ["https://www.precono.org/docs/"]);
+    assertValidDiagnostic(diagnostic);
+  }
+  // Every other check has no single deterministic edit.
+  for (const diagnostic of diagnostics) {
+    if (diagnostic.code !== "KALEIDL_UNREACHABLE_INSTANCE") {
+      assert.equal(diagnostic.fix, undefined, diagnostic.code);
+    }
+  }
+  // A context without a labeller is a warning with no fix.
+  const finding = findings.find((candidate) => candidate.code === "unreachable_instance")!;
+  assert.equal(diagnosticForFinding(finding).fix?.edits[0].location.symbol, finding.instance);
+});
+
+test("an event carries the most restrictive classification the profile declares", () => {
+  const recording = new RecordingHandler();
+  // A channel with no declared classification floors at public.
+  const logger = new ChannelLogger(
+    [
+      { name: "kaleidl.profile", level: "info", source: "kaleidl", classification: "internal" },
+      { name: "kaleidl.test", level: "info", source: "kaleidl" },
+    ],
+    recording,
+  );
+  const plain = logger.log("kaleidl.test", "info", "plain");
+  assert.equal(plain?.classification, "public");
+  // An extension attribute the profile declares as internal lifts the
+  // event to internal; an undeclared attribute leaves the floor.
+  const withPath = logger.log("kaleidl.test", "info", "path", { "kaleidl.path": "p.lml" });
+  assert.equal(withPath?.classification, "internal");
+  const withInstance = logger.log("kaleidl.test", "info", "instance", {
+    "kaleidl.instance": "Clause",
+  });
+  assert.equal(withInstance?.classification, "public");
+  // The channel's declared classification is the floor.
+  const onProfile = logger.log("kaleidl.profile", "info", "loaded", { path: "p.lml" });
+  assert.equal(onProfile?.classification, "internal");
+  for (const event of [plain, withPath, withInstance, onProfile]) {
+    assert.ok(event);
+    assert.deepEqual(validate("log_event", logEventToJson(event)), []);
+    assert.deepEqual(new Registry([preconoProfile()]).validate("log_event", logEventToJson(event)), []);
+  }
+  assert.deepEqual(
+    recording.events.map((event) => event.classification),
+    ["public", "internal", "public", "internal"],
+  );
+});
+
 test("the channel logger filters by declaration and declared level", () => {
   const recording = new RecordingHandler();
   const logger = new ChannelLogger(PRECONO_CHANNELS, recording);
@@ -293,6 +388,8 @@ test("the channel logger filters by declaration and declared level", () => {
   assert.equal(emitted.channel, "kaleidl.profile");
   assert.equal(emitted.level, "info");
   assert.equal(emitted.message, "loaded");
+  assert.equal(emitted.classification, "internal");
+  assert.ok(CLASSIFICATIONS.includes(emitted.classification!));
   assert.deepEqual(emitted.attributes, { path: "p.lml" });
   assert.equal(emitted.schema_version, SCHEMA_VERSION);
   assert.match(emitted.timestamp, /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$/);
@@ -357,6 +454,7 @@ test("profile loading emits on the declared channel to the installed handler", a
   assert.equal(event.channel, "kaleidl.profile");
   assert.equal(event.level, "info");
   assert.equal(event.message, "Loaded profile");
+  assert.equal(event.classification, "internal");
   assert.equal(event.attributes?.path, pathName);
   assert.equal(event.attributes?.instances, Object.keys(profile.instances).length);
   assert.deepEqual(validate("log_event", logEventToJson(event)), []);
@@ -437,4 +535,104 @@ test("a sequence failure maps to KALEIDL_SEQUENCE_EXHAUSTED through the engine",
   assert.ok(failure instanceof SequenceExhaustedError, "the third clause exhausts the sequence");
   assert.equal((failure as SequenceExhaustedError).diagnostic.code, "KALEIDL_SEQUENCE_EXHAUSTED");
   assertValidDiagnostic((failure as SequenceExhaustedError).diagnostic);
+});
+
+test("lint diagnostics project to SARIF through the SDK's toSarif", () => {
+  const profile = loadProfile(SMELLY);
+  const findings = lint(profile);
+  const diagnostics = lintDiagnostics(findings);
+  const sarif = lintSarif(profile);
+
+  // The projection is the SDK's, over the same payload.
+  assert.deepEqual(
+    sarif,
+    toSarif({ schema_version: PRECONO_SCHEMA_VERSION, diagnostics: diagnostics.map(diagnosticToJson) }),
+  );
+  assert.deepEqual(lintSarif(findings), sarif);
+  assert.deepEqual(diagnosticsSarif(diagnostics), sarif);
+
+  assert.equal(sarif.version, "2.1.0");
+  assert.equal(sarif.$schema, "https://json.schemastore.org/sarif-2.1.0.json");
+  const runs = sarif.runs as Array<Record<string, any>>;
+  assert.equal(runs.length, 1);
+  const results = runs[0].results as Array<Record<string, any>>;
+  assert.equal(results.length, findings.length);
+  assert.deepEqual(
+    results.map((result) => result.ruleId),
+    diagnostics.map((diagnostic) => diagnostic.code),
+  );
+  for (let i = 0; i < results.length; i += 1) {
+    assert.equal(results[i].message.text, diagnostics[i].message);
+    assert.equal(
+      results[i].level,
+      diagnostics[i].severity === "error"
+        ? "error"
+        : diagnostics[i].severity === "warning"
+          ? "warning"
+          : "note",
+    );
+    assert.ok(results[i].partialFingerprints["precono/v1"], "the SDK's content key");
+    // Abstract symbol locations carry no artifact, so no SARIF region.
+    assert.equal(results[i].locations, undefined);
+  }
+  const rules = runs[0].tool.driver.rules as Array<Record<string, any>>;
+  assert.deepEqual(
+    rules.map((rule) => rule.id),
+    [...new Set(diagnostics.map((diagnostic) => diagnostic.code))],
+  );
+  assert.ok(rules.some((rule) => rule.id === "KALEIDL_UNREACHABLE_INSTANCE"));
+});
+
+test("the SARIF projection validates the fixes and accepts a clean profile", () => {
+  const smelly = lintDiagnostics(lint(loadProfile(SMELLY)));
+  // A diagnostics payload whose fix breaks the schema is rejected by the
+  // SDK's parser (parseDiagnostic -> parseFix), not by hand-rolled checks.
+  const broken = JSON.parse(JSON.stringify(smelly.map(diagnosticToJson)));
+  const withFix = broken.find((diagnostic: Record<string, any>) => diagnostic.fix !== undefined);
+  assert.ok(withFix, "the smelly profile has a fixed diagnostic");
+  withFix.fix.applicability = "automatic";
+  assert.throws(() => diagnosticsSarif(broken), /applicability|validation/i);
+
+  // A profile with no findings projects to an empty result list.
+  const clean = new Profile({
+    Style: {
+      name: "Style",
+      type: "LabelStyle",
+      properties: {
+        name: "clean",
+        contexts: [{ ref: "DocContext" }],
+        labellers: ["id:clause_labeller"],
+        sequences: [{ ref: "OutlineSequence" }],
+        templates: [{ ref: "ClauseTemplate" }],
+      },
+    },
+    DocContext: { name: "DocContext", type: "LabelContext", properties: { name: "document" } },
+    ClauseTemplate: {
+      name: "ClauseTemplate",
+      type: "LabelTemplate",
+      properties: { pattern: "%n" },
+    },
+    OutlineSequence: {
+      name: "OutlineSequence",
+      type: "NumericSequence",
+      properties: { format: "decimal" },
+    },
+    clause_labeller: {
+      name: "clause_labeller",
+      type: "Labeller",
+      properties: {
+        id: "clause_labeller",
+        context: { ref: "DocContext" },
+        type: "clause",
+        sequence: { ref: "OutlineSequence" },
+        template: [{ ref: "ClauseTemplate" }],
+      },
+    },
+  });
+  assert.deepEqual(lint(clean), []);
+  const sarif = lintSarif(clean);
+  const runs = sarif.runs as Array<Record<string, any>>;
+  assert.deepEqual(runs[0].results, []);
+  assert.deepEqual(runs[0].tool.driver.rules, []);
+  assert.deepEqual(diagnosticsSarif([]), toSarif({ schema_version: PRECONO_SCHEMA_VERSION, diagnostics: [] }));
 });

@@ -65,4 +65,14 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaleidl-smoke-"));
 const file = path.join(dir, "profile.yaml");
 fs.writeFileSync(file, PROFILE_YAML);
 assert.ok(loadProfileFile(file).instances.ClauseLabeller);
-console.log("kaleidl CJS smoke: require + loadProfile + Engine label + loadProfileFile OK");
+// `kaleidl/sarif` is ESM-only (precono is an ESM-only package): a CJS
+// host reaches it through dynamic import().
+import("kaleidl/sarif")
+  .then(({ diagnosticsSarif }) => {
+    assert.strictEqual(diagnosticsSarif([]).version, "2.1.0");
+    console.log("kaleidl CJS smoke: require + loadProfile + Engine label + loadProfileFile + kaleidl/sarif OK");
+  })
+  .catch((error) => {
+    console.error(error);
+    process.exitCode = 1;
+  });

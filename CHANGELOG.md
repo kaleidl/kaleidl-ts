@@ -1,5 +1,21 @@
 ## [Unreleased]
 
+### Added
+
+- Precono 0.1.2 classification, fixes and SARIF (kaleidl/kaleidl-ts#107):
+  `PRECONO_PROFILE` declares the `classification` of the `kaleidl.profile`
+  channel (`internal`) and the `kaleidl.path` (`internal`) /
+  `kaleidl.instance` (`public`) extensions; every diagnostic and
+  `LogEvent` carries its `classification` (a message carrying the profile
+  path or emitted on `kaleidl.profile` is `internal`, everything else
+  `public`); a lint diagnostic whose finding has a machine-applicable
+  remedy carries a Precono `Fix` — an `unreachable_instance` deletes the
+  instance through an abstract `Location` symbol (no replacement text),
+  validated by the SDK's `parseFix`; and `kaleidl/sarif` (`src/sarif.ts`,
+  ESM like `kaleidl/wasm` — `precono` is ESM-only, so the pure entry
+  keeps importing it for types only) exposes `diagnosticsSarif` /
+  `lintSarif` through the SDK's `toSarif`.
+
 ### Changed
 
 - The wasm core is size-optimized (kaleidl/kaleidl-rs#128): the release

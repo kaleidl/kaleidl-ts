@@ -20,8 +20,10 @@ engine that powers the [Kaleidl playground](https://www.kaleidl.org/playground).
 npm install kaleidl
 ```
 
-Two entry points: `kaleidl` (the platform-free core — use it in the
-browser) and `kaleidl/node` (file loaders, Node only).
+Three entry points: `kaleidl` (the platform-free core — use it in the
+browser), `kaleidl/node` (file loaders, Node only) and `kaleidl/sarif`
+(the Precono SARIF projection, ESM — see
+[Diagnostics, channels and SARIF](#diagnostics-channels-and-sarif)).
 
 ## Usage
 
@@ -104,6 +106,41 @@ realization is rejected at load for invalid syntax, a wrong or missing
 malformed or unresolved `{ref:}` references, YAML aliases or custom tags,
 and repeated mapping keys. Failures throw `ParseError` for shape
 rejections or `ResolutionError` for an undefined reference.
+
+## Diagnostics, channels and SARIF
+
+Failures and lint findings are Precono `Diagnostic` values:
+`diagnosticFor(error)` (also `error.diagnostic`),
+`diagnosticForFinding(finding)` and `lintDiagnostics(findings)`.
+`PRECONO_PROFILE` / `preconoProfile()` declare the `kaleidl` profile
+fragment — the `KALEIDL_*` codes, the `kaleidl.instance` / `kaleidl.path`
+extensions and the `kaleidl.profile` channel — with the data
+classifications Precono schema 0.3.0 defines for them. Every diagnostic
+and channel event carries a `classification` (a message carrying the
+profile path, or emitted on `kaleidl.profile`, is `internal`; everything
+else is `public`), and a lint diagnostic whose finding has a
+machine-applicable remedy carries a Precono `Fix`: an
+`unreachable_instance` deletes the instance through an abstract
+`Location` symbol (no replacement text). Telemetry goes only to the
+declared channels, through a handler installed with
+`setChannelHandler` (a no-op `NullHandler` by default — nothing is
+printed).
+
+The SARIF 2.1.0 projection is the Precono SDK's `toSarif`, exposed from
+`kaleidl/sarif` (ESM, like `kaleidl/wasm`: `precono` is ESM-only, so
+the pure entry imports it for types only):
+
+```ts
+import { diagnosticFor, lint, lintDiagnostics, loadProfile } from "kaleidl";
+import { diagnosticsSarif, lintSarif } from "kaleidl/sarif";
+
+const profile = loadProfile(profileText);
+const sarif = lintSarif(profile);          // lint(profile) + toSarif
+const findings = lint(profile);
+lintSarif(findings);                       // the same log from findings
+diagnosticsSarif(lintDiagnostics(findings));
+diagnosticsSarif([diagnosticFor(new ParseError("bad profile"))]);
+```
 
 ## The wasm core
 

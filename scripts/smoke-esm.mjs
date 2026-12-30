@@ -45,6 +45,7 @@ instances:
 
 import { Engine, loadProfile } from "kaleidl";
 import { loadProfileFile } from "kaleidl/node";
+import { lintSarif } from "kaleidl/sarif";
 
 assert.strictEqual(typeof loadProfile, "function");
 assert.strictEqual(typeof loadProfileFile, "function");
@@ -65,4 +66,9 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaleidl-smoke-"));
 const file = path.join(dir, "profile.yaml");
 fs.writeFileSync(file, PROFILE_YAML);
 assert.ok(loadProfileFile(file).instances.ClauseLabeller);
-console.log("kaleidl ESM smoke: import + loadProfile + Engine label + loadProfileFile OK");
+const sarif = lintSarif(profile);
+assert.strictEqual(sarif.version, "2.1.0");
+assert.ok(
+  sarif.runs[0].results.some((result) => result.ruleId === "KALEIDL_CONTEXT_WITHOUT_LABELLER"),
+);
+console.log("kaleidl ESM smoke: import + loadProfile + Engine label + loadProfileFile + lintSarif OK");
