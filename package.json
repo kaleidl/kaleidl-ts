@@ -1,15 +1,21 @@
 {
   "name": "kaleidl",
   "version": "0.1.30",
-  "description": "MN 112 labeling engine (TypeScript port of kaleidl)",
+  "description": "Declarative document labeling and numbering engine (MN 112 / LADL): clauses, annexes, figures, tables, notes and cross-references — deterministic across Ruby, Python, Rust and TypeScript",
   "keywords": [
     "mn-112",
     "ladl",
     "labeling",
     "numbering",
+    "clause-numbering",
     "cross-reference",
+    "cross-references",
     "standards",
-    "document"
+    "iso-iec-directives",
+    "document",
+    "lml",
+    "json-ld",
+    "mcp"
   ],
   "homepage": "https://www.kaleidl.org",
   "bugs": {

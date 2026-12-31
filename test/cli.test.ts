@@ -14,7 +14,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { runCli, type CliIo } from "../src/cli-core.js";
-import { loadProfile, profileToCompiled, profileToLml } from "../src/index.js";
+import { Element, Engine, loadProfile, profileToCompiled, profileToLml } from "../src/index.js";
 import { loadLml } from "../src/node.js";
 
 const ROOT = path.resolve(import.meta.dirname ?? ".", "..");
@@ -1141,6 +1141,68 @@ test("label --format manifest includes the anchor member", async () => {
       c1: { assignment: "1", reference: "Clause 1" },
       e1: { assignment: "X", reference: "X" },
     });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("label --format jsonld prints the JSON-LD manifest", async () => {
+  const help = await run(["help"]);
+  assert.match(
+    help.out,
+    /label \[--catalog FILE\] \[--format json\|text\|manifest\|jsonld\]/,
+  );
+
+  const jsonld = await run(["label", "--format", "jsonld", PROFILE_YAML, GOLDEN_TREE]);
+  assert.equal(jsonld.status, 0);
+  assert.equal(jsonld.err, "");
+  assert.ok(jsonld.out.endsWith("\n"));
+
+  // The command prints exactly Result#manifestJsonLdJson() for the same
+  // profile and tree.
+  const doc = readJson(GOLDEN_TREE) as { root: Record<string, any> };
+  const build = (node: any): Element =>
+    new Element({
+      type: node.type,
+      id: node.id,
+      context: node.context,
+      target: node.target,
+      children: (node.children ?? []).map(build),
+    });
+  const profile = loadProfile(fs.readFileSync(PROFILE_YAML, "utf-8"));
+  const result = new Engine(profile).label(build(doc.root)).result;
+  assert.equal(jsonld.out, result.manifestJsonLdJson());
+
+  const parsed = JSON.parse(jsonld.out);
+  assert.deepEqual(Object.keys(parsed), ["@context", "@type", "schema", "labels"]);
+  assert.deepEqual(parsed["@context"], {
+    "@vocab": "https://www.kaleidl.org/ns#",
+    labels: { "@container": "@list" },
+  });
+  assert.equal(parsed["@type"], "LabelManifest");
+  assert.equal(parsed.schema, "kaleidl-label-manifest-jsonld/1");
+  const expectedManifest = readJson(GOLDEN_MANIFEST) as Record<string, unknown>;
+  assert.deepEqual(
+    parsed.labels.map((entry: any) => entry.element),
+    Object.keys(expectedManifest),
+  );
+  assert.equal(jsonld.out, JSON.stringify(parsed, null, 2) + "\n");
+
+  // The compiled profile takes the same path.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaleidl-cli-jsonld-"));
+  try {
+    const compiled = path.join(dir, "iso.compiled.json");
+    assert.equal((await run(["compile", PROFILE_YAML, compiled])).status, 0);
+    const fromCompiled = await run([
+      "label",
+      "--format",
+      "jsonld",
+      "--compiled",
+      compiled,
+      GOLDEN_TREE,
+    ]);
+    assert.equal(fromCompiled.status, 0);
+    assert.equal(fromCompiled.out, jsonld.out);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

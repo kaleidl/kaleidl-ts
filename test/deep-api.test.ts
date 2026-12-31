@@ -30,7 +30,7 @@ import {
   lookupSequence,
   valueFor,
   Profile,
-  type Result,
+  Result,
 } from "../src/index.js";
 
 const VECTORS = path.resolve(import.meta.dirname ?? ".", "..", "vectors");
@@ -464,4 +464,147 @@ test("Engine accepts a Resolver and Element.labelContext aliases context", () =>
   assert.strictEqual(element.labelContext, "ClauseContext");
   element.labelContext = null;
   assert.strictEqual(element.context, null);
+});
+
+// The JSON-LD projection of the label manifest
+// (kaleidl-label-manifest-jsonld/1, kaleidl/kaleidl-ts#155): fixed
+// envelope and fixed key order, in the manifest's own order and rules.
+test("Result.manifestJsonLd projects the golden-tree manifest as JSON-LD", () => {
+  const { result } = goldenResult();
+  const manifest = result.manifest();
+  const jsonld = result.manifestJsonLd();
+  assert.deepStrictEqual(Object.keys(jsonld), ["@context", "@type", "schema", "labels"]);
+  assert.deepStrictEqual(Object.keys(jsonld["@context"]), ["@vocab", "labels"]);
+  assert.deepStrictEqual(jsonld["@context"], {
+    "@vocab": "https://www.kaleidl.org/ns#",
+    labels: { "@container": "@list" },
+  });
+  assert.strictEqual(jsonld["@type"], "LabelManifest");
+  assert.strictEqual(jsonld.schema, "kaleidl-label-manifest-jsonld/1");
+  assert.strictEqual(jsonld.labels.length, Object.keys(manifest).length);
+  assert.deepStrictEqual(
+    jsonld.labels.map((entry) => entry.element),
+    Object.keys(manifest),
+    "the entries follow the manifest's order",
+  );
+  for (const entry of jsonld.labels) {
+    assert.deepStrictEqual(Object.keys(entry), [
+      "@type",
+      "element",
+      "assignment",
+      "reference",
+      "hierarchical",
+      "sequence_value",
+      "position",
+      "labeller_id",
+      "anchor",
+    ]);
+    assert.strictEqual(entry["@type"], "ElementLabel");
+    assert.deepStrictEqual(entry, {
+      "@type": "ElementLabel",
+      element: entry.element,
+      ...manifest[entry.element],
+    });
+    // The golden profile declares no anchor on any labeller, and the
+    // member is still present, null.
+    assert.strictEqual(entry.anchor, null, entry.element);
+  }
+  assert.deepStrictEqual(jsonld.labels[0], {
+    "@type": "ElementLabel",
+    element: "scope",
+    assignment: "1",
+    reference: "Clause 1",
+    hierarchical: "1",
+    sequence_value: "1",
+    position: 1,
+    labeller_id: "clause_labeller",
+    anchor: null,
+  });
+  // The text form is the same envelope: pretty JSON, newline-terminated.
+  const text = result.manifestJsonLdJson();
+  assert.ok(text.endsWith("\n"));
+  assert.strictEqual(text, JSON.stringify(jsonld, null, 2) + "\n");
+  assert.deepStrictEqual(JSON.parse(text), jsonld);
+});
+
+test("an empty Result still emits the JSON-LD envelope with labels: []", () => {
+  const empty = new Result();
+  assert.deepStrictEqual(empty.manifestJsonLd(), {
+    "@context": {
+      "@vocab": "https://www.kaleidl.org/ns#",
+      labels: { "@container": "@list" },
+    },
+    "@type": "LabelManifest",
+    schema: "kaleidl-label-manifest-jsonld/1",
+    labels: [],
+  });
+  assert.strictEqual(
+    empty.manifestJsonLdJson(),
+    JSON.stringify(empty.manifestJsonLd(), null, 2) + "\n",
+  );
+  assert.ok(empty.manifestJsonLdJson().includes('"labels": []'));
+});
+
+test("Result.manifestJsonLd carries anchors and keeps the manifest's id rules", () => {
+  // The anchors tree: some elements carry an anchor, others null.
+  const anchorsTree = JSON.parse(
+    fs.readFileSync(path.join(VECTORS, "documents", "anchors-tree.json"), "utf-8"),
+  );
+  const build = (node: any): Element =>
+    new Element({
+      type: node.type,
+      id: node.id,
+      context: node.context,
+      target: node.target,
+      children: (node.children ?? []).map(build),
+    });
+  const profile = loadVectorProfile("anchors_label_style.yaml");
+  const result = new Engine(profile).label(build(anchorsTree.root)).result;
+  const manifest = result.manifest();
+  const jsonld = result.manifestJsonLd();
+  assert.deepStrictEqual(jsonld.labels, [
+    ...Object.entries(manifest).map(([element, entry]) => ({
+      "@type": "ElementLabel",
+      element,
+      ...entry,
+    })),
+  ]);
+  const byElement = new Map(jsonld.labels.map((entry) => [entry.element, entry]));
+  assert.strictEqual(byElement.get("c1")!.anchor, "clause-1");
+  assert.strictEqual(byElement.get("s1")!.anchor, null);
+  assert.strictEqual(byElement.get("n1")!.anchor, "note-1");
+  assert.strictEqual(byElement.get("n3")!.anchor, "note-1-2");
+  assert.strictEqual(byElement.get("r1")!.anchor, "ref-2");
+  // The expected manifest fixture projects to the same records.
+  const expected = loadExpected("anchors-tree-manifest.json");
+  for (const entry of jsonld.labels) {
+    assert.deepStrictEqual(entry, {
+      "@type": "ElementLabel",
+      element: entry.element,
+      ...expected[entry.element],
+    });
+  }
+
+  // Elements without an id are omitted; a repeated id keeps its first
+  // position and takes the last label.
+  const repeated = new Result();
+  repeated.add({ value: "1", reference: "Clause 1" }, new Element({ type: "clause", id: "a" }));
+  repeated.add({ value: "X", reference: "X" }, new Element({ type: "clause" }));
+  repeated.add(
+    { value: "2", reference: "Clause 2", position: 2 },
+    new Element({ type: "clause", id: "a" }),
+  );
+  assert.deepStrictEqual(repeated.manifestJsonLd().labels, [
+    {
+      "@type": "ElementLabel",
+      element: "a",
+      assignment: "2",
+      reference: "Clause 2",
+      hierarchical: null,
+      sequence_value: null,
+      position: 2,
+      labeller_id: null,
+      anchor: null,
+    },
+  ]);
 });
