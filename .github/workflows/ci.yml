@@ -30,7 +30,7 @@ env:
   # compiled-profile form are in it). Keep equal to release.yml's
   # WASM_CORE_REF; kaleidl-testsuite's tools/check_pins.sh compares both
   # (kaleidl/kaleidl-rs#128).
-  WASM_CORE_REF: "8f0c630abdf71776da322d80bf34443bdf23917b"
+  WASM_CORE_REF: "581c994de0f25fdbf2311ffb8c9407603db039c2"
 
 jobs:
   test:

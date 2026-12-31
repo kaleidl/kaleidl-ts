@@ -371,7 +371,11 @@
           "hierarchical": { "type": ["string", "null"] },
           "sequence_value": { "type": ["string", "null"] },
           "position": { "type": ["integer", "null"] },
-          "labeller_id": { "type": ["string", "null"] }
+          "labeller_id": { "type": ["string", "null"] },
+          "anchor": {
+            "type": ["string", "null"],
+            "description": "The element's document-unique anchor, or null when its labeller declares none."
+          }
         },
         "required": [
           "assignment",
@@ -379,7 +383,8 @@
           "hierarchical",
           "sequence_value",
           "position",
-          "labeller_id"
+          "labeller_id",
+          "anchor"
         ],
         "additionalProperties": false
       },
