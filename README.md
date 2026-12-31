@@ -111,6 +111,37 @@ malformed or unresolved `{ref:}` references, YAML aliases or custom tags,
 and repeated mapping keys. Failures throw `ParseError` for shape
 rejections or `ResolutionError` for an undefined reference.
 
+## Convention and flavor profile catalogues
+
+The package ships two built-in profile catalogues, embedded verbatim
+from `kaleidl-testsuite` (`data/conventions.json` and
+`data/flavors.json`, generated into `src/conventions-data.ts` and
+`src/flavors-data.ts`):
+
+- the convention profile library (`kaleidl-conventions/1`, seven
+  profiles: `ietf-rfc`, `ieee-sa`, `legal`, `patents`, `academic`,
+  `book` and `markdown-docs`) — `conventions()` returns a frozen array of
+  frozen `Convention` records (`{ id, title, description, lml, yaml }`)
+  in catalogue order, and `convention(id)` looks one up (`undefined`
+  when unknown);
+- the Metanorma flavor profile corpus (`kaleidl-flavors/1`, 36 profiles
+  in stable id order, `bipm` through `wmo`) — `flavors()` and
+  `flavor(id)` likewise, as `Flavor` records with the same five fields.
+
+```ts
+import { convention, conventions, flavor, flavors } from "kaleidl";
+
+conventions().map((entry) => entry.id); // the seven conventions, catalogue order
+convention("ietf-rfc")?.lml;            // the profile's LML source
+flavors().length;                       // 36
+flavor("iso")?.yaml;                    // the profile's YAML realization
+```
+
+`CONVENTIONS_SCHEMA` and `FLAVORS_SCHEMA` carry the catalogue schema
+tags; the embedded schema tags are validated at load. The records and
+arrays are frozen, so callers cannot mutate the embedded catalogue. The
+CLI's `profile list` and `init` commands read the same accessors.
+
 ## Command line
 
 The package ships a `kaleidl` bin (`src/cli.ts` → `dist/cli.js`),
@@ -155,8 +186,9 @@ a JSON array, or SARIF.
 `profile list` prints a profile catalogue: the convention profiles from
 the `kaleidl-conventions/1` catalogue by default (or with
 `--conventions`), or the Metanorma flavor profiles from the
-`kaleidl-flavors/1` catalogue with `--flavors`. Both catalogues are
-synced from `kaleidl-testsuite` (`data/conventions.json` and
+`kaleidl-flavors/1` catalogue with `--flavors` (the same catalogues the
+library exposes through `conventions()` / `flavors()`). Both catalogues
+are synced from `kaleidl-testsuite` (`data/conventions.json` and
 `data/flavors.json`; the latter is generated into
 `src/flavors-data.ts` by `scripts/sync-flavors.mjs`, whose `--check`
 gates `npm run build`). The listing is one

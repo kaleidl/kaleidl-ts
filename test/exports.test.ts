@@ -7,9 +7,15 @@ import { test } from "node:test";
 import assert from "node:assert";
 import {
   BUILTIN_SEQUENCE_SPECS,
+  CONVENTIONS_SCHEMA,
+  FLAVORS_SCHEMA,
   Instance,
   ParseError,
   ResolutionError,
+  convention,
+  conventions,
+  flavor,
+  flavors,
   validateProfileEntries,
   writeInstance,
 } from "../src/index.js";
@@ -18,6 +24,21 @@ import { remarkKaleidl } from "../src/remark.js";
 import { createLspServer, loadProfileText, semanticTokens, type LspOutgoingMessage } from "../src/lsp.js";
 
 const BUILTIN = Object.keys(BUILTIN_SEQUENCE_SPECS)[0];
+
+test("the library entry exports the convention and flavor catalogues", () => {
+  assert.equal(CONVENTIONS_SCHEMA, "kaleidl-conventions/1");
+  assert.equal(FLAVORS_SCHEMA, "kaleidl-flavors/1");
+  assert.equal(typeof conventions, "function");
+  assert.equal(typeof convention, "function");
+  assert.equal(typeof flavors, "function");
+  assert.equal(typeof flavor, "function");
+  assert.equal(conventions().length, 7);
+  assert.equal(flavors().length, 36);
+  assert.equal(convention("legal")?.id, "legal");
+  assert.equal(flavor("iso")?.id, "iso");
+  assert.equal(convention("nope"), undefined);
+  assert.equal(flavor("nope"), undefined);
+});
 
 test("writeInstance writes the header, properties, refs, arrays and a prose definition", () => {
   const instance: Instance = {

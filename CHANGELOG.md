@@ -2,6 +2,18 @@
 
 ### Added
 
+- Library-level convention and flavor catalogues (kaleidl/kaleidl-ts#144,
+  kaleidl/kaleidl-testsuite#121, kaleidl/kaleidl-testsuite#133): the
+  library entry exports `CONVENTIONS_SCHEMA`, the `Convention` type,
+  `conventions()` and `convention(id)` over the seven-convention
+  `kaleidl-conventions/1` library, and `FLAVORS_SCHEMA`, the `Flavor`
+  type, `flavors()` and `flavor(id)` over the 36-profile
+  `kaleidl-flavors/1` Metanorma corpus (stable id order). The embedded
+  catalogue schema tags are validated, and the accessors return frozen
+  arrays of frozen `{ id, title, description, lml, yaml }` records so
+  callers cannot mutate the embedded catalogues. The CLI's
+  `profile list` and `init` read the same accessors (output unchanged).
+
 - Metanorma flavor profiles in the CLI (kaleidl/kaleidl-ts#140,
   kaleidl/kaleidl-testsuite#133): `kaleidl profile list --flavors`
   prints the 36-flavor catalogue synced from the testsuite's

@@ -26,22 +26,26 @@ import { artifactsPath } from "rhoella-cldr";
 import {
   COMPILED_PROFILE_SCHEMA,
   Engine,
+  convention,
+  conventions,
   documentLintDiagnostics,
+  flavor,
+  flavors,
   lint,
   lintDiagnostics,
   lintDocument,
   loadProfileCompiled,
   profileToCompiled,
   profileToLml,
+  type Convention,
   type Finding,
+  type Flavor,
   type Label,
   type Profile,
   type Result,
 } from "./index.js";
 import { nodeLoaders, type NodeLoaders } from "./node-loaders.js";
 import { buildElement, documentRoot, walkIds } from "./document.js";
-import { CONVENTIONS_DATA } from "./conventions-data.js";
-import { FLAVORS_DATA } from "./flavors-data.js";
 import { createMcpServer } from "./mcp.js";
 import { serveLspStdio } from "./lsp-server.js";
 
@@ -530,32 +534,6 @@ async function toLmlCommand(argv: string[], io: CliIo): Promise<number> {
   return 0;
 }
 
-/** A built-in profile source (LML SSOT and its YAML realization). */
-interface ProfileSource {
-  id: string;
-  title: string;
-  description: string;
-  lml: string;
-  yaml: string;
-}
-
-interface Convention extends ProfileSource {}
-
-interface Flavor extends ProfileSource {
-  upstream: { repo: string; path: string; commit: string; date: string };
-  home: string;
-}
-
-/** The built-in convention profile catalogue (kaleidl/kaleidl-testsuite#121),
- * in catalogue order. */
-const CONVENTIONS: Convention[] = (
-  CONVENTIONS_DATA as { conventions: Convention[] }
-).conventions;
-
-/** The Metanorma flavor profile catalogue (kaleidl/kaleidl-testsuite#133),
- * in catalogue order. */
-const FLAVORS: Flavor[] = (FLAVORS_DATA as { flavors: Flavor[] }).flavors;
-
 /** `kaleidl init <convention>` / `kaleidl init --flavor <id>`: write a
  * built-in profile source (LML by default, the YAML realization with
  * `--format yaml`) to `--out FILE` or stdout. */
@@ -578,30 +556,30 @@ async function initCommand(argv: string[], io: CliIo): Promise<number> {
       2,
     );
   }
-  let entry: ProfileSource;
+  let entry: Convention | Flavor;
   if (flavorId !== undefined) {
     if (positionals.length > 0) {
       throw new Failure("init takes either a convention argument or --flavor, not both", 2);
     }
-    const flavor = FLAVORS.find((candidate) => candidate.id === flavorId);
-    if (flavor === undefined) {
+    const found = flavor(flavorId);
+    if (found === undefined) {
       throw new Failure(
-        `unknown flavor ${JSON.stringify(flavorId)} (valid flavors: ${FLAVORS.map((candidate) => candidate.id).join(", ")})`,
+        `unknown flavor ${JSON.stringify(flavorId)} (valid flavors: ${flavors().map((candidate) => candidate.id).join(", ")})`,
         2,
       );
     }
-    entry = flavor;
+    entry = found;
   } else {
     const conventionId = positionals[0];
     if (conventionId === undefined || positionals.length > 1) throw usageFailure(INIT_USAGE);
-    const convention = CONVENTIONS.find((candidate) => candidate.id === conventionId);
-    if (convention === undefined) {
+    const found = convention(conventionId);
+    if (found === undefined) {
       throw new Failure(
-        `unknown convention ${JSON.stringify(conventionId)} (valid conventions: ${CONVENTIONS.map((candidate) => candidate.id).join(", ")})`,
+        `unknown convention ${JSON.stringify(conventionId)} (valid conventions: ${conventions().map((candidate) => candidate.id).join(", ")})`,
         2,
       );
     }
-    entry = convention;
+    entry = found;
   }
   const source = format === "yaml" ? entry.yaml : entry.lml;
   const outPath = stringOption(values, "out", INIT_USAGE);
@@ -649,7 +627,7 @@ async function profileListCommand(argv: string[], io: CliIo): Promise<number> {
   if (values.conventions && values.flavors) {
     throw new Failure("--conventions and --flavors are mutually exclusive", 2);
   }
-  const catalogue = values.flavors ? FLAVORS : CONVENTIONS;
+  const catalogue = values.flavors ? flavors() : conventions();
   if (values.json) {
     const entries = catalogue.map(({ id, title, description }) => ({
       id,
