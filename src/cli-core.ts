@@ -2,8 +2,8 @@
  * The `kaleidl` command line (kaleidl/kaleidl-ts#109): the user-facing
  * subcommands mirroring kaleidl-ruby's `kaleidl` CLI, dispatched over the
  * package's public APIs — label, diff, verify, compile, to-lml, validate,
- * lint, lint-document, init (convention profiles), profile list, mcp,
- * lsp and version.
+ * lint, lint-document, init (convention and flavor profiles), profile
+ * list, mcp, lsp and version.
  *
  * A profile path ending in `.yaml` or `.yml` parses as YAML, anything
  * else as LML (modules resolve relative to the profile file); `--compiled`
@@ -41,6 +41,7 @@ import {
 import { nodeLoaders, type NodeLoaders } from "./node-loaders.js";
 import { buildElement, documentRoot, walkIds } from "./document.js";
 import { CONVENTIONS_DATA } from "./conventions-data.js";
+import { FLAVORS_DATA } from "./flavors-data.js";
 import { createMcpServer } from "./mcp.js";
 import { serveLspStdio } from "./lsp-server.js";
 
@@ -89,13 +90,18 @@ commands:
   to-lml PROFILE
       print the canonical LML realization of a profile
   init CONVENTION [--format lml|yaml] [--out FILE]
-      write a built-in convention profile source (default lml; yaml
-      writes the YAML realization) to FILE, or to stdout when --out is
-      omitted; see \`profile list\` for the conventions
-  profile list [--json]
-      list the built-in convention profiles: one line per convention
-      id<TAB>title<TAB>description, or a JSON array of
-      {id, title, description} entries with --json
+  init --flavor <id> [--format lml|yaml] [--out FILE]
+      write a convention or flavor profile's source (default lml; yaml
+      writes the YAML realization) to FILE, or to stdout when --out
+      is omitted; an unknown CONVENTION or flavor exits 2 naming the
+      valid ids; see \`profile list\` for the conventions and
+      \`profile list --flavors\` for the flavors
+  profile list [--conventions|--flavors] [--json]
+      list a profile catalogue: the convention profiles by default
+      (--conventions), or the Metanorma flavor profiles (--flavors);
+      one id<TAB>title<TAB>description line per profile, or a JSON
+      array of {id, title, description} entries in catalogue order
+      with --json
   validate [--json] PROFILE...
       load each profile; the first failure exits 1 (--json prints a
       {path: {ok, instances} | {ok: false, error}} object)
@@ -155,8 +161,10 @@ const VERIFY_USAGE =
   "usage: kaleidl verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT";
 const COMPILE_USAGE = "usage: kaleidl compile PROFILE [OUT]";
 const TO_LML_USAGE = "usage: kaleidl to-lml PROFILE";
-const INIT_USAGE = "usage: kaleidl init <convention> [--format lml|yaml] [--out FILE]";
-const PROFILE_USAGE = "usage: kaleidl profile list [--json]";
+const INIT_USAGE =
+  "usage: kaleidl init CONVENTION [--format lml|yaml] [--out FILE]\n" +
+  "       kaleidl init --flavor <id> [--format lml|yaml] [--out FILE]";
+const PROFILE_USAGE = "usage: kaleidl profile list [--conventions|--flavors] [--json]";
 const VALIDATE_USAGE = "usage: kaleidl validate [--json] PROFILE...";
 const LINT_USAGE = "usage: kaleidl lint [--format text|json|sarif] [--json] [--sarif] PROFILE...";
 const MCP_USAGE = "usage: kaleidl mcp";
@@ -522,12 +530,20 @@ async function toLmlCommand(argv: string[], io: CliIo): Promise<number> {
   return 0;
 }
 
-interface Convention {
+/** A built-in profile source (LML SSOT and its YAML realization). */
+interface ProfileSource {
   id: string;
   title: string;
   description: string;
   lml: string;
   yaml: string;
+}
+
+interface Convention extends ProfileSource {}
+
+interface Flavor extends ProfileSource {
+  upstream: { repo: string; path: string; commit: string; date: string };
+  home: string;
 }
 
 /** The built-in convention profile catalogue (kaleidl/kaleidl-testsuite#121),
@@ -536,17 +552,24 @@ const CONVENTIONS: Convention[] = (
   CONVENTIONS_DATA as { conventions: Convention[] }
 ).conventions;
 
-/** `kaleidl init <convention>`: write a convention profile source (LML
- * by default, the YAML realization with `--format yaml`) to `--out
- * FILE` or stdout. */
+/** The Metanorma flavor profile catalogue (kaleidl/kaleidl-testsuite#133),
+ * in catalogue order. */
+const FLAVORS: Flavor[] = (FLAVORS_DATA as { flavors: Flavor[] }).flavors;
+
+/** `kaleidl init <convention>` / `kaleidl init --flavor <id>`: write a
+ * built-in profile source (LML by default, the YAML realization with
+ * `--format yaml`) to `--out FILE` or stdout. */
 async function initCommand(argv: string[], io: CliIo): Promise<number> {
   const { values, positionals } = parseCommand(
     argv,
-    { format: { type: "string" }, out: { type: "string" } },
+    {
+      flavor: { type: "string" },
+      format: { type: "string" },
+      out: { type: "string" },
+    },
     INIT_USAGE,
   );
-  const conventionId = positionals[0];
-  if (conventionId === undefined) throw usageFailure(INIT_USAGE);
+  const flavorId = stringOption(values, "flavor", INIT_USAGE);
   const formatOption = stringOption(values, "format", INIT_USAGE);
   const format = formatOption ?? "lml";
   if (!["lml", "yaml"].includes(format)) {
@@ -555,14 +578,32 @@ async function initCommand(argv: string[], io: CliIo): Promise<number> {
       2,
     );
   }
-  const convention = CONVENTIONS.find((entry) => entry.id === conventionId);
-  if (convention === undefined) {
-    throw new Failure(
-      `unknown convention ${JSON.stringify(conventionId)} (valid conventions: ${CONVENTIONS.map((entry) => entry.id).join(", ")})`,
-      2,
-    );
+  let entry: ProfileSource;
+  if (flavorId !== undefined) {
+    if (positionals.length > 0) {
+      throw new Failure("init takes either a convention argument or --flavor, not both", 2);
+    }
+    const flavor = FLAVORS.find((candidate) => candidate.id === flavorId);
+    if (flavor === undefined) {
+      throw new Failure(
+        `unknown flavor ${JSON.stringify(flavorId)} (valid flavors: ${FLAVORS.map((candidate) => candidate.id).join(", ")})`,
+        2,
+      );
+    }
+    entry = flavor;
+  } else {
+    const conventionId = positionals[0];
+    if (conventionId === undefined || positionals.length > 1) throw usageFailure(INIT_USAGE);
+    const convention = CONVENTIONS.find((candidate) => candidate.id === conventionId);
+    if (convention === undefined) {
+      throw new Failure(
+        `unknown convention ${JSON.stringify(conventionId)} (valid conventions: ${CONVENTIONS.map((candidate) => candidate.id).join(", ")})`,
+        2,
+      );
+    }
+    entry = convention;
   }
-  const source = format === "yaml" ? convention.yaml : convention.lml;
+  const source = format === "yaml" ? entry.yaml : entry.lml;
   const outPath = stringOption(values, "out", INIT_USAGE);
   if (outPath !== undefined) {
     fs.writeFileSync(outPath, source, "utf-8");
@@ -583,22 +624,44 @@ async function profileCommand(argv: string[], io: CliIo): Promise<number> {
   );
 }
 
-/** `kaleidl profile list`: the convention catalogue — one
- * `id<TAB>title<TAB>description` line per convention, or a JSON array
- * of `{id, title, description}` entries in catalogue order. */
+/** One catalogue field rendered for the text listing: whitespace runs
+ * (the flavor definitions are multi-line) collapsed to single spaces,
+ * so every entry stays on one tab-separated line. */
+function catalogueField(text: string): string {
+  return text.trim().split(/\s+/).join(" ");
+}
+
+/** `kaleidl profile list`: the convention catalogue by default, the
+ * Metanorma flavor catalogue with `--flavors` — one
+ * `id<TAB>title<TAB>description` line per entry, or a JSON array of
+ * `{id, title, description}` entries in catalogue order. */
 async function profileListCommand(argv: string[], io: CliIo): Promise<number> {
-  const { values, positionals } = parseCommand(argv, { json: { type: "boolean" } }, PROFILE_USAGE);
+  const { values, positionals } = parseCommand(
+    argv,
+    {
+      json: { type: "boolean" },
+      conventions: { type: "boolean" },
+      flavors: { type: "boolean" },
+    },
+    PROFILE_USAGE,
+  );
   if (positionals.length > 0) throw usageFailure(PROFILE_USAGE);
+  if (values.conventions && values.flavors) {
+    throw new Failure("--conventions and --flavors are mutually exclusive", 2);
+  }
+  const catalogue = values.flavors ? FLAVORS : CONVENTIONS;
   if (values.json) {
-    const entries = CONVENTIONS.map(({ id, title, description }) => ({
+    const entries = catalogue.map(({ id, title, description }) => ({
       id,
       title,
       description,
     }));
     io.out(`${JSON.stringify(entries)}\n`);
   } else {
-    for (const convention of CONVENTIONS) {
-      io.out(`${convention.id}\t${convention.title}\t${convention.description}\n`);
+    for (const entry of catalogue) {
+      io.out(
+        `${entry.id}\t${catalogueField(entry.title)}\t${catalogueField(entry.description)}\n`,
+      );
     }
   }
   return 0;

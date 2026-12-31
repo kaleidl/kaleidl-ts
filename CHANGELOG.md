@@ -1,5 +1,25 @@
 ## [Unreleased]
 
+### Added
+
+- Metanorma flavor profiles in the CLI (kaleidl/kaleidl-ts#140,
+  kaleidl/kaleidl-testsuite#133): `kaleidl profile list --flavors`
+  prints the 36-flavor catalogue synced from the testsuite's
+  `data/flavors.json` (`kaleidl-flavors/1`) — one
+  `id<TAB>title<TAB>description` line per flavor, in stable id order
+  (whitespace runs in the multi-line descriptions are collapsed to
+  single spaces; `--json` given the raw `{id, title, description}`
+  entries). `--conventions` selects the convention catalogue
+  explicitly and `--conventions`/`--flavors` are mutually exclusive.
+  `kaleidl init --flavor <id> [--format lml|yaml] [--out FILE]` writes
+  a flavor's profile source (LML by default, the YAML realization with
+  `--format yaml`); an unknown flavor exits 2 naming the valid ids, and
+  `init` takes either a convention argument or `--flavor`, not both.
+  The catalogue is vendored as `data/flavors.json` and generated into
+  `src/flavors-data.ts` by `scripts/sync-flavors.mjs` (with a `--check`
+  gate wired into `npm run build`, the `sync-conventions.mjs` pattern).
+  Conventions are unchanged.
+
 ### Changed
 
 - Vectors at kaleidl-testsuite v0.1.12 (the Metanorma flavor profile
