@@ -27,7 +27,7 @@ env:
   # Keep equal to ci.yml's WASM_CORE_REF: the fleet pin wave moves both
   # and kaleidl-testsuite's tools/check_pins.sh compares them
   # (kaleidl/kaleidl-rs#128).
-  WASM_CORE_REF: "8f0c630abdf71776da322d80bf34443bdf23917b"
+  WASM_CORE_REF: "581c994de0f25fdbf2311ffb8c9407603db039c2"
 
 jobs:
   publish:

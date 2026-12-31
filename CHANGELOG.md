@@ -80,6 +80,16 @@
   `src/parser.c`, highlight/locals queries, corpus tests and a
   `tree-sitter` CI workflow.
 
+### Changed
+
+- The wasm core pin moves to `581c994` (kaleidl/kaleidl-rs#136: anchors,
+  document lint and error-tolerant labeling): both workflows build the
+  pinned core at the new `WASM_CORE_REF`. The core's manifest records now
+  carry `anchor`, so the wasm-core test compares the wrapper's manifest
+  to the core's directly (the pre-anchor shape mapping is a no-op when
+  the core emits anchors) and the hosted API test expects the `anchor`
+  member, documented in `worker/openapi.json`.
+
 ## [0.1.28] - 2026-12-30
 
 ### Added

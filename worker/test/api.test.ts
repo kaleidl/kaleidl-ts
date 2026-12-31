@@ -411,7 +411,7 @@ test("POST /label labels the golden tree identically from LML and YAML", { skip:
     assert.equal(label.hierarchical, fromLml.manifest[id].hierarchical, `${id} hierarchical`);
     assert.deepEqual(
       Object.keys(fromLml.manifest[id]).sort(),
-      ["assignment", "hierarchical", "labeller_id", "position", "reference", "sequence_value"],
+      ["anchor", "assignment", "hierarchical", "labeller_id", "position", "reference", "sequence_value"],
       `${id} manifest record`,
     );
   }
