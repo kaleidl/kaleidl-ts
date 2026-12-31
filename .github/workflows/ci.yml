@@ -165,7 +165,9 @@ jobs:
           set -euo pipefail
           version=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/version = |"/, ""); print; exit}' wasm/Cargo.lock)
           if [ ! -x "$HOME/.cargo/bin/wasm-bindgen" ] || ! "$HOME/.cargo/bin/wasm-bindgen" --version | grep -q "$version"; then
-            cargo install wasm-bindgen-cli --version "$version" --locked
+            # The rust cache can restore a wasm-bindgen built for another
+            # lock version: --force lets the matching CLI replace it.
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
           fi
           wasm-bindgen --target web --out-dir wasm/pkg \
             wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
