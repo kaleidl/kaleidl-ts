@@ -18,7 +18,13 @@ import { pathToFileURL } from "node:url";
 import openapi from "../openapi.json" with { type: "json" };
 import packageJson from "../../package.json" with { type: "json" };
 import { convention, conventions, flavor, flavors, lint } from "../../src/index.js";
-import { MCP_TOOLS } from "../../src/mcp-tools.js";
+import {
+  MCP_CACHE_SCOPE,
+  MCP_DISCOVER_TTL_MS,
+  MCP_TOOLS,
+  MCP_TOOLS_LIST_TTL_MS,
+  META_SERVER_INFO,
+} from "../../src/mcp-tools.js";
 import { loadLmlWithBase } from "../../src/node.js";
 import {
   createFetch,
@@ -30,7 +36,12 @@ import {
 import {
   MCP_HTTP_ASSUMED_PROTOCOL_VERSION,
   MCP_HTTP_DEFAULT_PROTOCOL_VERSION,
+  MCP_HTTP_MODERN_PROTOCOL_VERSIONS,
   MCP_HTTP_PROTOCOL_VERSIONS,
+  MCP_HTTP_SUPPORTED_PROTOCOL_VERSIONS,
+  decodeMcpHeaderValue,
+  isModernProtocolVersion,
+  isProtocolVersionString,
 } from "../src/mcp.js";
 import {
   createRuntime,
@@ -294,7 +305,9 @@ test("OPTIONS answers a CORS preflight with 204", async () => {
     expectCors(res);
     assert.equal(await res.text(), "", route);
   }
-  assert.match(CORS_HEADERS["Access-Control-Allow-Headers"], /mcp-protocol-version/);
+  for (const header of ["mcp-protocol-version", "mcp-method", "mcp-name"]) {
+    assert.match(CORS_HEADERS["Access-Control-Allow-Headers"], new RegExp(header));
+  }
 });
 
 test("an unknown route answers 404 with the error envelope", async () => {
@@ -525,8 +538,29 @@ async function rpcBody(res: Response): Promise<any> {
 
 test("POST /mcp negotiates the Streamable HTTP MCP revisions", () => {
   assert.deepEqual([...MCP_HTTP_PROTOCOL_VERSIONS], ["2025-11-25", "2025-06-18", "2025-03-26"]);
+  assert.deepEqual([...MCP_HTTP_MODERN_PROTOCOL_VERSIONS], ["2026-07-28"]);
+  assert.deepEqual([...MCP_HTTP_SUPPORTED_PROTOCOL_VERSIONS], [
+    "2026-07-28",
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+  ]);
   assert.equal(MCP_HTTP_DEFAULT_PROTOCOL_VERSION, "2025-11-25");
   assert.equal(MCP_HTTP_ASSUMED_PROTOCOL_VERSION, "2025-03-26");
+  // The modern era is every date-form revision from 2026-07-28 on.
+  assert.equal(isModernProtocolVersion("2026-07-28"), true);
+  assert.equal(isModernProtocolVersion("2026-08-01"), true);
+  assert.equal(isModernProtocolVersion("2027-01-01"), true);
+  assert.equal(isModernProtocolVersion("2025-11-25"), false);
+  assert.equal(isModernProtocolVersion("garbage"), false);
+  assert.equal(isProtocolVersionString("2025-11-25"), true);
+  assert.equal(isProtocolVersionString("2026-7-28"), false);
+  // Mcp-Name header values decode the Base64 sentinel form.
+  assert.equal(decodeMcpHeaderValue("get_weather"), "get_weather");
+  assert.equal(decodeMcpHeaderValue("=?base64?Z2V0X3dlYXRoZXI=?="), "get_weather");
+  assert.equal(decodeMcpHeaderValue("=?base64?SGVsbG8sIOS4lueVjA==?="), "Hello, 世界");
+  assert.equal(decodeMcpHeaderValue("=?base64?not valid base64!?="), null);
+  assert.equal(decodeMcpHeaderValue("=?base64?broken"), null);
 });
 
 test("POST /mcp initialize, notifications/initialized, ping and tools/list", async () => {
@@ -559,7 +593,7 @@ test("POST /mcp initialize, notifications/initialized, ping and tools/list", asy
     ["2025-06-18", "2025-06-18"],
     ["2025-03-26", "2025-03-26"],
     ["2024-11-05", "2025-11-25"], // HTTP+SSE era: not a Streamable HTTP revision
-    ["2026-07-28", "2025-11-25"], // per-request _meta protocol: not served
+    ["2026-07-28", "2025-11-25"], // modern revision: initialize is a legacy method
     ["1999-01-01", "2025-11-25"],
   ];
   for (const [version, expected] of negotiations) {
@@ -636,9 +670,9 @@ test("POST /mcp initialize, notifications/initialized, ping and tools/list", asy
 test("POST /mcp answers JSON-RPC protocol errors and validates MCP-Protocol-Version", async () => {
   const fetch = stubApp();
 
-  // An unsupported MCP-Protocol-Version header is a 400 in the uniform
-  // worker error envelope.
-  for (const version of ["2024-11-05", "2026-07-28", "garbage", ""]) {
+  // An unsupported legacy-shape MCP-Protocol-Version header is a 400 in the
+  // uniform worker error envelope.
+  for (const version of ["2024-11-05", "garbage", ""]) {
     const res = await mcpPost(fetch, jsonRpcRequest(1, "ping"), { "mcp-protocol-version": version });
     assert.equal(res.status, 400, JSON.stringify(version));
     expectCors(res);
@@ -713,6 +747,373 @@ test("POST /mcp answers JSON-RPC protocol errors and validates MCP-Protocol-Vers
   assert.equal(tooLarge.status, 413);
   expectCors(tooLarge);
   assert.equal((await errorOf(tooLarge)).code, "KALEIDL_PAYLOAD_TOO_LARGE");
+});
+
+// ---------------------------------------------------------------------------
+// The MCP 2026-07-28 modern era over Streamable HTTP (kaleidl/kaleidl-ts#161)
+// ---------------------------------------------------------------------------
+
+const MODERN_VERSION = "2026-07-28";
+
+function modernMeta(version: string = MODERN_VERSION): Record<string, unknown> {
+  return {
+    "io.modelcontextprotocol/protocolVersion": version,
+    "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+    "io.modelcontextprotocol/clientCapabilities": {},
+  };
+}
+
+function modernRpc(
+  id: number | string,
+  method: string,
+  params: Record<string, unknown> = {},
+  version: string = MODERN_VERSION,
+) {
+  return {
+    jsonrpc: "2.0",
+    id,
+    method,
+    params: { ...params, _meta: modernMeta(version) },
+  };
+}
+
+/** The headers a conforming 2026-07-28 client sends for `body`, with
+ * overrides; a null override omits the header. */
+function modernHeaders(
+  body: any,
+  overrides: Record<string, string | null> = {},
+): Record<string, string> {
+  const out: Record<string, string> = { "mcp-protocol-version": MODERN_VERSION };
+  if (typeof body?.method === "string") out["mcp-method"] = body.method;
+  const name = body?.params?.name ?? body?.params?.uri;
+  if (typeof name === "string") out["mcp-name"] = name;
+  for (const [key, value] of Object.entries(overrides)) {
+    if (value === null) delete out[key];
+    else out[key] = value;
+  }
+  return out;
+}
+
+function modernPost(
+  fetch: FetchHandler,
+  body: unknown,
+  overrides: Record<string, string | null> = {},
+): Promise<Response> {
+  return mcpPost(fetch, body, modernHeaders(body, overrides));
+}
+
+test("POST /mcp 2026-07-28 server/discover returns versions, capabilities, serverInfo and caching", async () => {
+  const fetch = stubApp();
+  const res = await modernPost(fetch, modernRpc(1, "server/discover"));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "application/json");
+  const response = await rpcBody(res);
+  assert.equal(response.jsonrpc, "2.0");
+  assert.equal(response.id, 1);
+  const result = response.result;
+  assert.equal(result.resultType, "complete");
+  assert.deepEqual(result.supportedVersions, [
+    "2026-07-28",
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+  ]);
+  assert.deepEqual(result.capabilities, { tools: { listChanged: false } });
+  assert.equal(typeof result.instructions, "string");
+  assert.ok(result.instructions.length > 0);
+  assert.deepEqual(result._meta, {
+    [META_SERVER_INFO]: { name: "kaleidl", version: packageJson.version },
+  });
+  assert.equal(result.ttlMs, MCP_DISCOVER_TTL_MS);
+  assert.equal(result.cacheScope, MCP_CACHE_SCOPE);
+  assert.equal(result.protocolVersion, undefined);
+
+  // Inbound session and stream-resumption headers are ignored, and no
+  // session id is minted or echoed.
+  const ignored = await modernPost(fetch, modernRpc(2, "server/discover"), {
+    "mcp-session-id": "client-supplied-session",
+    "last-event-id": "42",
+  });
+  assert.equal(ignored.status, 200);
+  assert.equal(ignored.headers.get("mcp-session-id"), null);
+  assert.deepEqual((await rpcBody(ignored)).result, result);
+});
+
+test("POST /mcp 2026-07-28 validates MCP-Protocol-Version, Mcp-Method and Mcp-Name headers", async () => {
+  const fetch = stubApp();
+  const discover = modernRpc(1, "server/discover");
+
+  // Missing MCP-Protocol-Version header: 400 HeaderMismatch (-32020).
+  const noVersion = await modernPost(fetch, discover, { "mcp-protocol-version": null });
+  assert.equal(noVersion.status, 400);
+  const noVersionBody = await rpcBody(noVersion);
+  assert.equal(noVersionBody.id, 1);
+  assert.equal(noVersionBody.error.code, -32020);
+  assert.match(noVersionBody.error.message, /^Header mismatch: missing required MCP-Protocol-Version/);
+
+  // Missing and mismatched Mcp-Method header.
+  const noMethod = await modernPost(fetch, discover, { "mcp-method": null });
+  assert.equal(noMethod.status, 400);
+  const noMethodBody = await rpcBody(noMethod);
+  assert.equal(noMethodBody.error.code, -32020);
+  assert.match(noMethodBody.error.message, /missing required Mcp-Method/);
+  const wrongMethod = await modernPost(fetch, discover, { "mcp-method": "tools/list" });
+  assert.equal(wrongMethod.status, 400);
+  const wrongMethodBody = await rpcBody(wrongMethod);
+  assert.equal(wrongMethodBody.error.code, -32020);
+  assert.equal(
+    wrongMethodBody.error.message,
+    'Header mismatch: Mcp-Method header value "tools/list" does not match body value "server/discover"',
+  );
+
+  // Missing and mismatched Mcp-Name on tools/call.
+  const call = modernRpc(2, "tools/call", {
+    name: "get_convention",
+    arguments: { id: "ietf-rfc" },
+  });
+  const noName = await modernPost(fetch, call, { "mcp-name": null });
+  assert.equal(noName.status, 400);
+  const noNameBody = await rpcBody(noName);
+  assert.equal(noNameBody.error.code, -32020);
+  assert.match(noNameBody.error.message, /missing required Mcp-Name/);
+  const wrongName = await modernPost(fetch, call, { "mcp-name": "get_flavor" });
+  assert.equal(wrongName.status, 400);
+  const wrongNameBody = await rpcBody(wrongName);
+  assert.equal(wrongNameBody.error.code, -32020);
+  assert.equal(
+    wrongNameBody.error.message,
+    'Header mismatch: Mcp-Name header value "get_flavor" does not match body value "get_convention"',
+  );
+  // The Mcp-Name requirement also applies to resources/read and prompts/get.
+  const readNoName = await modernPost(
+    fetch,
+    modernRpc(3, "resources/read", { uri: "file:///x" }),
+    { "mcp-name": null },
+  );
+  assert.equal(readNoName.status, 400);
+  assert.equal((await rpcBody(readNoName)).error.code, -32020);
+
+  // Mcp-Name in the Base64 sentinel form is decoded before comparing.
+  const encodedName = `=?base64?${Buffer.from("get_convention", "utf-8").toString("base64")}?=`;
+  const encoded = await modernPost(fetch, call, { "mcp-name": encodedName });
+  assert.equal(encoded.status, 200);
+  assert.equal((await rpcBody(encoded)).result.resultType, "complete");
+  // A malformed sentinel value is a header mismatch.
+  const badSentinel = await modernPost(fetch, call, { "mcp-name": "=?base64?broken" });
+  assert.equal(badSentinel.status, 400);
+  assert.equal((await rpcBody(badSentinel)).error.code, -32020);
+
+  // MCP-Protocol-Version header and body _meta protocolVersion must match.
+  const mismatch = await mcpPost(
+    fetch,
+    modernRpc(4, "server/discover", {}, "2027-01-01"),
+    { "mcp-protocol-version": MODERN_VERSION, "mcp-method": "server/discover" },
+  );
+  assert.equal(mismatch.status, 400);
+  const mismatchBody = await rpcBody(mismatch);
+  assert.equal(mismatchBody.id, 4);
+  assert.equal(mismatchBody.error.code, -32020);
+  assert.equal(
+    mismatchBody.error.message,
+    'Header mismatch: MCP-Protocol-Version header value "2026-07-28" does not match body value "2027-01-01"',
+  );
+});
+
+test("POST /mcp 2026-07-28 version negotiation and required _meta fields", async () => {
+  const fetch = stubApp();
+
+  // An unsupported modern revision: 400 UnsupportedProtocolVersionError
+  // (-32022) listing the versions the endpoint supports.
+  for (const version of ["2027-01-01", "1900-01-01"]) {
+    const res = await mcpPost(fetch, modernRpc(1, "server/discover", {}, version), {
+      "mcp-protocol-version": version,
+      "mcp-method": "server/discover",
+    });
+    assert.equal(res.status, 400, version);
+    const body = await rpcBody(res);
+    assert.equal(body.id, 1);
+    assert.equal(body.error.code, -32022);
+    assert.equal(body.error.message, "Unsupported protocol version");
+    assert.deepEqual(body.error.data, {
+      supported: [...MCP_HTTP_SUPPORTED_PROTOCOL_VERSIONS],
+      requested: version,
+    });
+  }
+
+  // A legacy revision named in both the header and _meta is not a modern
+  // per-request protocol version: UnsupportedProtocolVersionError (-32022).
+  const legacyMeta = await mcpPost(fetch, modernRpc(2, "ping", {}, "2025-06-18"), {
+    "mcp-protocol-version": "2025-06-18",
+    "mcp-method": "ping",
+  });
+  assert.equal(legacyMeta.status, 400);
+  const legacyMetaBody = await rpcBody(legacyMeta);
+  assert.equal(legacyMetaBody.error.code, -32022);
+  assert.equal(legacyMetaBody.error.data.requested, "2025-06-18");
+
+  // A non-date protocol version header on a modern body is a header mismatch.
+  const malformedHeader = await mcpPost(fetch, modernRpc(3, "ping"), {
+    "mcp-protocol-version": "garbage",
+    "mcp-method": "ping",
+  });
+  assert.equal(malformedHeader.status, 400);
+  assert.equal((await rpcBody(malformedHeader)).error.code, -32020);
+
+  // A body without _meta behind modern headers: missing required _meta
+  // field -> 400 invalid params (-32602).
+  const noMeta = await mcpPost(fetch, jsonRpcRequest(5, "ping"), {
+    "mcp-protocol-version": MODERN_VERSION,
+    "mcp-method": "ping",
+  });
+  assert.equal(noMeta.status, 400);
+  const noMetaBody = await rpcBody(noMeta);
+  assert.equal(noMetaBody.id, 5);
+  assert.equal(noMetaBody.error.code, -32602);
+  assert.match(noMetaBody.error.message, /io\.modelcontextprotocol\/protocolVersion/);
+
+  // Missing clientCapabilities is also -32602, 400.
+  const noCapabilities = await modernPost(fetch, {
+    jsonrpc: "2.0",
+    id: 6,
+    method: "ping",
+    params: { _meta: { "io.modelcontextprotocol/protocolVersion": MODERN_VERSION } },
+  });
+  assert.equal(noCapabilities.status, 400);
+  assert.equal((await rpcBody(noCapabilities)).error.code, -32602);
+});
+
+test("POST /mcp 2026-07-28 ping, tools/list, tools/call, unknown methods and notifications", async () => {
+  const fetch = stubApp();
+  const serverInfoMeta = {
+    [META_SERVER_INFO]: { name: "kaleidl", version: packageJson.version },
+  };
+
+  // ping: resultType + serverInfo _meta.
+  const ping = await modernPost(fetch, modernRpc(1, "ping"));
+  assert.equal(ping.status, 200);
+  assert.deepEqual(await rpcBody(ping), {
+    jsonrpc: "2.0",
+    id: 1,
+    result: { resultType: "complete", _meta: serverInfoMeta },
+  });
+
+  // tools/list: the twelve tools in a deterministic order, with ttlMs,
+  // cacheScope, resultType and _meta.
+  const listed = await modernPost(fetch, modernRpc(2, "tools/list"));
+  assert.equal(listed.status, 200);
+  const listBody = await rpcBody(listed);
+  assert.equal(listBody.result.resultType, "complete");
+  assert.deepEqual(listBody.result.tools, MCP_TOOLS);
+  assert.equal(listBody.result.ttlMs, MCP_TOOLS_LIST_TTL_MS);
+  assert.equal(listBody.result.cacheScope, MCP_CACHE_SCOPE);
+  assert.deepEqual(listBody.result._meta, serverInfoMeta);
+  assert.deepEqual(Object.keys(listBody.result).sort(), [
+    "_meta",
+    "cacheScope",
+    "resultType",
+    "tools",
+    "ttlMs",
+  ]);
+  for (let i = 0; i < 2; i += 1) {
+    const again = await modernPost(fetch, modernRpc(3 + i, "tools/list"));
+    assert.deepEqual(
+      (await rpcBody(again)).result.tools.map((tool: any) => tool.name),
+      MCP_TOOLS.map((tool) => tool.name),
+    );
+  }
+
+  // tools/call: the text payload is unchanged from the legacy era, wrapped
+  // with resultType and _meta; the legacy call keeps the legacy shape.
+  const call = modernRpc(5, "tools/call", {
+    name: "get_convention",
+    arguments: { id: "ietf-rfc" },
+  });
+  const called = await modernPost(fetch, call);
+  assert.equal(called.status, 200);
+  const callBody = await rpcBody(called);
+  assert.equal(callBody.result.resultType, "complete");
+  assert.deepEqual(callBody.result._meta, serverInfoMeta);
+  assert.equal(callBody.result.isError, undefined);
+  assert.equal(JSON.parse(callBody.result.content[0].text).id, "ietf-rfc");
+  const legacyCall = await mcpPost(
+    fetch,
+    jsonRpcRequest(6, "tools/call", {
+      name: "get_convention",
+      arguments: { id: "ietf-rfc" },
+    }),
+  );
+  assert.equal(legacyCall.status, 200);
+  const legacyBody = await rpcBody(legacyCall);
+  assert.deepEqual(Object.keys(legacyBody.result), ["content"]);
+  assert.equal(legacyBody.result.content[0].text, callBody.result.content[0].text);
+
+  // A tool execution failure is a successful result with isError: true.
+  const failed = await modernPost(
+    fetch,
+    modernRpc(7, "tools/call", { name: "get_convention", arguments: { id: "nope" } }),
+  );
+  assert.equal(failed.status, 200);
+  const failedBody = await rpcBody(failed);
+  assert.equal(failedBody.result.resultType, "complete");
+  assert.equal(failedBody.result.isError, true);
+  assert.match(failedBody.result.content[0].text, /^KALEIDL_UNKNOWN_CONVENTION: /);
+  assert.deepEqual(failedBody.result._meta, serverInfoMeta);
+
+  // Invalid params in the modern era: HTTP 400 with -32602.
+  const invalidParams = [
+    modernRpc(8, "tools/call", { name: "no_such_tool", arguments: {} }),
+    modernRpc(9, "tools/call", { arguments: {} }),
+    modernRpc(10, "tools/call", { name: "list_sequences", arguments: { extra: true } }),
+  ];
+  for (const message of invalidParams) {
+    const res = await modernPost(fetch, message);
+    assert.equal(res.status, 400, JSON.stringify(message));
+    assert.equal((await rpcBody(res)).error.code, -32602, JSON.stringify(message));
+  }
+
+  // Unimplemented methods in the modern era: HTTP 404 with -32601 — including
+  // the legacy initialize handshake.
+  const unknownMethods = [
+    modernRpc(11, "resources/list"),
+    modernRpc(12, "resources/read", { uri: "file:///x" }),
+    modernRpc(13, "prompts/list"),
+    modernRpc(14, "prompts/get", { name: "x" }),
+    modernRpc(15, "initialize", { protocolVersion: MODERN_VERSION }),
+  ];
+  for (const message of unknownMethods) {
+    const res = await modernPost(fetch, message);
+    assert.equal(res.status, 404, message.method);
+    const body = await rpcBody(res);
+    assert.equal(body.id, message.id, message.method);
+    assert.equal(body.error.code, -32601, message.method);
+    assert.match(body.error.message, /Method not found/, message.method);
+  }
+
+  // A modern header on a body with no modern _meta and no Mcp-Method
+  // header: 400 HeaderMismatch, not a legacy request.
+  const headerOnlyModern = await mcpPost(fetch, jsonRpcRequest(16, "ping"), {
+    "mcp-protocol-version": MODERN_VERSION,
+  });
+  assert.equal(headerOnlyModern.status, 400);
+  const headerOnlyBody = await rpcBody(headerOnlyModern);
+  assert.equal(headerOnlyBody.id, 16);
+  assert.equal(headerOnlyBody.error.code, -32020);
+  assert.match(headerOnlyBody.error.message, /missing required Mcp-Method/);
+
+  // A modern notification POST (no id) is accepted with 202 and no body.
+  const notification = await mcpPost(
+    fetch,
+    jsonRpcNotification("notifications/initialized"),
+    { "mcp-protocol-version": MODERN_VERSION },
+  );
+  assert.equal(notification.status, 202);
+  expectCors(notification);
+  assert.equal(await notification.text(), "");
+
+  // A non-object body behind a modern header: invalid request (-32600), 400.
+  const nonObject = await mcpPost(fetch, 42, { "mcp-protocol-version": MODERN_VERSION });
+  assert.equal(nonObject.status, 400);
+  assert.equal((await rpcBody(nonObject)).error.code, -32600);
 });
 
 // ---------------------------------------------------------------------------

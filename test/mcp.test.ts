@@ -13,6 +13,17 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { loadProfile, profileToLml } from "../src/index.js";
+import {
+  MCP_CACHE_SCOPE,
+  MCP_DISCOVER_TTL_MS,
+  MCP_TOOLS,
+  MCP_TOOLS_LIST_TTL_MS,
+  META_CLIENT_CAPABILITIES,
+  META_PROTOCOL_VERSION,
+  META_SERVER_INFO,
+  MODERN_PROTOCOL_VERSION,
+  UNSUPPORTED_PROTOCOL_VERSION,
+} from "../src/mcp-tools.js";
 
 const ROOT = path.resolve(import.meta.dirname ?? ".", "..");
 const CLI = path.join(ROOT, "src", "cli.ts");
@@ -902,3 +913,245 @@ test("the help text lists mcp and mcp rejects positional arguments", () => {
   assert.equal(extra.status, 2);
   assert.match(extra.stderr, /usage: kaleidl mcp/);
 });
+
+// ---------------------------------------------------------------------------
+// MCP 2026-07-28: dual-era stateless protocol (kaleidl/kaleidl-ts#161)
+// ---------------------------------------------------------------------------
+
+function modernMeta(version: unknown = MODERN_PROTOCOL_VERSION): Record<string, unknown> {
+  return {
+    [META_PROTOCOL_VERSION]: version,
+    "io.modelcontextprotocol/clientInfo": { name: "test", version: "1" },
+    [META_CLIENT_CAPABILITIES]: {},
+  };
+}
+
+function modernRequest(
+  id: number | string,
+  method: string,
+  params: Record<string, unknown> = {},
+  meta: Record<string, unknown> = modernMeta(),
+) {
+  return { jsonrpc: "2.0", id, method, params: { ...params, _meta: meta } };
+}
+
+const modernToolCall = (id: number | string, name: string, args?: unknown) =>
+  modernRequest(id, "tools/call", { name, ...(args === undefined ? {} : { arguments: args }) });
+
+const ALL_VERSIONS = ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
+
+test("2026-07-28 server/discover returns versions, capabilities, serverInfo and caching hints", async (t) => {
+  const client = startMcp(t);
+  const pkg = readJson(path.join(ROOT, "package.json")) as { version: string };
+  const serverInfo = { name: "kaleidl", version: pkg.version };
+
+  const discovered = await client.call(modernRequest(1, "server/discover"));
+  assert.equal(discovered.jsonrpc, "2.0");
+  assert.equal(discovered.id, 1);
+  const result = discovered.result;
+  assert.equal(result.resultType, "complete");
+  assert.deepEqual(result.supportedVersions, ALL_VERSIONS);
+  assert.deepEqual(result.capabilities, { tools: {} });
+  assert.equal(typeof result.instructions, "string");
+  assert.ok(result.instructions.length > 0);
+  assert.deepEqual(result._meta, { [META_SERVER_INFO]: serverInfo });
+  assert.equal(result.ttlMs, MCP_DISCOVER_TTL_MS);
+  assert.equal(result.cacheScope, MCP_CACHE_SCOPE);
+  assert.deepEqual(Object.keys(result).sort(), [
+    "_meta",
+    "cacheScope",
+    "capabilities",
+    "instructions",
+    "resultType",
+    "supportedVersions",
+    "ttlMs",
+  ]);
+
+  // An unsupported or unknown requested version is UnsupportedProtocolVersionError
+  // (-32022) listing the versions the server does support.
+  for (const version of ["1900-01-01", "2027-01-01", "2025-06-18"]) {
+    const unsupported = await client.call(
+      modernRequest(2, "server/discover", {}, modernMeta(version)),
+    );
+    assert.equal(unsupported.id, 2);
+    assert.equal(unsupported.error.code, UNSUPPORTED_PROTOCOL_VERSION, version);
+    assert.equal(unsupported.error.code, -32022, version);
+    assert.equal(unsupported.error.message, "Unsupported protocol version", version);
+    assert.deepEqual(
+      unsupported.error.data,
+      { supported: ALL_VERSIONS, requested: version },
+      version,
+    );
+  }
+
+  // Missing or malformed required _meta fields are invalid params (-32602).
+  const withoutCapabilities = await client.call(
+    modernRequest(3, "ping", {}, { [META_PROTOCOL_VERSION]: MODERN_PROTOCOL_VERSION }),
+  );
+  assert.equal(withoutCapabilities.error.code, -32602);
+  assert.match(withoutCapabilities.error.message, /io\.modelcontextprotocol\/clientCapabilities/);
+  const withoutVersion = await client.call(
+    modernRequest(4, "ping", {}, { [META_CLIENT_CAPABILITIES]: {} }),
+  );
+  assert.equal(withoutVersion.error.code, -32602);
+  assert.match(withoutVersion.error.message, /io\.modelcontextprotocol\/protocolVersion/);
+  const nonStringVersion = await client.call(
+    modernRequest(5, "ping", {}, modernMeta(20260728)),
+  );
+  assert.equal(nonStringVersion.error.code, -32602);
+  const nonObjectCapabilities = await client.call(
+    modernRequest(6, "ping", {}, {
+      [META_PROTOCOL_VERSION]: MODERN_PROTOCOL_VERSION,
+      [META_CLIENT_CAPABILITIES]: "none",
+    }),
+  );
+  assert.equal(nonObjectCapabilities.error.code, -32602);
+
+  // A message with no per-request _meta is served under legacy semantics on
+  // the same process: the era is a property of each request.
+  const legacyPing = await client.call(request(7, "ping"));
+  assert.deepEqual(legacyPing, { jsonrpc: "2.0", id: 7, result: {} });
+
+  assert.equal(client.unread(), 0);
+  assert.equal(await client.close(), 0);
+  assert.equal(client.stderrText(), "");
+});
+
+test("2026-07-28 ping, tools/list and tools/call carry resultType and serverInfo", async (t) => {
+  const client = startMcp(t);
+  const pkg = readJson(path.join(ROOT, "package.json")) as { version: string };
+  const serverInfo = { name: "kaleidl", version: pkg.version };
+
+  // ping: resultType "complete" and the serverInfo _meta, nothing else.
+  const ping = await client.call(modernRequest(1, "ping"));
+  assert.deepEqual(ping, {
+    jsonrpc: "2.0",
+    id: 1,
+    result: { resultType: "complete", _meta: { [META_SERVER_INFO]: serverInfo } },
+  });
+
+  // tools/list: the twelve tools in a deterministic order, with ttlMs and
+  // cacheScope; the legacy tools/list stays exactly { tools }.
+  const listed = await client.call(modernRequest(2, "tools/list"));
+  assert.equal(listed.result.resultType, "complete");
+  assert.deepEqual(listed.result.tools, MCP_TOOLS);
+  assert.equal(listed.result.tools.length, 12);
+  assert.equal(listed.result.ttlMs, MCP_TOOLS_LIST_TTL_MS);
+  assert.equal(listed.result.cacheScope, MCP_CACHE_SCOPE);
+  assert.deepEqual(listed.result._meta, { [META_SERVER_INFO]: serverInfo });
+  assert.deepEqual(Object.keys(listed.result).sort(), [
+    "_meta",
+    "cacheScope",
+    "resultType",
+    "tools",
+    "ttlMs",
+  ]);
+  const listedAgain = await client.call(modernRequest(3, "tools/list"));
+  assert.deepEqual(listedAgain.result, listed.result);
+  assert.deepEqual(
+    listedAgain.result.tools.map((tool: any) => tool.name),
+    MCP_TOOLS.map((tool) => tool.name),
+  );
+
+  const legacyListed = await client.call(request(4, "tools/list"));
+  assert.deepEqual(Object.keys(legacyListed.result), ["tools"]);
+  assert.deepEqual(legacyListed.result, { tools: MCP_TOOLS });
+
+  // tools/call: same text payload as the legacy era, wrapped with
+  // resultType and serverInfo; the legacy result has neither.
+  const convention = await client.call(
+    modernToolCall(5, "get_convention", { id: "ietf-rfc" }),
+  );
+  assert.equal(convention.result.resultType, "complete");
+  assert.deepEqual(convention.result._meta, { [META_SERVER_INFO]: serverInfo });
+  assert.equal(convention.result.isError, undefined);
+  assert.equal(convention.result.content.length, 1);
+  assert.equal(convention.result.content[0].type, "text");
+  assert.equal(JSON.parse(convention.result.content[0].text).id, "ietf-rfc");
+  const legacyConvention = await client.call(toolCall(6, "get_convention", { id: "ietf-rfc" }));
+  assert.deepEqual(Object.keys(legacyConvention.result), ["content"]);
+  assert.equal(
+    legacyConvention.result.content[0].text,
+    convention.result.content[0].text,
+  );
+
+  // A labeling tool works unchanged in the modern era.
+  const labelled = await client.call(
+    modernToolCall(7, "label_document", {
+      profile: readText(PROFILE_LML),
+      document: readText(GOLDEN_TREE),
+    }),
+  );
+  assert.deepEqual(payload(labelled), readJson(GOLDEN_LABELS));
+  assert.equal(labelled.result.resultType, "complete");
+
+  // A tool execution failure stays a successful result (isError: true) with
+  // resultType and _meta.
+  const failed = await client.call(
+    modernToolCall(8, "get_convention", { id: "nope" }),
+  );
+  assert.equal(failed.result.resultType, "complete");
+  assert.equal(failed.result.isError, true);
+  assert.match(failed.result.content[0].text, /^KALEIDL_UNKNOWN_CONVENTION: /);
+  assert.deepEqual(failed.result._meta, { [META_SERVER_INFO]: serverInfo });
+
+  // Argument errors are JSON-RPC invalid params (-32602) in the modern era too.
+  const unknownTool = await client.call(
+    modernRequest(9, "tools/call", { name: "no_such_tool", arguments: {} }),
+  );
+  assert.equal(unknownTool.error.code, -32602);
+  const missingName = await client.call(
+    modernRequest(10, "tools/call", { arguments: {} }),
+  );
+  assert.equal(missingName.error.code, -32602);
+  const extraArgument = await client.call(
+    modernRequest(11, "tools/call", { name: "list_sequences", arguments: { extra: true } }),
+  );
+  assert.equal(extraArgument.error.code, -32602);
+
+  // Methods outside the 2026 surface are unknown in the modern era —
+  // including the legacy initialize handshake.
+  const resourcesList = await client.call(modernRequest(12, "resources/list"));
+  assert.equal(resourcesList.error.code, -32601);
+  assert.match(resourcesList.error.message, /Method not found/);
+  const initializeModern = await client.call(
+    modernRequest(13, "initialize", { protocolVersion: MODERN_PROTOCOL_VERSION }),
+  );
+  assert.equal(initializeModern.error.code, -32601);
+
+  assert.equal(client.unread(), 0);
+  assert.equal(await client.close(), 0);
+  assert.equal(client.stderrText(), "");
+});
+
+test("dual-era: legacy initialize keeps working and negotiates 2025-11-25", async (t) => {
+  const client = startMcp(t);
+
+  const init = await client.call(
+    request(1, "initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: {},
+      clientInfo: { name: "test", version: "1" },
+    }),
+  );
+  assert.equal(init.result.protocolVersion, "2025-11-25");
+  assert.deepEqual(init.result.capabilities, { tools: {} });
+  assert.equal(init.result.resultType, undefined);
+  assert.equal(init.result._meta, undefined);
+
+  // Legacy ping, tools/list and tools/call keep their exact legacy shapes.
+  const ping = await client.call(request(2, "ping"));
+  assert.deepEqual(ping, { jsonrpc: "2.0", id: 2, result: {} });
+  const listed = await client.call(request(3, "tools/list"));
+  assert.deepEqual(Object.keys(listed.result), ["tools"]);
+  const called = await client.call(toolCall(4, "list_sequences", {}));
+  assert.deepEqual(Object.keys(called.result), ["content"]);
+
+  // The same process serves a 2026-era request without any initialize.
+  const discovered = await client.call(modernRequest(5, "server/discover"));
+  assert.equal(discovered.result.resultType, "complete");
+  assert.deepEqual(discovered.result.supportedVersions, ALL_VERSIONS);
+
+  assert.equal(await client.close(), 0);
+});
+

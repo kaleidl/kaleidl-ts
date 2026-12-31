@@ -34,7 +34,9 @@ twelve tools over MCP Streamable HTTP at `POST /mcp`.
 > account (`cd worker && npx wrangler deploy` — see
 > [`worker/README.md`](../worker/README.md)).
 
-The endpoint is a **stateless** Streamable HTTP MCP server:
+The endpoint is a **dual-era, stateless** Streamable HTTP MCP server:
+it serves both the modern `2026-07-28` revision and the legacy
+initialize-based Streamable HTTP revisions.
 
 - **Transport**: MCP Streamable HTTP (JSON-RPC 2.0). Every JSON-RPC
   request or notification is its own `POST /mcp`. A request is answered
@@ -43,38 +45,49 @@ The endpoint is a **stateless** Streamable HTTP MCP server:
   or any message without an `id`) is answered `202 Accepted` with an
   empty body. The `Accept` header may list `application/json` and
   `text/event-stream`; the endpoint always answers JSON.
-- **Protocol versions**: `2025-11-25`, `2025-06-18` and `2025-03-26` —
-  the MCP revisions that define the Streamable HTTP transport.
-  `initialize` echoes the requested revision when it is one of these,
-  and answers `2025-11-25` (the newest) otherwise. The earlier
-  `2024-11-05` revision uses the deprecated HTTP+SSE transport, and the
-  `2026-07-28` revision replaces the initialize handshake with
-  per-request `_meta`, `server/discover` and `resultType` — a different
-  protocol model — so neither is served over this endpoint.
-- **`MCP-Protocol-Version` header**: validated when present. An
-  unsupported value (including `2024-11-05` and `2026-07-28`) answers
+- **Protocol versions**: dual-era. Legacy revisions `2025-11-25`,
+  `2025-06-18` and `2025-03-26` are negotiated by `initialize`, which
+  echoes the requested revision when it is one of these and answers
+  `2025-11-25` (the newest legacy revision) otherwise. The modern
+  revision `2026-07-28` is served statelessly from per-request `_meta`
+  ([2026-07-28 over Streamable HTTP](#2026-07-28-over-streamable-http)):
+  `server/discover`, `resultType`, `Mcp-Method`/`Mcp-Name` headers and
+  `ttlMs`/`cacheScope` caching. The earlier `2024-11-05` revision uses
+  the deprecated HTTP+SSE transport and is not served.
+- **`MCP-Protocol-Version` header**: on a legacy request, validated when
+  present — an unsupported value (including `2024-11-05`) answers
   `400 Bad Request` with the Worker's error envelope
   (`KALEIDL_INVALID_REQUEST`); an absent header is treated as
-  `2025-03-26`, the spec's compatibility default.
+  `2025-03-26`, the spec's compatibility default. On a `2026-07-28`
+  request the header is required and must match the body's
+  `_meta["io.modelcontextprotocol/protocolVersion"]` (missing or
+  mismatched → `400` with JSON-RPC `HeaderMismatch` `-32020`).
 - **No sessions, no server-initiated stream**: no `Mcp-Session-Id` is
-  minted (a client-sent one is ignored), and `GET /mcp` and
-  `DELETE /mcp` answer `405` with `Allow: POST`.
+  minted (a client-sent one, and `Last-Event-ID`, are ignored), and
+  `GET /mcp` and `DELETE /mcp` answer `405` with `Allow: POST`.
 - **Same tools, same semantics as stdio**: `initialize`, `ping`,
-  `tools/list` and `tools/call` handle the exact twelve tools of
-  `kaleidl mcp` (`src/mcp-tools.ts` is shared by both servers). LML
-  profiles are loaded in the Worker's wasm core (the same
+  `tools/list`, `tools/call` (the legacy era) and `server/discover`,
+  `ping`, `tools/list`, `tools/call` (the modern era) handle the exact
+  twelve tools of `kaleidl mcp` (`src/mcp-tools.ts` is shared by both
+  servers). LML profiles are loaded in the Worker's wasm core (the same
   `compile_profile` parse behind `POST /label`); the shared handlers
-  label the tree with the package's pure engine. JSON-RPC parse errors (`-32700`) and invalid
-  requests (`-32600`) answer HTTP `400` with a JSON-RPC error body;
-  method-not-found (`-32601`), invalid params (`-32602`) and internal
-  errors (`-32603`) answer HTTP `200` with a JSON-RPC error response;
-  tool failures are `isError: true` tool results, exactly as over stdio.
+  label the tree with the package's pure engine. Legacy: JSON-RPC parse
+  errors (`-32700`) and invalid requests (`-32600`) answer HTTP `400`
+  with a JSON-RPC error body; method-not-found (`-32601`), invalid
+  params (`-32602`) and internal errors (`-32603`) answer HTTP `200`
+  with a JSON-RPC error response; tool failures are `isError: true`
+  tool results, exactly as over stdio. Modern (`2026-07-28`): unknown
+  methods answer HTTP `404` with `-32601`; missing or mismatched
+  headers answer `400` with `-32020`; an unsupported version answers
+  `400` with `-32022`; a request missing a required `_meta` field
+  answers `400` with `-32602`.
 - **Same body cap and CORS as the REST routes**: 1 MiB request bodies
   (`413` `KALEIDL_PAYLOAD_TOO_LARGE`), permissive CORS headers on every
   response (`Access-Control-Allow-Headers: content-type,
-  mcp-protocol-version`), and `OPTIONS` preflights answer `204`. The
-  endpoint is public and credential-free, so every `Origin` is accepted
-  (no origin is rejected with 403 — wildcard CORS is intentional).
+  mcp-protocol-version, mcp-method, mcp-name`), and `OPTIONS` preflights
+  answer `204`. The endpoint is public and credential-free, so every
+  `Origin` is accepted (no origin is rejected with 403 — wildcard CORS
+  is intentional).
 
 A remote MCP client takes the endpoint URL directly. For a local
 `npx wrangler dev` Worker, with Claude Code:
@@ -124,6 +137,34 @@ jq -n --rawfile profile vectors/profiles/iso_iec_label_style.lml \
     -H 'content-type: application/json' \
     --data-binary @-
 # {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"scope\":{\"assignment\":\"1\",\"reference\":\"Clause 1\"},...}"}]}}
+```
+
+### curl: 2026-07-28 over Streamable HTTP
+
+A `2026-07-28` client sends its protocol version and client metadata in
+each request's `_meta` and mirrors them in the `MCP-Protocol-Version`,
+`Mcp-Method` and `Mcp-Name` headers. `server/discover` answers the
+server's versions, capabilities, identity and caching hints:
+
+```sh
+curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: server/discover' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"curl","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
+# {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25","2025-06-18","2025-03-26"],"capabilities":{"tools":{"listChanged":false}},"instructions":"...","ttlMs":3600000,"cacheScope":"public","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
+```
+
+`tools/call` also carries `Mcp-Name` (the tool name):
+
+```sh
+curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: tools/call' \
+  -H 'Mcp-Name: get_convention' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_convention","arguments":{"id":"ietf-rfc"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+# {"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"id\":\"ietf-rfc\",...}"}],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
 ```
 
 ## Client configuration
@@ -182,6 +223,19 @@ printf '%s\n' \
 
 ## Protocol notes
 
+`kaleidl mcp` is **dual-era**: it speaks both the legacy
+initialize-based revisions and the modern `2026-07-28` revision, and
+selects the era per request (see [MCP 2026-07-28](#mcp-2026-07-28-dual-era)).
+The legacy shapes below are unchanged for existing clients.
+
+| Revision | Era | Selected by | `kaleidl mcp` (stdio) | hosted `POST /mcp` |
+| --- | --- | --- | --- | --- |
+| `2026-07-28` | modern | per-request `_meta` (probe `server/discover`) | yes | yes |
+| `2025-11-25` | legacy | `initialize` | yes | yes |
+| `2025-06-18` | legacy | `initialize` | yes (fallback) | yes |
+| `2025-03-26` | legacy | `initialize` | yes | yes (assumed when the header is absent) |
+| `2024-11-05` | legacy | `initialize` | yes | no (HTTP+SSE transport not served) |
+
 - **Transport**: newline-delimited JSON-RPC 2.0 over stdio. One message
   per line; a message split across reads is reassembled; blank lines are
   ignored. JSON-RPC batch arrays are not supported (MCP does not use
@@ -189,8 +243,8 @@ printf '%s\n' \
 - **Notifications** (messages without an `id`, including
   `notifications/initialized`) are never answered.
 - **`initialize`**: echoes the client's `protocolVersion` when it is one
-  the server speaks — `2025-06-18`, `2025-03-26` or `2024-11-05` — and
-  answers `2025-06-18` otherwise. The result carries
+  the server speaks — `2025-11-25`, `2025-06-18`, `2025-03-26` or
+  `2024-11-05` — and answers `2025-06-18` otherwise. The result carries
   `capabilities: { tools: {} }`, `serverInfo: { name: "kaleidl",
   version }` (the package version) and a short `instructions` string.
 - **`ping`** answers `{}`.
@@ -200,16 +254,112 @@ printf '%s\n' \
   side-effect free.
 - **`tools/call`** takes `{ "name": string, "arguments": object }`.
 
+### MCP 2026-07-28 (dual era)
+
+The `2026-07-28` revision makes MCP stateless: there is no `initialize`
+handshake and no session. A request declares its protocol version,
+client capabilities and optional client info in `params._meta`; the
+server accepts or rejects each request independently and answers with
+`resultType: "complete"`.
+
+- **Era selection**: a message whose `params._meta` carries any reserved
+  `io.modelcontextprotocol/*` key is served under the modern semantics.
+  An `initialize` request — or any message without modern `_meta`, as
+  legacy clients send after `initialize` — keeps the legacy semantics
+  and response shape on the same process. Both eras can be used
+  concurrently on one `kaleidl mcp` process.
+- **Per-request `_meta`**:
+
+  | Key | Required | Meaning |
+  | --- | --- | --- |
+  | `io.modelcontextprotocol/protocolVersion` | yes | `"2026-07-28"` |
+  | `io.modelcontextprotocol/clientCapabilities` | yes | client capabilities object (may be `{}`) |
+  | `io.modelcontextprotocol/clientInfo` | no | `{ name, version }` |
+
+  A modern request missing a required `_meta` field is invalid params
+  (`-32602`). An unsupported version — including a legacy revision
+  named in `_meta` — is `UnsupportedProtocolVersionError` (`-32022`):
+  `data.supported` lists every revision the server speaks (modern first)
+  and `data.requested` the rejected one:
+
+  ```json
+  {
+    "jsonrpc": "2.0",
+    "id": 1,
+    "error": {
+      "code": -32022,
+      "message": "Unsupported protocol version",
+      "data": {
+        "supported": ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"],
+        "requested": "1900-01-01"
+      }
+    }
+  }
+  ```
+
+- **`server/discover`** (mandatory in `2026-07-28`) returns the
+  supported versions, capabilities, `instructions`,
+  `_meta["io.modelcontextprotocol/serverInfo"]` and the caching hints
+  `ttlMs` (`3600000`) and `cacheScope` (`"public"`). On stdio,
+  `supportedVersions` is `["2026-07-28", "2025-11-25", "2025-06-18",
+  "2025-03-26", "2024-11-05"]`; the hosted endpoint (which does not
+  serve the 2024-11-05 HTTP+SSE transport) omits `2024-11-05`. It is
+  also the stdio backward-compatibility probe: a dual-era client sends
+  `server/discover` with modern `_meta` and gets a `DiscoverResult`.
+- **`resultType` and `_meta`**: every 2026-era result carries
+  `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`
+  = `{ "name": "kaleidl", "version": <package version> }`. The cacheable
+  list results (`server/discover`, `tools/list`) also carry `ttlMs` and
+  `cacheScope`; `tools/list` is returned in a deterministic order (the
+  fixed registry order). `tools/call` keeps the same text `content`
+  items (and `isError: true` on tool failures) as the legacy era,
+  wrapped with `resultType` and `_meta`:
+
+  ```json
+  {
+    "jsonrpc": "2.0",
+    "id": 2,
+    "result": {
+      "resultType": "complete",
+      "content": [{ "type": "text", "text": "{\"valid\":true,\"instances\":5,\"errors\":[]}" }],
+      "_meta": {
+        "io.modelcontextprotocol/serverInfo": { "name": "kaleidl", "version": "0.1.31" }
+      }
+    }
+  }
+  ```
+
+- **Modern methods**: `server/discover`, `ping`, `tools/list` and
+  `tools/call`. `ping` answers `{ "resultType": "complete", "_meta":
+  { … } }`. Any other method — including `initialize` — is unknown
+  (`-32601`); over Streamable HTTP that is HTTP `404`.
+- **Streamable HTTP headers** (hosted endpoint): a modern `POST /mcp`
+  must carry `MCP-Protocol-Version` (matching `_meta`),
+  `Mcp-Method` (matching the body `method`) and, for `tools/call`,
+  `resources/read` and `prompts/get`, `Mcp-Name` (matching
+  `params.name`, or `params.uri` for `resources/read`; a non-header-safe
+  value is sent in the `=?base64?…?=` sentinel form and decoded before
+  comparing). A missing, malformed or mismatched header is HTTP `400`
+  with JSON-RPC `HeaderMismatch` (`-32020`). An unsupported version is
+  HTTP `400` with `-32022`; a missing required `_meta` field is HTTP
+  `400` with `-32602`; an unknown method is HTTP `404` with `-32601`.
+
 ### Errors
 
 Protocol failures are JSON-RPC error responses:
 
 | Code | Meaning |
 | --- | --- |
-| `-32700` | Parse error — the line is not JSON (response `id` is `null`) |
-| `-32600` | Invalid request — not a single JSON-RPC 2.0 request object |
-| `-32601` | Method not found — an unknown method |
-| `-32602` | Invalid params — an unknown tool, an undeclared argument, a missing required argument or a wrong argument type |
+| `-32700` | Parse error — the line is not JSON (response `id` is `null`); HTTP `400` |
+| `-32600` | Invalid request — not a single JSON-RPC 2.0 request object; HTTP `400` |
+| `-32601` | Method not found — an unknown method; HTTP `200` on legacy revisions, `404` on `2026-07-28` |
+| `-32602` | Invalid params — an unknown tool, an undeclared argument, a missing required argument or a wrong argument type; also a 2026-era request missing a required `_meta` field; HTTP `200` on legacy revisions, `400` on `2026-07-28` |
+| `-32020` | `HeaderMismatch` (`2026-07-28` over Streamable HTTP) — `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name` missing, malformed or not matching the request body; HTTP `400` |
+| `-32022` | `UnsupportedProtocolVersion` (`2026-07-28`) — the requested protocol version is not one the server speaks; `data.supported` lists the supported versions; HTTP `400` on `POST /mcp` |
+
+`-32021` `MissingRequiredClientCapability` is defined by `2026-07-28`
+for servers that need a client capability; Kaleidl's tools need none, so
+it is never emitted.
 
 A tool that fails while running — a profile that does not load, a
 document that does not label, an element with no label, an unknown

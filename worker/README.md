@@ -78,23 +78,39 @@ the exact same twelve read-only tools as the stdio server (`kaleidl mcp`,
 `src/mcp-tools.ts`). See [`docs/mcp.md`](../docs/mcp.md) for the tools
 and their arguments.
 
-- **Requests**: `initialize` (negotiates a protocol revision; returns
+- **Requests**: legacy era (`initialize`, `ping`, `tools/list`,
+  `tools/call`) — `initialize` negotiates a protocol revision and returns
   `protocolVersion`, `capabilities: { tools: { listChanged: false } }`,
-  `serverInfo: { name: "kaleidl", version }` and `instructions`),
-  `ping` (`{}`), `tools/list` (the twelve `MCP_TOOLS` definitions) and
-  `tools/call` (the tool result; a tool failure is `isError: true` with a
-  `CODE: message` text item).
+  `serverInfo: { name: "kaleidl", version }` and `instructions`; `ping`
+  answers `{}`; `tools/list` returns the twelve `MCP_TOOLS` definitions;
+  `tools/call` returns the tool result (a tool failure is `isError: true`
+  with a `CODE: message` text item). Modern `2026-07-28` era
+  (`server/discover`, `ping`, `tools/list`, `tools/call`) — each request
+  carries per-request `_meta` and answers results with
+  `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`;
+  `server/discover` and `tools/list` add `ttlMs` and `cacheScope`.
 - **Notifications**: `notifications/initialized` — and any message
   without an `id` — is accepted with `202 Accepted` and an empty body.
-- **Protocol versions**: `2025-11-25`, `2025-06-18` and `2025-03-26`
-  (the Streamable HTTP revisions). `initialize` echoes a supported
-  requested revision and answers `2025-11-25` for an unknown one. The
-  `2024-11-05` HTTP+SSE transport and the `2026-07-28` per-request
-  `_meta` / `server/discover` protocol model are not served.
-- **`MCP-Protocol-Version` header**: validated when present; an
+- **Protocol versions**: dual-era. Legacy `2025-11-25`, `2025-06-18` and
+  `2025-03-26` (the Streamable HTTP revisions): `initialize` echoes a
+  supported requested revision and answers `2025-11-25` for an unknown
+  one. Modern `2026-07-28`: per-request `_meta`
+  (`io.modelcontextprotocol/protocolVersion` + `clientCapabilities`),
+  `server/discover`, `resultType` and caching hints. `2024-11-05`'s
+  HTTP+SSE transport is not served.
+- **Modern headers**: `MCP-Protocol-Version` (required, matching
+  `_meta`), `Mcp-Method` (matching the body `method`) and `Mcp-Name`
+  (for `tools/call`, `resources/read`, `prompts/get`, matching
+  `params.name` / `params.uri`, Base64 sentinel decoded). Missing or
+  mismatched → `400` JSON-RPC `HeaderMismatch` (`-32020`); unsupported
+  version → `400` `UnsupportedProtocolVersion` (`-32022`); missing
+  required `_meta` field → `400` `-32602`; unknown method → `404`
+  `-32601`.
+- **Legacy `MCP-Protocol-Version` header**: validated when present; an
   unsupported value is a `400` `KALEIDL_INVALID_REQUEST` envelope.
   Absent, the request is treated as `2025-03-26` (the spec default).
-  An `MCP-Session-Id` sent by a client is ignored: no session is minted.
+  An `MCP-Session-Id` and `Last-Event-ID` sent by a client are ignored:
+  no session is minted and streams are not resumable.
 - **Responses**: `Content-Type: application/json` (no SSE stream).
   JSON-RPC parse errors (`-32700`) and invalid requests (`-32600`)
   answer HTTP `400` with a JSON-RPC error body; method-not-found
@@ -115,7 +131,7 @@ Every response — errors and preflights included — carries:
 
 ```
 Access-Control-Allow-Origin: *
-Access-Control-Allow-Headers: content-type, mcp-protocol-version
+Access-Control-Allow-Headers: content-type, mcp-protocol-version, mcp-method, mcp-name
 Access-Control-Allow-Methods: GET, POST, OPTIONS
 ```
 
@@ -140,10 +156,13 @@ Failures use the uniform JSON envelope:
 | 405 | `KALEIDL_METHOD_NOT_ALLOWED` | known route, wrong method (`Allow` header names the methods) |
 | 500 | `KALEIDL_ERROR` | unexpected failure |
 
-`POST /mcp` answers its JSON-RPC protocol errors in JSON-RPC error
-responses (`-32700` / `-32600` with HTTP 400; `-32601` / `-32602` /
-`-32603` with HTTP 200) rather than the envelope; its request-level
-failures (unsupported `MCP-Protocol-Version`, body over 1 MiB) use the
+`POST /mcp` answers its legacy JSON-RPC protocol errors in JSON-RPC
+error responses (`-32700` / `-32600` with HTTP 400; `-32601` / `-32602` /
+`-32603` with HTTP 200), and its `2026-07-28` errors with HTTP 400
+(`-32020` HeaderMismatch, `-32022` UnsupportedProtocolVersion, `-32602`
+missing required `_meta` field, `-32600`/`-32700`) or HTTP 404 (`-32601`
+unknown method), rather than the envelope; its request-level failures
+(unsupported legacy `MCP-Protocol-Version`, body over 1 MiB) use the
 envelope above.
 
 `POST /validate` reports an invalid profile as `200` with
