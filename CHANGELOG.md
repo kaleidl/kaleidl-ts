@@ -1,3 +1,45 @@
+## [0.1.32] - 2027-01-01
+
+### Added
+
+- MCP 2026-07-28 dual-era protocol (kaleidl/kaleidl-ts#161): the shared
+  registry (`src/mcp-tools.ts`), the stdio server (`kaleidl mcp`) and the
+  hosted Worker (`POST /mcp`) serve the stateless 2026-07-28 revision
+  alongside the legacy initialize-based revisions. Modern requests carry
+  their protocol version and client information in `_meta`, the server
+  implements `server/discover`, every modern result carries
+  `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`,
+  list results carry `ttlMs`/`cacheScope`, unsupported versions answer
+  `UnsupportedProtocolVersionError` (-32022), Streamable HTTP validates
+  `Mcp-Protocol-Version`, `Mcp-Method` and `Mcp-Name` (400 `HeaderMismatch`
+  -32020 on a mismatch, 404 for an unknown modern method, 405 on
+  GET/DELETE), and stdio also negotiates 2025-11-25.
+
+- MCP structured tool output, resources and prompts
+  (kaleidl/kaleidl-ts#162): every tool declares a `title`, a JSON Schema
+  2020-12 `outputSchema` and `readOnlyHint`/`idempotentHint`/`openWorldHint`
+  annotations, and `tools/call` returns `structuredContent` equal to the
+  JSON text item (errors keep `isError` + text). The server gains
+  `resources/list`, `resources/templates/list` and `resources/read` for
+  `kaleidl://sequences`, `kaleidl://conventions[/{id}]` and
+  `kaleidl://flavors[/{id}]`, and `prompts/list` / `prompts/get` with the
+  `label-document`, `validate-profile` and `choose-profile` prompts.
+
+- Agent distribution conformance (kaleidl/kaleidl-ts#163): `SKILL.md`
+  gains `metadata.author` and `metadata.version`, `server.json` ships in
+  the npm tarball (`files`), and new tests plus an `agent-distribution` CI
+  job validate the skill with the Agent Skills reference validator
+  (`skills-ref`) and `server.json` against the pinned MCP Registry schema.
+
+### Changed
+
+- The conformance core pin `WASM_CORE_REF` (CI and release workflows, kept
+  equal) moves to kaleidl-rs `f946b959` (0.1.32); `TESTSUITE_REF` moves to
+  kaleidl-testsuite v0.1.15 (vector content unchanged from v0.1.14).
+- `docs/mcp.md`, `docs/agents.md`, `worker/openapi.json`, `worker/README.md`,
+  `README.md`, `AGENTS.md` and the README/pre-commit examples document the
+  new MCP surface and version.
+
 ## [0.1.31] - 2026-12-31
 
 ### Added
