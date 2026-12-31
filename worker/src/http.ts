@@ -13,7 +13,8 @@ export const MAX_BODY_BYTES = 1024 * 1024;
 /** Sent on every response, including errors and preflights. */
 export const CORS_HEADERS: Record<string, string> = {
   "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "content-type, mcp-protocol-version",
+  "Access-Control-Allow-Headers":
+    "content-type, mcp-protocol-version, mcp-method, mcp-name",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 

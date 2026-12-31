@@ -58,7 +58,10 @@ stdio — newline-delimited JSON-RPC 2.0, no SDK and no extra dependencies. It
 advertises twelve tools: `validate_profile`, `lint_profile`, `label_document`,
 `format_lml`, `list_sequences`, `explain_label`, `lint_document`,
 `label_report`, `list_conventions`, `get_convention`, `list_flavors` and
-`get_flavor`.
+`get_flavor`. It is dual-era: the modern `2026-07-28` revision
+(`server/discover`, per-request `_meta`, `resultType`, `ttlMs`/`cacheScope`)
+is served alongside the legacy initialize-based revisions (`2025-11-25` and
+earlier).
 
 Register it with Claude Code:
 
@@ -75,7 +78,9 @@ configuration and per-tool request/response examples are in
 
 The Cloudflare Worker in `worker/` (serving `https://api.kaleidl.org`) exposes
 a hosted Streamable HTTP `/mcp` route as its remote MCP endpoint; the route and
-its request/response examples are documented in [docs/mcp.md](mcp.md). The
+its request/response examples are documented in [docs/mcp.md](mcp.md). It
+serves the same dual-era protocol, validating the `MCP-Protocol-Version`,
+`Mcp-Method` and `Mcp-Name` headers on `2026-07-28` requests. The
 Worker's REST API (`/label`, `/lint`, `/lint-document`, `/label-report`,
 `/compile`, `/validate`, `/sarif`, `/conventions`, `/flavors`) is documented in
 [`worker/README.md`](../worker/README.md) and its OpenAPI 3.1 description is
