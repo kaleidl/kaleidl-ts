@@ -15,7 +15,7 @@ and document paths (and any `verify` options) as `args` in your
 ```yaml
 repos:
   - repo: https://github.com/kaleidl/kaleidl-ts
-    rev: v0.1.31  # pin a released tag or a commit SHA
+    rev: v0.1.32  # pin a released tag or a commit SHA
     hooks:
       - id: kaleidl-verify
         args: ["iso_iec_label_style.lml", "document.json"]
@@ -26,7 +26,7 @@ With a labels map and options:
 ```yaml
 repos:
   - repo: https://github.com/kaleidl/kaleidl-ts
-    rev: v0.1.31
+    rev: v0.1.32
     hooks:
       - id: kaleidl-verify
         args: ["--labels", "labels.json", "--format", "json", "iso_iec_label_style.lml", "document.json"]
@@ -54,7 +54,7 @@ pre-commit run kaleidl-verify --all-files
 
   ```yaml
   - id: kaleidl-verify
-    entry: npx --yes kaleidl@0.1.31 verify
+    entry: npx --yes kaleidl@0.1.32 verify
     args: ["iso_iec_label_style.lml", "document.json"]
   ```
 

@@ -22,17 +22,16 @@ concurrency:
 
 env:
   # TESTSUITE_REF pins the published snapshot (kaleidl/kaleidl-testsuite
-  # v0.1.14, the wave-6 snapshot: the clause-prefixed and render-error
-  # profiles and vectors, and the JSON-LD manifest fixtures).
-  TESTSUITE_REF: "v0.1.14"
+  # v0.1.15, the JSON-LD conformance-kit mode and canonical schema $id
+  # catalogue over the wave-6 vectors).
+  TESTSUITE_REF: "v0.1.15"
   # WASM_CORE_REF pins the conformance core the wasm-core job builds the
-  # kaleidl-wasm package from (the wave-6 core: the JSON-LD label
-  # manifest `manifest_jsonld` wasm exports, on top of the wave-5
-  # lint_document_json, label_report_json, compile_profile_with_imports
-  # and compiled-envelope acceptance). Keep equal to release.yml's
+  # kaleidl-wasm package from (the wave-7 core, kaleidl-rs 0.1.32, carrying
+  # the wave-6 JSON-LD label manifest exports and the wave-5 wasm entry
+  # points). Keep equal to release.yml's
   # WASM_CORE_REF; kaleidl-testsuite's tools/check_pins.sh compares both
   # (kaleidl/kaleidl-rs#128).
-  WASM_CORE_REF: "591206d3940da4397b946629de89956db23c6ff5"
+  WASM_CORE_REF: "f946b959d82869be4ae5eb151eef76400c457789"
 
 jobs:
   test:

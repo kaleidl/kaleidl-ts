@@ -394,7 +394,7 @@ server accepts or rejects each request independently and answers with
       "content": [{ "type": "text", "text": "{\"valid\":true,\"instances\":5,\"errors\":[]}" }],
       "structuredContent": { "valid": true, "instances": 5, "errors": [] },
       "_meta": {
-        "io.modelcontextprotocol/serverInfo": { "name": "kaleidl", "version": "0.1.31" }
+        "io.modelcontextprotocol/serverInfo": { "name": "kaleidl", "version": "0.1.32" }
       }
     }
   }
