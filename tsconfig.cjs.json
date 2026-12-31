@@ -23,6 +23,7 @@
     "src/**/*.ts"
   ],
   "exclude": [
-    "src/node.ts"
+    "src/node.ts",
+    "src/lsp.ts"
   ]
 }

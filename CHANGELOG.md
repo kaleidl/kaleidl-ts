@@ -63,6 +63,23 @@
   and `kaleidl lint-document DOCUMENT` (`--format text|json|sarif`),
   and `manifest` / `label --format manifest` include `anchor`.
 
+- Standalone `kaleidl lsp` language server and tree-sitter grammar
+  (kaleidl/kaleidl-ts#124): the LML server core and protocol session are
+  ported to TypeScript (`src/lsp-core.ts`, `src/lsp-server.ts`) and
+  exposed as `kaleidl/lsp` (ESM + CJS, node loaders; `createLspServer`
+  and the core functions for embedders). A new `kaleidl lsp [--stdio]`
+  subcommand serves LSP over `Content-Length`-framed stdin/stdout —
+  diagnostics, completion, hover, document symbols, definition, code
+  actions, formatting, references, rename and semantic tokens — writing
+  only protocol frames to stdout and exiting 0 after `shutdown`/`exit`
+  (1 otherwise). The VS Code extension's `server.js` is a thin adapter
+  over `kaleidl/lsp`, and `editors/vscode/lib/lsp-core.js` re-exports the
+  packaged core. A new `editors/tree-sitter-lml/` tree-sitter grammar
+  covers the LML profile syntax (instance headers, `import`/`override`
+  modules, `isa`, values, `definition` blocks, comments) with generated
+  `src/parser.c`, highlight/locals queries, corpus tests and a
+  `tree-sitter` CI workflow.
+
 ## [0.1.28] - 2026-12-30
 
 ### Added

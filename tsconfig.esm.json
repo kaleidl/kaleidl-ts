@@ -7,5 +7,5 @@
     "outDir": "dist"
   },
   "include": ["src/**/*.ts"],
-  "exclude": ["src/node-cjs.ts"]
+  "exclude": ["src/node-cjs.ts", "src/lsp-cjs.ts"]
 }

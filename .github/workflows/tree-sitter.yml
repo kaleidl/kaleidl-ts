@@ -1,0 +1,48 @@
+name: tree-sitter
+
+# The LML tree-sitter grammar (kaleidl/kaleidl-ts#124): re-generate the
+# parser and fail if the committed src/ is stale, run the corpus tests,
+# and parse every vendored LML profile without error nodes.
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  # The CLI version the committed parser.c was generated with; bump it
+  # together with the regenerated src/ so the generate check is
+  # reproducible.
+  TREE_SITTER_CLI: "tree-sitter-cli@0.27.3"
+
+jobs:
+  grammar:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: editors/tree-sitter-lml
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Generate the parser and check the committed src/ is current
+        run: |
+          set -euo pipefail
+          npx --yes "$TREE_SITTER_CLI" generate
+          if [ -n "$(git status --porcelain -- src)" ]; then
+            git status --porcelain -- src
+            git diff -- src
+            echo "::error::committed src/ is stale; run npx --yes $TREE_SITTER_CLI generate and commit the result"
+            exit 1
+          fi
+      - name: Run the corpus tests
+        run: npx --yes "$TREE_SITTER_CLI" test
+      - name: Parse every vendored LML profile without error nodes
+        run: npx --yes "$TREE_SITTER_CLI" parse -q ../../vectors/profiles/*.lml ../../vectors/profiles/modules/*.lml >/dev/null

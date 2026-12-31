@@ -1,0 +1,8 @@
+{
+  "name": "tree-sitter-lml",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Tree-sitter grammar for LML — the MN 112 (LADL) labeling-profile language",
+  "license": "MIT",
+  "type": "commonjs"
+}

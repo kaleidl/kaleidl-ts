@@ -1,0 +1,275 @@
+==================
+trimmed ISO/IEC label style profile
+==================
+
+// ISO/IEC label style (trimmed from vectors/profiles/iso_iec_label_style.lml)
+LabelStyle "ISOIECLabelStyle" {
+  name = "ISO/IEC Label Style"
+  definition {
+    The ISO/IEC label style originates from and implements the requirements of:
+    * the ISO/IEC Directives, Part 2
+    * the ISO House Style.
+
+    This style defines the labeling scheme used by ISO/IEC deliverables.
+  }
+
+  // References to all labellers defined in this style
+  labellers = [
+    "id:clause_labeller",
+    "id:subclause_labeller"
+  ]
+
+  sequences = [
+    ref:(DecimalNumericSequence),
+    ref:(AlphaUpperNumericSequence)
+  ]
+
+  templates = [
+    ref:(ClauseLabelTemplate),
+    ref:(ClauseGlobalLabelTemplate)
+  ]
+
+  contexts = [
+    ref:(DocumentContext),
+    ref:(ClauseContext)
+  ]
+}
+
+// The document context
+LabelContext "DocumentContext" {
+  name = "document"
+  definition "Top-level document context for ISO/IEC documents"
+}
+
+LabelContext "ClauseContext" {
+  name = "clause"
+  parent = ref:(DocumentContext)
+  definition "Context for clauses within the main document"
+}
+
+LabelTemplate "ClauseLabelTemplate" {
+  pattern = "%n"
+  definition "Template for local clause references"
+}
+
+LabelTemplate "ClauseGlobalLabelTemplate" {
+  pattern = "Clause %n"
+  definition "Template for global clause references"
+}
+
+Labeller "ClauseLabeller" {
+  id = "clause_labeller"
+  sequence = ref:(DecimalNumericSequence)
+  context = ref:(DocumentContext)
+  type = "clause"
+  template = ref:(ClauseLabelTemplate)
+  global_template = ref:(ClauseGlobalLabelTemplate)
+  definition "Labeller for clauses in the main document"
+}
+
+LabelTemplate "NoteMultipleLabelTemplate" {
+  pattern = "NOTE %n"
+  condition = {
+    type = "element_count_gt"
+    threshold = 1
+  }
+}
+---
+
+(source_file
+  (comment)
+  (instance
+    (type
+      (identifier))
+    (instance_name
+      (quoted_name))
+    (block
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))
+      (definition_statement
+        (definition_block
+          (prose_text)))
+      (comment)
+      (property
+        (property_key
+          (identifier))
+        (value
+          (list
+            (value
+              (string))
+            (value
+              (string)))))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (list
+            (value
+              (reference
+                (reference_name
+                  (identifier))))
+            (value
+              (reference
+                (reference_name
+                  (identifier)))))))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (list
+            (value
+              (reference
+                (reference_name
+                  (identifier))))
+            (value
+              (reference
+                (reference_name
+                  (identifier)))))))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (list
+            (value
+              (reference
+                (reference_name
+                  (identifier))))
+            (value
+              (reference
+                (reference_name
+                  (identifier)))))))))
+  (comment)
+  (instance
+    (type
+      (identifier))
+    (instance_name
+      (quoted_name))
+    (block
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))
+      (definition_statement
+        (string))))
+  (instance
+    (type
+      (identifier))
+    (instance_name
+      (quoted_name))
+    (block
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (reference
+            (reference_name
+              (identifier)))))
+      (definition_statement
+        (string))))
+  (instance
+    (type
+      (identifier))
+    (instance_name
+      (quoted_name))
+    (block
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))
+      (definition_statement
+        (string))))
+  (instance
+    (type
+      (identifier))
+    (instance_name
+      (quoted_name))
+    (block
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))
+      (definition_statement
+        (string))))
+  (instance
+    (type
+      (identifier))
+    (instance_name
+      (quoted_name))
+    (block
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (reference
+            (reference_name
+              (identifier)))))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (reference
+            (reference_name
+              (identifier)))))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (reference
+            (reference_name
+              (identifier)))))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (reference
+            (reference_name
+              (identifier)))))
+      (definition_statement
+        (string))))
+  (instance
+    (type
+      (identifier))
+    (instance_name
+      (quoted_name))
+    (block
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (object
+            (property
+              (property_key
+                (identifier))
+              (value
+                (string)))
+            (property
+              (property_key
+                (identifier))
+              (value
+                (number)))))))))

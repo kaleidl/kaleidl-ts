@@ -20,9 +20,10 @@ engine that powers the [Kaleidl playground](https://www.kaleidl.org/playground).
 npm install kaleidl
 ```
 
-Four entry points: `kaleidl` (the platform-free core — use it in the
-browser), `kaleidl/node` (file loaders, Node only), `kaleidl/sarif`
-(the Precono SARIF projection, ESM — see
+Five entry points: `kaleidl` (the platform-free core — use it in the
+browser), `kaleidl/node` (file loaders, Node only), `kaleidl/lsp` (the
+LML language server — core, protocol session and stdio transport, Node;
+ESM and CJS), `kaleidl/sarif` (the Precono SARIF projection, ESM — see
 [Diagnostics, channels and SARIF](#diagnostics-channels-and-sarif)) and
 `kaleidl/remark` (the remark/unified Markdown numbering plugin, ESM —
 see [Markdown numbering with remark](#markdown-numbering-with-remark)).
@@ -125,6 +126,7 @@ kaleidl validate [--json] PROFILE...
 kaleidl lint [--format text|json|sarif] PROFILE...
 kaleidl lint-document [--format text|json|sarif] DOCUMENT
 kaleidl mcp
+kaleidl lsp [--stdio]
 kaleidl version
 ```
 
@@ -211,6 +213,13 @@ returns a successful result with `isError: true` and a text content
 item `CODE: message`. See [docs/mcp.md](docs/mcp.md) for the protocol
 notes, client configuration (Claude Desktop, Claude Code, generic stdio
 client) and the per-tool request/response examples.
+
+`kaleidl lsp [--stdio]` serves the LML language server over stdin/stdout
+with `Content-Length`-framed JSON-RPC (only protocol frames go to
+stdout; logs go to stderr) and exits on `shutdown` / `exit` (status 0
+after `shutdown`, 1 otherwise). It carries the capabilities of the
+editor server below; embedders can instead import `kaleidl/lsp` and
+build their own transport over `createLspServer`.
 
 ## Diagnostics, channels and SARIF
 
@@ -436,7 +445,12 @@ profiles:
   `%pn` / `%h` / `%parent` / `%self` and Fluent `{token}` placeholders in
   strings. The same grammar serves any editor built on TextMate grammars.
 - **A language server** (`kaleidl/kaleidl-ts#73`, `server.js`; also the
-  `kaleidl-lsp` bin, stdio) over the engine itself:
+  `kaleidl-lsp` bin, stdio) over the engine itself. Since
+  `kaleidl/kaleidl-ts#124` the core and protocol session live in the
+  package (`src/lsp-core.ts`, `src/lsp-server.ts`, exported as
+  `kaleidl/lsp`), served standalone by `kaleidl lsp [--stdio]`;
+  `editors/vscode/server.js` is a thin adapter onto the extension's
+  `vscode-languageserver` connection:
   - *diagnostics* — the sealed parser's own position (`Parse failed at
     offset … (line L, column C)`) and the validators' typed errors,
     located at the instance they name;
@@ -459,13 +473,24 @@ profiles:
     `%placeholder` / `{token}` tokens in strings, references, comments
     and numbers.
 
-  The work is in `lib/lsp-core.js` (pure functions over the text and the
-  loaded profile); `main.js` is the client. `npm test` in that directory
-  tokenizes the vendored `.lml` profiles with vscode-textmate, exercises
-  the core over the vectors, and drives the server over stdio; the CI
-  `editors` job runs it against the built package, and the
-  `VS Code extension` workflow packages the extension as a `.vsix`
-  artifact (`@vscode/vsce`, never published to a marketplace).
+  `main.js` is the client. `npm test` in that directory tokenizes the
+  vendored `.lml` profiles with vscode-textmate, exercises the core over
+  the vectors, and drives the server over stdio; the CI `editors` job
+  runs it against the built package, and the `VS Code extension`
+  workflow packages the extension as a `.vsix` artifact
+  (`@vscode/vsce`, never published to a marketplace).
+
+- **A tree-sitter grammar** (`editors/tree-sitter-lml/`) for LML —
+  the instance headers (typed positional, `instance Name < Type`,
+  `isa` body statement, generic), `import`/`override` module syntax,
+  properties, values (strings, numbers, booleans, `ref:(Name)`, symbols,
+  lists, nested objects), `definition { … }` prose blocks and `//`
+  comments, with `queries/highlights.scm`, `queries/locals.scm`, corpus
+  tests and `npx --yes tree-sitter-cli generate`-produced `src/parser.c`
+  committed. The `tree-sitter` workflow re-generates the parser, runs
+  the corpus tests and parses every vendored profile. See
+  [`editors/tree-sitter-lml/README.md`](editors/tree-sitter-lml/README.md)
+  for Neovim, Helix, Zed and VS Code setup.
 
 ## Links
 
