@@ -119,6 +119,7 @@ kaleidl compile PROFILE [OUT]
 kaleidl to-lml PROFILE
 kaleidl validate [--json] PROFILE...
 kaleidl lint [--format text|json|sarif] PROFILE...
+kaleidl mcp
 kaleidl version
 ```
 
@@ -133,6 +134,43 @@ a document carries (inline `label` / `kaleidl-assignment` /
 any drift; `lint` prints each finding per line, a `{path: [findings]}`
 JSON object with `--json`, or a SARIF 2.1.0 log with `--sarif` (through
 `kaleidl/sarif`), and exits 1 on any `error` finding.
+
+## MCP server
+
+`kaleidl mcp` runs a Model Context Protocol server over stdio —
+newline-delimited JSON-RPC 2.0 on stdin/stdout, with no SDK and no new
+dependencies (kaleidl/kaleidl-ts#126):
+
+```sh
+npx -y kaleidl mcp
+claude mcp add kaleidl -- npx -y kaleidl mcp
+```
+
+It answers `initialize`, `notifications/initialized`, `ping`,
+`tools/list` and `tools/call`, and advertises six read-only tools
+(`annotations: { readOnlyHint: true }`):
+
+- `validate_profile` — load a profile from its source text and report
+  `{ valid, instances?, errors: [{ code, message }] }` (an invalid
+  profile is a successful result with `valid: false`);
+- `lint_profile` — the profile lint findings;
+- `label_document` — labels keyed by element id (`{ id: { assignment,
+  reference } }`, the shape of `kaleidl label --format json`), with an
+  optional host `labels` vocabulary;
+- `format_lml` — the canonical LML realization `{ lml }`;
+- `list_sequences` — the 34 built-in sequences with value previews;
+- `explain_label` — one element's manifest record (`assignment`,
+  `reference`, `hierarchical`, `sequence_value`, `position`,
+  `labeller_id`), or a tool error when the element has no label.
+
+Profile input is the profile source text (`format: "lml"` by default,
+`"yaml"` for a YAML realization); a document is the testsuite JSON
+tree, as an object or a JSON string. Protocol failures are JSON-RPC
+errors (-32700, -32600, -32601, -32602); a tool that fails at run time
+returns a successful result with `isError: true` and a text content
+item `CODE: message`. See [docs/mcp.md](docs/mcp.md) for the protocol
+notes, client configuration (Claude Desktop, Claude Code, generic stdio
+client) and the per-tool request/response examples.
 
 ## Diagnostics, channels and SARIF
 
