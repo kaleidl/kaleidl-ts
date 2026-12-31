@@ -1,5 +1,26 @@
 ## [Unreleased]
 
+### Added
+
+- MCP server (kaleidl/kaleidl-ts#126): `kaleidl mcp` runs a Model Context
+  Protocol server over stdio — newline-delimited JSON-RPC 2.0 on
+  stdin/stdout with no SDK and no new dependencies (`src/mcp.ts`, wired
+  in `src/cli-core.ts`). It answers `initialize` (echoing a supported
+  `protocolVersion` — `2025-06-18`, `2025-03-26` or `2024-11-05` — else
+  `2025-06-18`, with `capabilities: { tools: {} }` and `serverInfo`),
+  `notifications/initialized`, `ping`, `tools/list` and `tools/call`,
+  with standard JSON-RPC errors (-32700 parse error, -32600 invalid
+  request, -32601 method not found, -32602 invalid params) and MCP
+  tool-error results (`isError: true`, text `CODE: message`) for
+  runtime failures. Six read-only tools (`annotations: { readOnlyHint:
+  true }`): `validate_profile`, `lint_profile`, `label_document`,
+  `format_lml`, `list_sequences` and `explain_label`. Profile input is
+  source text (`format: "lml"` default or `"yaml"`); documents take the
+  testsuite JSON tree as an object or JSON string; `labels` carries an
+  optional host vocabulary. `docs/mcp.md` documents the protocol, client
+  configuration and per-tool examples; `test/mcp.test.ts` drives the
+  CLI subcommand over child_process.
+
 ## [0.1.28] - 2026-12-30
 
 ### Added

@@ -1,8 +1,8 @@
 /**
  * The `kaleidl` command line (kaleidl/kaleidl-ts#109): the user-facing
  * subcommands mirroring kaleidl-ruby's `kaleidl` CLI, dispatched over the
- * package's public APIs — label, verify, compile, to-lml, validate, lint
- * and version.
+ * package's public APIs — label, verify, compile, to-lml, validate, lint,
+ * mcp and version.
  *
  * A profile path ending in `.yaml` or `.yml` parses as YAML, anything
  * else as LML (modules resolve relative to the profile file); `--compiled`
@@ -24,7 +24,6 @@ import { useNodeCldrData } from "rhoella/node";
 import { artifactsPath } from "rhoella-cldr";
 import {
   COMPILED_PROFILE_SCHEMA,
-  Element,
   Engine,
   lint,
   lintDiagnostics,
@@ -36,11 +35,15 @@ import {
   type Profile,
 } from "./index.js";
 import { nodeLoaders, type NodeLoaders } from "./node-loaders.js";
+import { buildElement, documentRoot, walkIds } from "./document.js";
+import { createMcpServer } from "./mcp.js";
 
-/** The text sinks of a CLI run. */
+/** The text sinks of a CLI run; `input` is the byte/line source an
+ * interactive subcommand (`mcp`) reads, defaulting to process.stdin. */
 export interface CliIo {
   out(text: string): void;
   err(text: string): void;
+  input?: AsyncIterable<string | Buffer>;
 }
 
 const defaultIo: CliIo = {
@@ -84,6 +87,11 @@ commands:
       --format json, or a SARIF 2.1.0 log with --format sarif;
       --json / --sarif are shorthands for those formats; exits 1 on
       any "error" finding
+  mcp
+      run the MCP (Model Context Protocol) server on stdio:
+      newline-delimited JSON-RPC 2.0 on stdin/stdout with six read-only
+      tools — validate_profile, lint_profile, label_document,
+      format_lml, list_sequences and explain_label (see docs/mcp.md)
   version
       the package version (the engine has the same version)
 
@@ -116,6 +124,7 @@ const COMPILE_USAGE = "usage: kaleidl compile PROFILE [OUT]";
 const TO_LML_USAGE = "usage: kaleidl to-lml PROFILE";
 const VALIDATE_USAGE = "usage: kaleidl validate [--json] PROFILE...";
 const LINT_USAGE = "usage: kaleidl lint [--format text|json|sarif] [--json] [--sarif] PROFILE...";
+const MCP_USAGE = "usage: kaleidl mcp";
 
 type OptionSpec = Record<string, { type: "string" | "boolean" }>;
 
@@ -177,40 +186,6 @@ function profileLoaders(): NodeLoaders {
 async function loadProfileArg(profilePath: string, compiled = false): Promise<Profile> {
   if (compiled) return loadProfileCompiled(fs.readFileSync(profilePath, "utf-8"));
   return profileLoaders().loadProfile(profilePath);
-}
-
-/** The root element of a document: `{ root: … }` or the bare element. */
-function documentRoot(document: unknown): Record<string, unknown> {
-  if (!isObject(document)) throw new Failure("a document is a JSON object");
-  const root = "root" in document ? document.root : document;
-  if (!isObject(root)) throw new Failure("a document element is a JSON object with a type");
-  return root;
-}
-
-/** The content tree of a document node. */
-function buildElement(node: unknown): Element {
-  if (!isObject(node) || typeof node.type !== "string" || node.type === "") {
-    throw new Failure("a document element is a JSON object with a type");
-  }
-  return new Element({
-    id: typeof node.id === "string" ? node.id : undefined,
-    type: node.type,
-    context: typeof node.context === "string" ? node.context : undefined,
-    definition: typeof node.definition === "string" ? node.definition : undefined,
-    number: typeof node.number === "string" ? node.number : undefined,
-    target: typeof node.target === "string" ? node.target : undefined,
-    children: Array.isArray(node.children) ? node.children.map(buildElement) : [],
-  });
-}
-
-/** The non-empty element ids of a document tree in document order (the
- * manifest's key order). */
-function walkIds(node: unknown, visit: (id: string) => void): void {
-  if (!isObject(node)) return;
-  if (typeof node.id === "string" && node.id !== "") visit(node.id);
-  if (Array.isArray(node.children)) {
-    for (const child of node.children) walkIds(child, visit);
-  }
 }
 
 function manifestEntry(label: Label) {
@@ -578,6 +553,40 @@ async function lintCommand(argv: string[], io: CliIo): Promise<number> {
   return hasError ? 1 : 0;
 }
 
+/** Reads newline-delimited lines from an async byte/string stream —
+ * the MCP stdio framing (a chunk may split a line). */
+async function* readLines(input: AsyncIterable<string | Buffer>): AsyncGenerator<string> {
+  let buffer = "";
+  for await (const chunk of input) {
+    buffer += typeof chunk === "string" ? chunk : chunk.toString("utf-8");
+    for (;;) {
+      const newline = buffer.indexOf("\n");
+      if (newline < 0) break;
+      yield buffer.slice(0, newline).replace(/\r$/, "");
+      buffer = buffer.slice(newline + 1);
+    }
+  }
+  if (buffer.length > 0) yield buffer.replace(/\r$/, "");
+}
+
+/** The MCP stdio server (`kaleidl mcp`, kaleidl/kaleidl-ts#126): reads
+ * newline-delimited JSON-RPC 2.0 messages from stdin until EOF and
+ * writes each response line to stdout — stdout carries protocol
+ * messages only; logs go to stderr. */
+async function mcpCommand(argv: string[], io: CliIo): Promise<number> {
+  const { positionals } = parseCommand(argv, {}, MCP_USAGE);
+  if (positionals.length > 0) throw usageFailure(MCP_USAGE);
+  const server = createMcpServer({
+    version: packageVersion(),
+    loadLml: (source) => profileLoaders().loadLml(source),
+  });
+  for await (const line of readLines(io.input ?? process.stdin)) {
+    const response = await server.handleLine(line);
+    if (response !== null) io.out(`${response}\n`);
+  }
+  return 0;
+}
+
 /** The package version, read from the `package.json` next to the running
  * entry (`dist/cli.js` or `src/cli.ts` are both one directory down). */
 function packageVersion(): string {
@@ -625,6 +634,8 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
         return await validateCommand(rest, io);
       case "lint":
         return await lintCommand(rest, io);
+      case "mcp":
+        return await mcpCommand(rest, io);
       case "version":
       case "--version":
       case "-v":

@@ -33,4 +33,13 @@ echo "== bin: kaleidl version / validate / to-lml =="
 ./node_modules/.bin/kaleidl version | grep -q '^kaleidl '
 ./node_modules/.bin/kaleidl validate profile.yaml | grep -q '^ok'
 ./node_modules/.bin/kaleidl to-lml profile.yaml | grep -q '^instance C < LabelContext'
+# The packaged MCP stdio server (kaleidl/kaleidl-ts#126): ping, then
+# validate the LML profile through the packaged grammar resolution.
+echo "== bin: kaleidl mcp =="
+./node_modules/.bin/kaleidl to-lml profile.yaml > profile.lml
+profile_json=$(node -e 'process.stdout.write(JSON.stringify(require("fs").readFileSync("profile.lml","utf8")))')
+printf '%s\n' \
+  '{"jsonrpc":"2.0","id":1,"method":"ping"}' \
+  "{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"validate_profile\",\"arguments\":{\"profile\":$profile_json}}}" \
+  | ./node_modules/.bin/kaleidl mcp | grep -q 'instances'
 echo "pack smoke: OK"
