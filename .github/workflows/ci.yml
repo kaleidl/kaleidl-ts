@@ -89,6 +89,37 @@ jobs:
       - name: Pack the tarball and smoke-test plain require() and import()
         run: npm run pack-smoke
 
+  # Agent distribution conformance (kaleidl/kaleidl-ts#163): the Agent Skill
+  # passes the Agent Skills reference validator, and server.json (the MCP
+  # Registry manifest) validates against the pinned MCP Registry schema it
+  # declares. Nothing is published here — registry publication is owner-gated
+  # (kaleidl/kaleidl-ts#159). The companion metadata sync checks (server.json
+  # vs package.json, SKILL.md frontmatter and version, tarball contents) run
+  # in the test job via test/agent-distribution.test.ts.
+  agent-distribution:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+      - name: Validate the Agent Skill with the reference validator
+        run: npx -y skills-ref@0.1.5 validate skills/kaleidl-labeling
+      - name: Validate server.json against the pinned MCP Registry schema
+        run: |
+          set -euo pipefail
+          # The schema URL is the manifest's own $schema;
+          # test/agent-distribution.test.ts pins it to the 2025-12-11 schema.
+          schema_url=$(node -e 'console.log(require("./server.json").$schema)')
+          curl -fsSL --retry 5 --retry-all-errors "$schema_url" -o /tmp/mcp-server.schema.json
+          # ajv-cli strict mode rejects the registry schema's draft-07
+          # annotation keywords (`example`); --strict=false keeps the data
+          # validation rules while accepting the published schema, and
+          # ajv-formats enforces its `format: uri` fields.
+          npx -y -p ajv-cli@5.0.0 -p ajv-formats@3.0.1 ajv validate \
+            --spec=draft7 --strict=false -c ajv-formats \
+            -s /tmp/mcp-server.schema.json -d server.json
+
   # The editor support (editors/vscode): tokenize the vendored .lml
   # profiles with vscode-textmate — the tokenizer VS Code uses — and
   # assert the scopes the grammar emits (a broken grammar degrades
