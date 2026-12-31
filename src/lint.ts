@@ -5,7 +5,14 @@
  * the style reaches, contexts no labeller labels in, labellers without a
  * template, duplicate labeller ids, and sequences shadowing a built-in.
  */
-import { BUILTIN_SEQUENCE_SPECS, ref, refs, type Instance, type Profile } from "./index.js";
+import {
+  BUILTIN_SEQUENCE_SPECS,
+  ref,
+  refs,
+  type Element,
+  type Instance,
+  type Profile,
+} from "./index.js";
 
 export interface Finding {
   /** The check's stable code. */
@@ -15,6 +22,18 @@ export interface Finding {
   severity: "error" | "warning";
   /** The instance the finding names, when it is about one. */
   instance: string | null;
+  message: string;
+}
+
+/**
+ * One document lint finding (kaleidl/kaleidl-rs#136): the check's stable
+ * code, its severity, the element id it is about (null when none) and
+ * the message.
+ */
+export interface DocumentFinding {
+  code: string;
+  severity: "error" | "warning";
+  element: string | null;
   message: string;
 }
 
@@ -171,4 +190,68 @@ export function lint(profile: Profile): Finding[] {
       (a.instance ?? "").localeCompare(b.instance ?? "") ||
       a.code.localeCompare(b.code),
   );
+}
+
+/**
+ * Document lint (kaleidl/kaleidl-rs#136): the findings of a content tree
+ * alone, no profile needed. Every element in depth-first pre-order; per
+ * element, findings in a fixed order:
+ *
+ * 1. `missing_element_id` (warning) — the element has no id.
+ * 2. `duplicate_element_id` (error) — the id appeared on an earlier
+ *    element in pre-order (the first occurrence reports nothing).
+ * 3. `self_target` (error) — the element's target is its own id.
+ * 4. `dangling_target` (error) — the element's target names no element id
+ *    anywhere in the tree.
+ */
+export function lintDocument(tree: Element): DocumentFinding[] {
+  const findings: DocumentFinding[] = [];
+  // Every id any element in the tree carries (an empty id is no id).
+  const ids = new Set<string>();
+  for (const element of tree) {
+    if (element.id) ids.add(element.id);
+  }
+  const seen = new Set<string>();
+  for (const element of tree) {
+    const id = element.id;
+    const hasId = typeof id === "string" && id !== "";
+    if (!hasId) {
+      findings.push({
+        code: "missing_element_id",
+        severity: "warning",
+        element: null,
+        message: `Element of type '${element.type}' has no id.`,
+      });
+    } else if (seen.has(id)) {
+      findings.push({
+        code: "duplicate_element_id",
+        severity: "error",
+        element: id,
+        message: `Element id '${id}' is used by more than one element.`,
+      });
+    }
+    if (hasId) seen.add(id);
+    const target = element.target;
+    if (target != null) {
+      if (hasId && target === id) {
+        findings.push({
+          code: "self_target",
+          severity: "error",
+          element: id,
+          message: `Element '${id}' targets itself.`,
+        });
+      }
+      if (!ids.has(target)) {
+        findings.push({
+          code: "dangling_target",
+          severity: "error",
+          element: hasId ? id : null,
+          message: hasId
+            ? `Element '${id}' targets unknown element id '${target}'.`
+            : `Element without id targets unknown element id '${target}'.`,
+        });
+      }
+    }
+  }
+  return findings;
 }

@@ -1,8 +1,8 @@
 /**
  * The `kaleidl` command line (kaleidl/kaleidl-ts#109): the user-facing
  * subcommands mirroring kaleidl-ruby's `kaleidl` CLI, dispatched over the
- * package's public APIs — label, verify, compile, to-lml, validate, lint,
- * mcp and version.
+ * package's public APIs — label, diff, verify, compile, to-lml, validate,
+ * lint, lint-document, mcp and version.
  *
  * A profile path ending in `.yaml` or `.yml` parses as YAML, anything
  * else as LML (modules resolve relative to the profile file); `--compiled`
@@ -25,14 +25,17 @@ import { artifactsPath } from "rhoella-cldr";
 import {
   COMPILED_PROFILE_SCHEMA,
   Engine,
+  documentLintDiagnostics,
   lint,
   lintDiagnostics,
+  lintDocument,
   loadProfileCompiled,
   profileToCompiled,
   profileToLml,
   type Finding,
   type Label,
   type Profile,
+  type Result,
 } from "./index.js";
 import { nodeLoaders, type NodeLoaders } from "./node-loaders.js";
 import { buildElement, documentRoot, walkIds } from "./document.js";
@@ -62,7 +65,14 @@ commands:
       label the document tree with the profile; prints the labels
       keyed by element id (assignment and reference); manifest adds
       each label's provenance: hierarchical path, sequence_value,
-      position and labeller_id; --compiled reads a compiled profile
+      position, labeller_id and anchor; --compiled reads a compiled
+      profile
+  diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT
+      label the document under both profiles and print every differing
+      label field (assignment, reference, hierarchical) and anchor per
+      element id: one line element<TAB>field<TAB>old<TAB>new per change
+      (empty cell for null) with --format text, or a {"changes": [...]}
+      JSON object with --format json
   verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT
       re-label the document and check the labels the document
       carries — each element's "label" (or "kaleidl-assignment" /
@@ -87,6 +97,13 @@ commands:
       --format json, or a SARIF 2.1.0 log with --format sarif;
       --json / --sarif are shorthands for those formats; exits 1 on
       any "error" finding
+  lint-document [--format text|json|sarif] DOCUMENT
+      the document lint (no profile needed): elements without an id,
+      duplicate element ids, self targets and dangling targets; one
+      line code<TAB>severity<TAB>element<TAB>message per finding (empty
+      element cell for null) with --format text, a findings JSON array
+      with --format json, or a SARIF 2.1.0 log with --format sarif;
+      --json / --sarif are shorthands for those formats
   mcp
       run the MCP (Model Context Protocol) server on stdio:
       newline-delimited JSON-RPC 2.0 on stdin/stdout with six read-only
@@ -125,6 +142,9 @@ const TO_LML_USAGE = "usage: kaleidl to-lml PROFILE";
 const VALIDATE_USAGE = "usage: kaleidl validate [--json] PROFILE...";
 const LINT_USAGE = "usage: kaleidl lint [--format text|json|sarif] [--json] [--sarif] PROFILE...";
 const MCP_USAGE = "usage: kaleidl mcp";
+const DIFF_USAGE = "usage: kaleidl diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT";
+const LINT_DOCUMENT_USAGE =
+  "usage: kaleidl lint-document [--format text|json|sarif] [--json] [--sarif] DOCUMENT";
 
 type OptionSpec = Record<string, { type: "string" | "boolean" }>;
 
@@ -196,6 +216,7 @@ function manifestEntry(label: Label) {
     sequence_value: label.sequenceValue ?? null,
     position: label.position ?? null,
     labeller_id: label.labellerId ?? null,
+    anchor: label.anchor ?? null,
   };
 }
 
@@ -587,6 +608,160 @@ async function mcpCommand(argv: string[], io: CliIo): Promise<number> {
   return 0;
 }
 
+type DiffField = "assignment" | "reference" | "hierarchical" | "anchor";
+
+interface DiffChange {
+  element: string;
+  field: DiffField;
+  old: string | null;
+  new: string | null;
+}
+
+/** The element ids of a result in plan (document) order: the ids of
+ * the result's labels, first occurrence first. */
+function orderedIds(result: Result): string[] {
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const label of result) {
+    const id = label.contentElement;
+    if (typeof id === "string" && id !== "" && !seen.has(id)) {
+      seen.add(id);
+      ids.push(id);
+    }
+  }
+  return ids;
+}
+
+function labelField(label: Label | undefined, field: Exclude<DiffField, "anchor">): string | null {
+  if (label === undefined) return null;
+  switch (field) {
+    case "assignment":
+      return label.value;
+    case "reference":
+      return label.reference;
+    case "hierarchical":
+      return label.hierarchical ?? null;
+  }
+}
+
+/** The differing label fields and anchors per element id: elements in
+ * the new profile's plan order, elements present only in the old
+ * profile after them in the old profile's order; fields in the fixed
+ * order assignment, reference, hierarchical, anchor; a side missing the
+ * label (or, for anchor, an anchor) contributes null. */
+function diffChanges(oldResult: Result, newResult: Result): DiffChange[] {
+  const oldLabels = new Map(Object.entries(oldResult.labelsByElementId()));
+  const newLabels = new Map(Object.entries(newResult.labelsByElementId()));
+  const oldAnchors = new Map(Object.entries(oldResult.anchorsByElementId()));
+  const newAnchors = new Map(Object.entries(newResult.anchorsByElementId()));
+  const newIds = orderedIds(newResult);
+  const seen = new Set(newIds);
+  const ids = [
+    ...newIds,
+    ...orderedIds(oldResult).filter((id) => !seen.has(id)),
+  ];
+  const changes: DiffChange[] = [];
+  for (const id of ids) {
+    const compare = (field: DiffField, oldValue: string | null, newValue: string | null) => {
+      if (oldValue !== newValue) {
+        changes.push({ element: id, field, old: oldValue, new: newValue });
+      }
+    };
+    compare(
+      "assignment",
+      labelField(oldLabels.get(id), "assignment"),
+      labelField(newLabels.get(id), "assignment"),
+    );
+    compare(
+      "reference",
+      labelField(oldLabels.get(id), "reference"),
+      labelField(newLabels.get(id), "reference"),
+    );
+    compare(
+      "hierarchical",
+      labelField(oldLabels.get(id), "hierarchical"),
+      labelField(newLabels.get(id), "hierarchical"),
+    );
+    compare("anchor", oldAnchors.get(id) ?? null, newAnchors.get(id) ?? null);
+  }
+  return changes;
+}
+
+async function diffCommand(argv: string[], io: CliIo): Promise<number> {
+  const { values, positionals } = parseCommand(
+    argv,
+    { format: { type: "string" } },
+    DIFF_USAGE,
+  );
+  const [oldProfilePath, newProfilePath, documentPath] = positionals;
+  if (!oldProfilePath || !newProfilePath || !documentPath) throw usageFailure(DIFF_USAGE);
+  const formatOption = stringOption(values, "format", DIFF_USAGE);
+  const format = formatOption ?? "text";
+  if (!["text", "json"].includes(format)) {
+    throw new Failure(
+      `option --format: invalid value ${JSON.stringify(format)} (expected text, json)`,
+      2,
+    );
+  }
+  const oldProfile = await loadProfileArg(oldProfilePath);
+  const newProfile = await loadProfileArg(newProfilePath);
+  const document = readJson(documentPath);
+  const oldResult = new Engine(oldProfile).label(buildElement(documentRoot(document))).result;
+  const newResult = new Engine(newProfile).label(buildElement(documentRoot(document))).result;
+  const changes = diffChanges(oldResult, newResult);
+  if (format === "json") {
+    io.out(`${JSON.stringify({ changes })}\n`);
+  } else {
+    for (const change of changes) {
+      io.out(
+        `${change.element}\t${change.field}\t${change.old ?? ""}\t${change.new ?? ""}\n`,
+      );
+    }
+  }
+  return 0;
+}
+
+async function lintDocumentCommand(argv: string[], io: CliIo): Promise<number> {
+  const { values, positionals } = parseCommand(
+    argv,
+    {
+      format: { type: "string" },
+      json: { type: "boolean" },
+      sarif: { type: "boolean" },
+    },
+    LINT_DOCUMENT_USAGE,
+  );
+  const documentPath = positionals[0];
+  if (!documentPath) throw usageFailure(LINT_DOCUMENT_USAGE);
+  const formatOption = stringOption(values, "format", LINT_DOCUMENT_USAGE);
+  if (formatOption !== undefined && (values.json || values.sarif)) {
+    throw usageFailure(LINT_DOCUMENT_USAGE);
+  }
+  const format = formatOption ?? (values.sarif ? "sarif" : values.json ? "json" : "text");
+  if (!["text", "json", "sarif"].includes(format)) {
+    throw new Failure(
+      `option --format: invalid value ${JSON.stringify(format)} (expected text, json, sarif)`,
+      2,
+    );
+  }
+  const element = buildElement(documentRoot(readJson(documentPath)));
+  const findings = lintDocument(element);
+  if (format === "json") {
+    io.out(`${JSON.stringify(findings)}\n`);
+  } else if (format === "sarif") {
+    const { diagnosticsSarif } = await import("./sarif.js");
+    const diagnostics = documentLintDiagnostics(findings);
+    io.out(`${JSON.stringify(diagnosticsSarif(diagnostics), null, 2)}\n`);
+  } else {
+    for (const finding of findings) {
+      io.out(
+        `${finding.code}\t${finding.severity}\t${finding.element ?? ""}\t${finding.message}\n`,
+      );
+    }
+  }
+  return 0;
+}
+
 /** The package version, read from the `package.json` next to the running
  * entry (`dist/cli.js` or `src/cli.ts` are both one directory down). */
 function packageVersion(): string {
@@ -624,6 +799,8 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
     switch (command) {
       case "label":
         return await labelCommand(rest, io);
+      case "diff":
+        return await diffCommand(rest, io);
       case "verify":
         return await verifyCommand(rest, io);
       case "compile":
@@ -634,6 +811,8 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
         return await validateCommand(rest, io);
       case "lint":
         return await lintCommand(rest, io);
+      case "lint-document":
+        return await lintDocumentCommand(rest, io);
       case "mcp":
         return await mcpCommand(rest, io);
       case "version":

@@ -41,6 +41,28 @@
   `require_serial: true`. Docs: `docs/remark.md`,
   `actions/verify/README.md`, `docs/pre-commit.md` and README sections.
 
+- Engine parity: anchors, document lint and error-tolerant labeling
+  (kaleidl/kaleidl-ts#123, kaleidl/kaleidl-rs#136): a `Labeller`'s
+  optional `anchor` inline template pattern renders after the local
+  label (same placeholders plus `self`, target markers resolved) and is
+  made document-unique with `base`, `base-2`, `base-3`, … suffixing (an
+  empty rendering assigns none); the property round-trips the YAML, LML
+  and compiled loaders; `Label.anchor`, the manifest's `anchor` member
+  and `Result.anchorsByElementId()` expose it, and `relabel` recomputes
+  anchors so it equals a fresh label. `lintDocument(tree)` checks a
+  content tree with no profile (`missing_element_id`,
+  `duplicate_element_id`, `self_target`, `dangling_target`, in
+  depth-first pre-order). `Engine.labelReport(tree)` returns
+  `{ result, errors }`, recording a per-element rendering failure as a
+  `LabelError` (`element`, `code`, `message`) and omitting only that
+  element while a planning failure yields an empty result and the
+  single planning error. Precono gains the four document lint
+  `KALEIDL_*` codes and the `kaleidl.element` extension, plus
+  `documentLintDiagnostics` / `labelErrorDiagnostics`. The CLI adds
+  `kaleidl diff OLD_PROFILE NEW_PROFILE DOCUMENT` (`--format text|json`)
+  and `kaleidl lint-document DOCUMENT` (`--format text|json|sarif`),
+  and `manifest` / `label --format manifest` include `anchor`.
+
 ## [0.1.28] - 2026-12-30
 
 ### Added

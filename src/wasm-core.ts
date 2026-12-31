@@ -79,6 +79,8 @@ function labelFrom(id: string, entry: ManifestEntry): Label {
     position: entry.position ?? undefined,
     labellerId: entry.labeller_id,
     contentElement: id,
+    // A core predating anchors omits the member; treat it as absent.
+    anchor: entry.anchor ?? null,
   };
 }
 

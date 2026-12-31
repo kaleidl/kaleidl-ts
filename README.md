@@ -72,8 +72,8 @@ cite it. Nested sections chain through their parents (`1.1`, `A.1.2`, …),
 and the label words switch language with a dictionary you pass to `Engine`.
 
 Every label is a full record — `value`, `reference`, `hierarchical` (the
-ancestor-chain path), `sequenceValue`, `position` and `labellerId` — and
-the result prints the provenance behind each label
+ancestor-chain path), `sequenceValue`, `position`, `labellerId` and
+`anchor` — and the result prints the provenance behind each label
 (kaleidl/kaleidl-rs#85):
 
 ```ts
@@ -81,7 +81,8 @@ const result = new Engine(profile).label(tree).result;
 
 result.manifest()["scope"];
 // { assignment: "1", reference: "Clause 1", hierarchical: "1",
-//   sequence_value: "1", position: 1, labeller_id: "clause_labeller" }
+//   sequence_value: "1", position: 1, labeller_id: "clause_labeller",
+//   anchor: null }
 result.manifestJson();        // the same map as pretty JSON, keyed by element
                               // id in document order — byte-identical to the
                               // core's `manifest` bin
@@ -116,11 +117,13 @@ mirroring the Ruby gem's CLI:
 
 ```sh
 kaleidl label [--catalog FILE] [--format json|text|manifest] [--compiled] PROFILE DOCUMENT
+kaleidl diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT
 kaleidl verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT
 kaleidl compile PROFILE [OUT]
 kaleidl to-lml PROFILE
 kaleidl validate [--json] PROFILE...
 kaleidl lint [--format text|json|sarif] PROFILE...
+kaleidl lint-document [--format text|json|sarif] DOCUMENT
 kaleidl mcp
 kaleidl version
 ```
@@ -130,12 +133,47 @@ else as LML (modules resolve relative to the profile file); `--compiled`
 reads the compiled form instead. A document is JSON in the testsuite
 vectors' shape (`{ "root": … }` or the bare element). `label` prints
 the labels keyed by element id (`--format json`), `id<TAB>value<TAB>reference`
-lines (`text`) or the manifest (`manifest`); `verify` checks the labels
-a document carries (inline `label` / `kaleidl-assignment` /
-`kaleidl-reference` fields, or a `--labels FILE` map) and exits 1 on
-any drift; `lint` prints each finding per line, a `{path: [findings]}`
-JSON object with `--json`, or a SARIF 2.1.0 log with `--sarif` (through
-`kaleidl/sarif`), and exits 1 on any `error` finding.
+lines (`text`) or the manifest (`manifest`, with `anchor`); `diff`
+labels the document under both profiles and prints every differing
+`assignment`, `reference`, `hierarchical` and `anchor` field per element
+id (`element<TAB>field<TAB>old<TAB>new`, or a `{ "changes": [...] }`
+JSON object); `verify` checks the labels a document carries (inline
+`label` / `kaleidl-assignment` / `kaleidl-reference` fields, or a
+`--labels FILE` map) and exits 1 on any drift; `lint` prints each
+finding per line, a `{path: [findings]}` JSON object with `--json`, or
+a SARIF 2.1.0 log with `--sarif` (through `kaleidl/sarif`), and exits 1
+on any `error` finding; `lint-document` runs the profile-free document
+lint (missing and duplicate element ids, self targets, dangling
+targets) and prints `code<TAB>severity<TAB>element<TAB>message` lines,
+a JSON array, or SARIF.
+
+## Anchors, document lint and error-tolerant labeling
+
+A `Labeller` may declare an inline `anchor` template pattern
+(kaleidl/kaleidl-rs#136), rendered after the local label with the same
+placeholders (`%n`, `%pn`, `%h`, `%parent`, `%self`, `%target…`,
+`{key}`). Anchors are unique per document: the first occurrence keeps
+the base form, later collisions take `base-2`, `base-3`, …; an empty
+rendering assigns no anchor. `Label.anchor` carries it,
+`result.anchorsByElementId()` returns the `{id: anchor}` map, the
+manifest emits `anchor` (null when absent), and `relabel` recomputes
+anchors so it equals a fresh `label`:
+
+```ts
+result.anchorsByElementId();   // => { scope: "clause-1", ... }
+```
+
+`lintDocument(tree)` checks a content tree with no profile and returns
+`DocumentFinding[]` (`missing_element_id` warning, `duplicate_element_id`
+error, `self_target` error, `dangling_target` error) in depth-first
+pre-order. `Engine#labelReport(tree)` returns `{ result, errors }`: a
+render failure (a `%target` with no target, an unresolved target, a
+cycle, `%target_h` on a target without a hierarchical label) is
+recorded as a `LabelError` (`element`, `code`, `message`) and that
+element is omitted from the result while the rest are still labeled; a
+planning failure yields an empty result and the single planning error.
+`labelErrorDiagnostics(errors)` and `documentLintDiagnostics(findings)`
+map them to Precono diagnostics.
 
 ## MCP server
 
@@ -178,9 +216,16 @@ client) and the per-tool request/response examples.
 
 Failures and lint findings are Precono `Diagnostic` values:
 `diagnosticFor(error)` (also `error.diagnostic`),
-`diagnosticForFinding(finding)` and `lintDiagnostics(findings)`.
+`diagnosticForFinding(finding)` and `lintDiagnostics(findings)`;
+document lint findings and label-report errors map through
+`diagnosticForDocumentFinding` / `documentLintDiagnostics` and
+`labelErrorDiagnostic` / `labelErrorDiagnostics` (carrying the element
+id as `kaleidl.element`).
 `PRECONO_PROFILE` / `preconoProfile()` declare the `kaleidl` profile
-fragment — the `KALEIDL_*` codes, the `kaleidl.instance` / `kaleidl.path`
+fragment — the `KALEIDL_*` codes (including the document lint codes
+`KALEIDL_MISSING_ELEMENT_ID`, `KALEIDL_DUPLICATE_ELEMENT_ID`,
+`KALEIDL_SELF_TARGET`, `KALEIDL_DANGLING_TARGET`), the
+`kaleidl.instance` / `kaleidl.element` / `kaleidl.path`
 extensions and the `kaleidl.profile` channel — with the data
 classifications Precono schema 0.3.0 defines for them. Every diagnostic
 and channel event carries a `classification` (a message carrying the
