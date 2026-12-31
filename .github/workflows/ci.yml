@@ -22,15 +22,15 @@ concurrency:
 
 env:
   # TESTSUITE_REF pins the published snapshot (kaleidl/kaleidl-testsuite
-  # v0.1.10, the LML modules, collection cross-references and label
-  # manifest tranche).
-  TESTSUITE_REF: "v0.1.10"
+  # v0.1.11, the convention profile library and the anchors, document
+  # lint and label-report vectors tranche).
+  TESTSUITE_REF: "v0.1.11"
   # WASM_CORE_REF pins the conformance core the wasm-core job builds the
   # kaleidl-wasm package from (the wasm manifest binding and the
   # compiled-profile form are in it). Keep equal to release.yml's
   # WASM_CORE_REF; kaleidl-testsuite's tools/check_pins.sh compares both
   # (kaleidl/kaleidl-rs#128).
-  WASM_CORE_REF: "581c994de0f25fdbf2311ffb8c9407603db039c2"
+  WASM_CORE_REF: "375fa1015ffd018ea3d8f03338ec17b94e34cab5"
 
 jobs:
   test:

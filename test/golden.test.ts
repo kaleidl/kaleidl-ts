@@ -14,6 +14,7 @@ function build(node: any): Element {
     id: node.id,
     context: node.context,
     number: node.number,
+    target: node.target,
     children: (node.children ?? []).map(build),
   });
 }
@@ -59,6 +60,14 @@ const VECTOR_SETS = [
   },
   { profile: "mixed_join_label_style.yaml", document: "mixed-join-tree.json", expected: "mixed-join-tree-labels.json" },
   { profile: "parent_separator_label_style.yaml", document: "parent-separator-tree.json", expected: "parent-separator-tree-labels.json" },
+  { profile: "anchors_label_style.yaml", document: "anchors-tree.json", expected: "anchors-tree-labels.json" },
+  { profile: "ietf_rfc_label_style.yaml", document: "conventions/ietf-rfc-tree.json", expected: "conventions/ietf-rfc-labels.json" },
+  { profile: "ieee_sa_label_style.yaml", document: "conventions/ieee-sa-tree.json", expected: "conventions/ieee-sa-labels.json" },
+  { profile: "legal_label_style.yaml", document: "conventions/legal-tree.json", expected: "conventions/legal-labels.json" },
+  { profile: "patents_label_style.yaml", document: "conventions/patents-tree.json", expected: "conventions/patents-labels.json" },
+  { profile: "academic_label_style.yaml", document: "conventions/academic-tree.json", expected: "conventions/academic-labels.json" },
+  { profile: "book_label_style.yaml", document: "conventions/book-tree.json", expected: "conventions/book-labels.json" },
+  { profile: "markdown_docs_label_style.yaml", document: "conventions/markdown-docs-tree.json", expected: "conventions/markdown-docs-labels.json" },
 ];
 
 for (const set of VECTOR_SETS) {
