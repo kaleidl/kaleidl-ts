@@ -357,6 +357,28 @@ The size profile cuts the raw module by 42% and its gzip by 36%;
 `wasm-opt -Oz` takes another 10% off the raw module (the optimized
 layout compresses ~6% larger with gzip).
 
+## Hosted API
+
+`worker/` is a stateless Cloudflare Worker around the wasm core,
+serving `https://api.kaleidl.org` (kaleidl/kaleidl-ts#127):
+
+| Route | What |
+| --- | --- |
+| `GET /health` | `{ "status": "ok", "version": "<package version>" }` |
+| `POST /label` | `{ "profile", "format"?, "document", "labels"? }` → `{ "labels": { id: { assignment, reference, hierarchical } }, "manifest" }` |
+| `POST /lint` | `{ "profile", "format"? }` → `{ "findings": [...] }` |
+| `POST /validate` | `{ "profile", "format"? }` → `{ "valid", "instances"?, "error"? }` |
+| `POST /sarif` | `{ "profile", "format"? }` → SARIF 2.1.0 (`application/sarif+json`) |
+| `GET /openapi.json` | the OpenAPI 3.1 description (`worker/openapi.json`) |
+
+Every response carries `Access-Control-Allow-Origin: *`; `OPTIONS`
+preflights answer 204; bodies are capped at 1 MiB. Failures use the
+envelope `{ "error": { "code": "KALEIDL_*", "message": "..." } }` (400
+invalid/parse, 413 oversized, 404/405 unknown route/method). See
+[`worker/README.md`](worker/README.md) for local development
+(`npx wrangler dev`), the wasm build the Worker imports, deployment
+(`npx wrangler deploy`), and tests (`bash worker/test.sh`).
+
 ## Editor support
 
 `editors/vscode/` is the VS Code extension (`kaleidl-lml`) for `.lml`

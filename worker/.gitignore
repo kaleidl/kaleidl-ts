@@ -1,0 +1,2 @@
+# Wrangler's local state (npx wrangler dev / deploy).
+.wrangler/
