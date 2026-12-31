@@ -22,9 +22,8 @@ concurrency:
 
 env:
   # TESTSUITE_REF pins the published snapshot (kaleidl/kaleidl-testsuite
-  # v0.1.11, the convention profile library and the anchors, document
-  # lint and label-report vectors tranche).
-  TESTSUITE_REF: "v0.1.11"
+  # v0.1.12, the Metanorma flavor profile corpus tranche).
+  TESTSUITE_REF: "v0.1.12"
   # WASM_CORE_REF pins the conformance core the wasm-core job builds the
   # kaleidl-wasm package from (the wasm manifest binding and the
   # compiled-profile form are in it). Keep equal to release.yml's
