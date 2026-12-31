@@ -34,10 +34,13 @@ publishes whatever this tree packs.
 The fleet shares one version number across the core crate and the
 runtimes; the maintainer sets the number and bumps the manifest in a PR
 (`package.json` and `package-lock.json` here) together with the changelog
-entry. Publishing goes through the `release` workflow
-(`workflow_dispatch`), which publishes the manifest version to npm via
-Trusted Publishing. Never publish by hand and never pick a version number
-unasked.
+entry and `server.json` (the MCP Registry manifest: its top-level
+`version` and the npm package entry's `version`, kept equal to
+`package.json` and checked by `test/agents.test.ts`). Publishing goes
+through the `release` workflow (`workflow_dispatch`), which publishes the
+manifest version to npm via Trusted Publishing; the matching `server.json`
+is published to the MCP Registry only after that npm version is live.
+Never publish by hand and never pick a version number unasked.
 
 ## Shared examples
 

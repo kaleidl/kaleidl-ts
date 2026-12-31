@@ -28,6 +28,21 @@ ESM and CJS), `kaleidl/sarif` (the Precono SARIF projection, ESM — see
 `kaleidl/remark` (the remark/unified Markdown numbering plugin, ESM —
 see [Markdown numbering with remark](#markdown-numbering-with-remark)).
 
+## For AI agents
+
+- **Agent Skill** — [`skills/kaleidl-labeling/SKILL.md`](skills/kaleidl-labeling/SKILL.md):
+  labeling, cross-referencing, validating and linting MN 112 (LADL) profiles
+  and document trees with the CLI, library and MCP server; install it with
+  `npx skills add kaleidl/kaleidl-ts`.
+- **Repository guide** — [`AGENTS.md`](AGENTS.md): layout, build and test
+  commands, and conventions for coding agents working on this repository.
+- **MCP server** — `kaleidl mcp` serves twelve read-only tools over stdio
+  ([docs/mcp.md](docs/mcp.md)); register it with
+  `claude mcp add kaleidl -- npx -y kaleidl mcp`. The MCP Registry manifest is
+  [`server.json`](server.json); [docs/agents.md](docs/agents.md) maps all the
+  agent surfaces.
+- **CLI quickstart** — the [Command line](#command-line) reference below.
+
 ## Usage
 
 ```ts
