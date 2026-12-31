@@ -27,6 +27,9 @@ const bindings: WasmBindings = {
   manifest: wasm.manifest,
   manifest_compiled: wasm.manifest_compiled,
   compile_profile: wasm.compile_profile,
+  compile_profile_with_imports: wasm.compile_profile_with_imports,
+  lint_document_json: wasm.lint_document_json,
+  label_report_json: wasm.label_report_json,
   version: wasm.version,
 };
 

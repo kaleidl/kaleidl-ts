@@ -4,7 +4,7 @@
     "title": "kaleidl Hosted API",
     "version": "1.0.0",
     "summary": "Stateless HTTP API around the kaleidl wasm core (MN 112 / LADL labeling engine)",
-    "description": "Label a content tree with a profile, lint a profile, validate a profile and project lint findings to SARIF 2.1.0. The service is a stateless Cloudflare Worker around the kaleidl wasm core: profile loading and labeling run in the core compiled to WebAssembly, lint and validation in kaleidl's plain-JavaScript modules, and SARIF through Precono's toSarif.\n\nAll responses carry permissive CORS headers (`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Headers: content-type`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`) and `OPTIONS` preflights answer 204 with no body. Request bodies are capped at 1 MiB (1048576 bytes).\n\nFailures use the uniform JSON envelope `{ \"error\": { \"code\": \"KALEIDL_*\", \"message\": \"...\" } }`: 400 for invalid requests and profile parse/resolution errors, 413 for oversized bodies, 404 for unknown routes, 405 for a known route with the wrong method. `POST /validate` reports an invalid profile as a 200 response with `valid: false` and its `error` record; it answers the error envelope only for a malformed request.",
+    "description": "Label a content tree with a profile, lint a profile, lint a content tree without a profile, produce an error-tolerant label report, compile a profile (including in-memory LML modules), validate a profile, project lint findings to SARIF 2.1.0, and read the built-in convention and Metanorma flavor profile catalogues. The service is a stateless Cloudflare Worker around the kaleidl wasm core: profile loading, labeling, document lint and the label report run in the core compiled to WebAssembly, profile compilation runs in the core (`compile_profile`, or `compile_profile_with_imports` with `files`), lint and validation run in kaleidl's plain-JavaScript modules, and SARIF goes through Precono's toSarif.\n\nAll responses carry permissive CORS headers (`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Headers: content-type`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`) and `OPTIONS` preflights answer 204 with no body. Request bodies are capped at 1 MiB (1048576 bytes).\n\nFailures use the uniform JSON envelope `{ \"error\": { \"code\": \"KALEIDL_*\", \"message\": \"...\" } }`: 400 for invalid requests and profile parse/resolution errors, 413 for oversized bodies, 404 for unknown routes and unknown catalogue ids, 405 for a known route with the wrong method. `POST /validate` reports an invalid profile as a 200 response with `valid: false` and its `error` record; it answers the error envelope only for a malformed request. `POST /label-report` reports per-element labeling failures in its 200 `errors` array; the error envelope is for a malformed request or a malformed profile/document.",
     "license": {
       "name": "MIT",
       "url": "https://github.com/kaleidl/kaleidl-ts/blob/main/LICENSE"
@@ -97,6 +97,82 @@
         }
       }
     },
+    "/lint-document": {
+      "post": {
+        "operationId": "lintDocument",
+        "summary": "Lint a content tree without a profile",
+        "description": "Runs the profile-free document lint checks over a content tree — missing and duplicate element ids, self targets and dangling targets — in depth-first pre-order and the core's per-element rule order (core `lint_document_json`, the same findings and order as `lintDocument`). The document is the same `{ \"root\": element }` or bare element JSON `/label` takes.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/DocumentLintRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The document lint findings, in depth-first pre-order.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/DocumentLintResponse" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/label-report": {
+      "post": {
+        "operationId": "labelReport",
+        "summary": "Label a content tree error-tolerantly",
+        "description": "Error-tolerant labeling (core `label_report_json`): returns the labels and anchors of the elements that rendered, keyed by element id in document order, and the per-element rendering failures in `errors` (in document/plan order) instead of failing the request — the conformance `label-report.json` shape. Accepts an optional `files` map of in-memory LML modules like the other profile-bearing routes; `format: \"yaml\"` with `files` is a 400 `KALEIDL_INVALID_REQUEST`. A malformed profile or document is an error response; per-element labeling errors stay in the 200 report.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/LabelReportRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Labels, anchors and per-element errors of the error-tolerant labeling run.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/LabelReportResponse" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+    "/compile": {
+      "post": {
+        "operationId": "compile",
+        "summary": "Compile a profile to the compiled-profile envelope",
+        "description": "Compiles the profile source (LML, YAML realization, or an already-compiled envelope) to the `kaleidl-profile-compiled/1` envelope (core `compile_profile`), returned as `application/json`. With `files` (a map of relative LML module paths to source text), the profile is an LML entry source whose `import` directives resolve against those modules (core `compile_profile_with_imports`, base path \".\"); `format: \"yaml\"` with `files` is a 400 `KALEIDL_INVALID_REQUEST`.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": { "schema": { "$ref": "#/components/schemas/ProfileRequest" } }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The compiled-profile envelope.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CompiledProfile" } }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "500": { "$ref": "#/components/responses/InternalError" }
+        }
+      }
+    },
+
     "/validate": {
       "post": {
         "operationId": "validate",
@@ -155,6 +231,91 @@
         }
       }
     },
+    "/conventions": {
+      "get": {
+        "operationId": "conventions",
+        "summary": "List the convention profile catalogue",
+        "description": "The built-in convention profile library (kaleidl-conventions/1): each entry's `id`, `title` and `description` in catalogue order.",
+        "responses": {
+          "200": {
+            "description": "The convention catalogue summaries.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/ConventionsResponse" } }
+            }
+          },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" }
+        }
+      }
+    },
+    "/conventions/{id}": {
+      "get": {
+        "operationId": "convention",
+        "summary": "Get a convention profile",
+        "description": "One convention profile record: its catalogue `id`, `title`, `description` and both profile realizations, `lml` (the source of truth) and `yaml`. An unknown id answers 404 `KALEIDL_NOT_FOUND`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The catalogue entry's id.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The convention profile record.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CatalogueProfile" } }
+            }
+          },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" }
+        }
+      }
+    },
+    "/flavors": {
+      "get": {
+        "operationId": "flavors",
+        "summary": "List the Metanorma flavor profile catalogue",
+        "description": "The built-in Metanorma flavor profile corpus (kaleidl-flavors/1): each entry's `id`, `title` and `description` in stable id order.",
+        "responses": {
+          "200": {
+            "description": "The flavor catalogue summaries.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/FlavorsResponse" } }
+            }
+          },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" }
+        }
+      }
+    },
+    "/flavors/{id}": {
+      "get": {
+        "operationId": "flavor",
+        "summary": "Get a Metanorma flavor profile",
+        "description": "One Metanorma flavor profile record: its catalogue `id`, `title`, `description` and both profile realizations, `lml` (the source of truth) and `yaml`. An unknown id answers 404 `KALEIDL_NOT_FOUND`.",
+        "parameters": [
+          {
+            "name": "id",
+            "in": "path",
+            "required": true,
+            "description": "The catalogue entry's id.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The flavor profile record.",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/CatalogueProfile" } }
+            }
+          },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" }
+        }
+      }
+    },
+
     "/openapi.json": {
       "get": {
         "operationId": "openapi",
@@ -223,6 +384,12 @@
             "schema": { "$ref": "#/components/schemas/ErrorEnvelope" }
           }
         }
+      },
+      "NotFound": {
+        "description": "No such route, or no catalogue entry with that id (`KALEIDL_NOT_FOUND`).",
+        "content": {
+          "application/json": { "schema": { "$ref": "#/components/schemas/ErrorEnvelope" } }
+        }
       }
     },
     "schemas": {
@@ -272,10 +439,16 @@
             "type": "string",
             "enum": ["lml", "yaml"],
             "description": "The profile realization's format. Omitted, the format is detected from the source (a top-level `schema:` line means the YAML realization, anything else LML). When given, a source in the other format is a parse error. A compiled profile envelope takes no `format`."
-          }
+          },
+          "files": { "$ref": "#/components/schemas/Files" }
         },
         "required": ["profile"],
         "additionalProperties": false
+      },
+      "Files": {
+        "type": "object",
+        "description": "In-memory LML module files: a relative POSIX module path to its LML source text (e.g. `{ \"base.lml\": \"…\" }`). The profile is then an LML entry source whose `import` directives resolve against these modules (base path \".\"). Not allowed with `format: \"yaml\"`.",
+        "additionalProperties": { "type": "string" }
       },
       "LabelRequest": {
         "type": "object",
@@ -289,6 +462,7 @@
             "enum": ["lml", "yaml"],
             "description": "The profile realization's format; detected from the source when omitted. A compiled profile envelope takes no `format`."
           },
+          "files": { "$ref": "#/components/schemas/Files" },
           "document": { "$ref": "#/components/schemas/Document" },
           "labels": { "$ref": "#/components/schemas/Labels" }
         },
@@ -435,6 +609,37 @@
         "required": ["findings"],
         "additionalProperties": false
       },
+      "DocumentFinding": {
+        "type": "object",
+        "description": "One document lint finding.",
+        "properties": {
+          "code": {
+            "type": "string",
+            "description": "The check's stable code.",
+            "examples": ["missing_element_id", "duplicate_element_id", "self_target", "dangling_target"]
+          },
+          "severity": { "type": "string", "enum": ["error", "warning"] },
+          "element": { "type": ["string", "null"], "description": "The element id the finding is about, or null." },
+          "message": { "type": "string" }
+        },
+        "required": ["code", "severity", "element", "message"],
+        "additionalProperties": false
+      },
+      "DocumentLintRequest": {
+        "type": "object",
+        "properties": { "document": { "$ref": "#/components/schemas/Document" } },
+        "required": ["document"],
+        "additionalProperties": false
+      },
+      "DocumentLintResponse": {
+        "type": "object",
+        "properties": {
+          "findings": { "type": "array", "items": { "$ref": "#/components/schemas/DocumentFinding" } }
+        },
+        "required": ["findings"],
+        "additionalProperties": false
+      },
+
       "ValidationError": {
         "type": "object",
         "properties": {
@@ -461,6 +666,132 @@
         "required": ["valid"],
         "additionalProperties": false
       },
+      "LabelError": {
+        "type": "object",
+        "description": "One per-element rendering failure of an error-tolerant labeling run.",
+        "properties": {
+          "element": { "type": ["string", "null"], "description": "The element id (null when it has none)." },
+          "code": { "type": "string", "description": "A `KALEIDL_*` code." },
+          "message": { "type": "string" }
+        },
+        "required": ["element", "code", "message"],
+        "additionalProperties": false
+      },
+      "ReportLabel": {
+        "type": "object",
+        "description": "The rendered forms of one label in the label report.",
+        "properties": {
+          "assignment": { "type": "string" },
+          "reference": { "type": "string" }
+        },
+        "required": ["assignment", "reference"],
+        "additionalProperties": false
+      },
+      "LabelReportRequest": {
+        "type": "object",
+        "properties": {
+          "profile": {
+            "type": "string",
+            "description": "The profile source (LML or YAML realization, or compiled profile envelope)."
+          },
+          "format": {
+            "type": "string",
+            "enum": ["lml", "yaml"],
+            "description": "The profile realization's format; detected from the source when omitted. A compiled profile envelope takes no `format`. Not `\"yaml\"` with `files`."
+          },
+          "files": { "$ref": "#/components/schemas/Files" },
+          "document": { "$ref": "#/components/schemas/Document" },
+          "labels": { "$ref": "#/components/schemas/Labels" }
+        },
+        "required": ["profile", "document"],
+        "additionalProperties": false
+      },
+      "LabelReportResponse": {
+        "type": "object",
+        "description": "The error-tolerant labeling report (the `label-report.json` shape).",
+        "properties": {
+          "labels": {
+            "type": "object",
+            "description": "Each labeled element id to its rendered forms, in document order.",
+            "additionalProperties": { "$ref": "#/components/schemas/ReportLabel" }
+          },
+          "anchors": {
+            "type": "object",
+            "description": "Each anchored element id to its document-unique anchor, in document order.",
+            "additionalProperties": { "type": "string" }
+          },
+          "errors": {
+            "type": "array",
+            "description": "Per-element rendering failures in document/plan order.",
+            "items": { "$ref": "#/components/schemas/LabelError" }
+          }
+        },
+        "required": ["labels", "anchors", "errors"],
+        "additionalProperties": false
+      },
+      "CompiledProfile": {
+        "type": "object",
+        "description": "The compiled-profile envelope (`kaleidl-profile-compiled/1`) the loaders read without the grammar.",
+        "properties": {
+          "schema": { "type": "string", "const": "kaleidl-profile-compiled/1" },
+          "instances": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": { "type": "string" },
+                "type": { "type": "string" },
+                "properties": { "type": "object" }
+              },
+              "required": ["name", "type"],
+              "additionalProperties": true
+            }
+          }
+        },
+        "required": ["schema", "instances"],
+        "additionalProperties": false
+      },
+      "CatalogueEntry": {
+        "type": "object",
+        "description": "One catalogue summary record.",
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "description": { "type": "string" }
+        },
+        "required": ["id", "title", "description"],
+        "additionalProperties": false
+      },
+      "CatalogueProfile": {
+        "type": "object",
+        "description": "One full catalogue profile record: its summary plus both profile realizations.",
+        "properties": {
+          "id": { "type": "string" },
+          "title": { "type": "string" },
+          "description": { "type": "string" },
+          "lml": { "type": "string", "description": "The profile's LML realization (the source of truth)." },
+          "yaml": { "type": "string", "description": "The profile's YAML realization." }
+        },
+        "required": ["id", "title", "description", "lml", "yaml"],
+        "additionalProperties": false
+      },
+      "ConventionsResponse": {
+        "type": "object",
+        "properties": {
+          "conventions": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogueEntry" } }
+        },
+        "required": ["conventions"],
+        "additionalProperties": false
+      },
+      "FlavorsResponse": {
+        "type": "object",
+        "properties": {
+          "flavors": { "type": "array", "items": { "$ref": "#/components/schemas/CatalogueEntry" } }
+        },
+        "required": ["flavors"],
+        "additionalProperties": false
+      },
+
       "SarifLog": {
         "type": "object",
         "description": "A SARIF 2.1.0 log: Precono's `toSarif` projection of the lint findings.",
