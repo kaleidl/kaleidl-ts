@@ -1,0 +1,40 @@
+# The hosted kaleidl API (kaleidl/kaleidl-ts#127): a stateless
+# Cloudflare Worker around the wasm core.
+#
+# Deploy from this directory (`worker/`) after the repo's `wasm/`
+# artifact is built (see README.md): `npx wrangler deploy`.
+name = "kaleidl-api"
+main = "src/index.ts"
+compatibility_date = "2026-12-01"
+
+# api.kaleidl.org as a custom domain: Wrangler creates the DNS record
+# and certificate (the kaleidl.org zone must be in the account).
+# Alternative, when the DNS record is managed separately (a proxied
+# api.kaleidl.org record plus a zone route):
+#   routes = [{ pattern = "api.kaleidl.org/*", zone_name = "kaleidl.org" }]
+routes = [
+  { pattern = "api.kaleidl.org", custom_domain = true },
+]
+
+# The wasm core's binary arrives as a compiled WebAssembly.Module —
+# Wrangler's CompiledWasm rule over the committed/imported `wasm/`
+# artifact. `fallthrough = true` leaves the other rules untouched.
+[[rules]]
+type = "CompiledWasm"
+globs = ["**/*.wasm"]
+fallthrough = true
+
+# The pure-engineering modules (src/index.ts, src/lint.ts, src/sarif.ts)
+# import the localization engine (`rhoella`) and the diagnostics SDK
+# (`precono`) through their package roots, which load Node built-ins for
+# their native/file backends. The browser/edge builds are the same API
+# with no Node built-ins in the module graph — the Worker bundle carries
+# no `node:*` modules. `precono` goes through src/precono.ts, which
+# keeps the SDK's embedded schema in the bundle (see that file).
+[alias]
+"rhoella" = "../node_modules/rhoella/dist/browser/rhoella.js"
+"precono" = "./src/precono.ts"
+
+# Workers Logs / traces for the API.
+[observability]
+enabled = true

@@ -183,3 +183,7 @@ jobs:
         env:
           KALEIDL_WASM_PKG: ${{ github.workspace }}/kaleidl-rs/wasm/pkg
         run: node --experimental-strip-types --import tsx test/wasm-core.test.ts
+      - name: Run the hosted API worker tests against the wasm core
+        env:
+          KALEIDL_WASM_PKG: ${{ github.workspace }}/kaleidl-rs/wasm/pkg
+        run: bash worker/test.sh

@@ -1,0 +1,11 @@
+{
+  "name": "kaleidl-api",
+  "private": true,
+  "type": "module",
+  "description": "Cloudflare Worker serving the hosted kaleidl API (api.kaleidl.org) from the wasm core.",
+  "scripts": {
+    "dev": "npx wrangler dev",
+    "deploy": "npx wrangler deploy",
+    "test": "bash ./test.sh"
+  }
+}
