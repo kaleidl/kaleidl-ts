@@ -1,0 +1,138 @@
+# Agent surfaces
+
+Everything an AI agent or coding assistant needs to discover, install and use
+Kaleidl. The package is `kaleidl` on npm; the source repository is
+[kaleidl/kaleidl-ts](https://github.com/kaleidl/kaleidl-ts).
+
+| Surface | Where | Install / reach it |
+| --- | --- | --- |
+| Agent Skill | [`skills/kaleidl-labeling/SKILL.md`](../skills/kaleidl-labeling/SKILL.md) | `npx skills add kaleidl/kaleidl-ts` |
+| Repository guide | [`AGENTS.md`](../AGENTS.md) | read in the repository root |
+| MCP server (stdio) | `kaleidl mcp`, [`docs/mcp.md`](mcp.md) | `claude mcp add kaleidl -- npx -y kaleidl mcp` |
+| MCP server (hosted) | Worker Streamable HTTP `/mcp` route — see [`docs/mcp.md`](mcp.md) | remote MCP client |
+| MCP Registry manifest | [`server.json`](../server.json) | `io.github.kaleidl/kaleidl` on the MCP Registry |
+| CLI and JSON output | `kaleidl` bin, [README](../README.md#command-line) | `npx -y kaleidl ...` |
+| TypeScript library | `kaleidl`, `kaleidl/node`, ... | `npm install kaleidl` |
+
+## Agent Skill
+
+[`skills/kaleidl-labeling/SKILL.md`](../skills/kaleidl-labeling/SKILL.md) is an
+Agent Skill in the open `SKILL.md` format (YAML frontmatter with `name:
+kaleidl-labeling` and a third-person `description`, followed by the workflow).
+It covers when to use Kaleidl, installing and running the CLI, the twelve MCP
+tools, TypeScript library usage, pitfalls and a verification step.
+
+The skill ships inside the npm package (`package.json` `files` includes
+`skills`), so it is available locally after `npm install kaleidl`, and it can be
+installed straight from the repository:
+
+```sh
+npx skills add kaleidl/kaleidl-ts
+```
+
+## AGENTS.md
+
+[`AGENTS.md`](../AGENTS.md) is the repository guide for coding agents that
+work on Kaleidl itself: layout (`src/`, `worker/`, `editors/`, `actions/`,
+`examples/`, `vectors/`), build and test commands (`npm test`, `npm run build`,
+`npm run pack-smoke`, `worker/test.sh`), and conventions (dual ESM/CJS
+constraints, vendored vectors untouched, parity with kaleidl-rs through
+kaleidl-testsuite, commit style, explicit staging, no AI attribution, pull
+requests only).
+
+## MCP server
+
+`kaleidl mcp` runs a stateless, read-only Model Context Protocol server over
+stdio — newline-delimited JSON-RPC 2.0, no SDK and no extra dependencies. It
+advertises twelve tools: `validate_profile`, `lint_profile`, `label_document`,
+`format_lml`, `list_sequences`, `explain_label`, `lint_document`,
+`label_report`, `list_conventions`, `get_convention`, `list_flavors` and
+`get_flavor`.
+
+Register it with Claude Code:
+
+```sh
+claude mcp add kaleidl -- npx -y kaleidl mcp
+```
+
+or in any MCP client's configuration (`command: "npx"`, `args: ["-y",
+"kaleidl", "mcp"]`), or in a project's `.mcp.json`. The protocol notes, client
+configuration and per-tool request/response examples are in
+[docs/mcp.md](mcp.md).
+
+### Hosted endpoint
+
+The Cloudflare Worker in `worker/` (serving `https://api.kaleidl.org`) exposes
+a hosted Streamable HTTP `/mcp` route as its remote MCP endpoint; the route and
+its request/response examples are documented in [docs/mcp.md](mcp.md). The
+Worker's REST API (`/label`, `/lint`, `/lint-document`, `/label-report`,
+`/compile`, `/validate`, `/sarif`, `/conventions`, `/flavors`) is documented in
+[`worker/README.md`](../worker/README.md) and its OpenAPI 3.1 description is
+served at `/openapi.json`.
+
+### Registry manifest
+
+[`server.json`](../server.json) is the MCP Registry manifest for the npm stdio
+package: server name `io.github.kaleidl/kaleidl`, npm package `kaleidl`, stdio
+transport, runtime `npx` with `-y`, and the `mcp` package argument. Its
+`version` (and the package entry's `version`) is kept in sync with
+`package.json`, and `server.json`'s `name` matches `mcpName` in `package.json`
+as the registry's npm ownership verification requires. `test/agents.test.ts`
+enforces the structure and the version sync. The manifest is published to the
+MCP Registry only after the matching npm version is live.
+
+## CLI and JSON surfaces
+
+The `kaleidl` CLI is built for scripts and agents as much as humans: every
+command emits stable machine-readable output and uses exit codes to signal
+results.
+
+```sh
+npx -y kaleidl profile list --json                    # [{ id, title, description }]
+npx -y kaleidl validate --json profile.lml            # { path: { ok, instances } | { ok: false, error } }
+npx -y kaleidl label --format json profile.lml document.json      # { id: { assignment, reference } }
+npx -y kaleidl label --format manifest profile.lml document.json  # full provenance records
+npx -y kaleidl label-report --format json profile.lml document.json # { labels, anchors, errors }
+npx -y kaleidl lint --format json profile.lml         # { path: [findings] }
+npx -y kaleidl lint --format sarif profile.lml        # SARIF 2.1.0
+npx -y kaleidl lint-document --format json document.json  # [findings]
+npx -y kaleidl lint-document --format sarif document.json # SARIF 2.1.0
+npx -y kaleidl verify --format json profile.lml document.json # { ok, checked, drift }
+npx -y kaleidl diff --format json old.lml new.lml document.json # { changes: [...] }
+```
+
+- `label`, `label-report` and `verify` exit 1 on profile/document load failures;
+  `lint` exits 1 on any `error` severity finding; `verify` exits 1 on label
+  drift; `label-report` exits 0 even when `errors` is non-empty (inspect the
+  report); usage errors exit 2.
+- `kaleidl compile PROFILE OUT` writes the `kaleidl-profile-compiled/1`
+  envelope that `--compiled` reads back without the grammar.
+- `kaleidl init` and `kaleidl profile list` provide the built-in convention (7)
+  and Metanorma flavor (36) profile catalogues.
+
+The full command reference is in [README.md](../README.md#command-line) and the
+shortest task-oriented walkthrough is in the
+[skill](../skills/kaleidl-labeling/SKILL.md).
+
+## Library
+
+```ts
+import { Engine, Element } from "kaleidl";
+import { loadProfile } from "kaleidl/node";
+
+const profile = await loadProfile("profile.lml");
+const tree = new Element({
+  type: "document",
+  id: "doc",
+  context: "DocumentContext",
+  children: [new Element({ type: "clause", id: "c1" })],
+});
+const result = new Engine(profile).label(tree).result;
+result.labelsByElementId(); // { id: { value, reference, anchor, ... } }
+result.manifest();          // full provenance records
+```
+
+`kaleidl` is the platform-free core (browser-safe); `kaleidl/node` holds the
+file loaders; `kaleidl/remark` is a remark/unified Markdown numbering plugin;
+`kaleidl/sarif` projects diagnostics to SARIF 2.1.0; `kaleidl/lsp` is the LML
+language server; `kaleidl/wasm` is the wasm core.
