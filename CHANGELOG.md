@@ -1,3 +1,56 @@
+## [0.1.31] - 2026-12-31
+
+### Added
+
+- JSON-LD label manifest export (kaleidl/kaleidl-ts#155,
+  kaleidl/kaleidl-rs#161, kaleidl/kaleidl-testsuite#151):
+  `Result#manifestJsonLd()` and `Result#manifestJsonLdJson()` project
+  the label manifest as JSON-LD (`kaleidl-label-manifest-jsonld/1`, the
+  fixed envelope and key order), exposed on the CLI as
+  `kaleidl label --format jsonld` and on `WasmCore#manifestJsonLd` /
+  `#manifestJsonLdCompiled` over the optional wasm `manifest_jsonld`
+  exports.
+
+- Hosted MCP endpoint (kaleidl/kaleidl-ts#154): the API worker serves
+  stateless MCP Streamable HTTP (JSON-RPC 2.0) at `POST /mcp` over the
+  shared 12-tool registry. The registry, input handling and JSON-RPC
+  handler live in the edge-safe `src/mcp-tools.ts`, shared with the
+  stdio server (`src/mcp.ts` keeps the stdio framing and re-exports the
+  same public API). `initialize` negotiates the Streamable HTTP
+  revisions 2025-11-25 / 2025-06-18 / 2025-03-26, requests answer JSON,
+  notifications answer 202 with no body, GET/DELETE answer
+  `405 Allow: POST`, and `MCP-Protocol-Version` is validated.
+  `worker/openapi.json`, `docs/mcp.md` and `worker/README.md` document
+  the endpoint.
+
+- Agent distribution surface (kaleidl/kaleidl-ts#153): the Agent
+  Skills-format skill at `skills/kaleidl-labeling/SKILL.md` (shipped in
+  the npm package), the repository guide `AGENTS.md`, the MCP Registry
+  manifest `server.json`, the agent surface overview `docs/agents.md`,
+  and a README "For AI agents" section. `test/agents.test.ts` verifies
+  the skill frontmatter, the MCP tool list against `MCP_TOOLS`, the CLI
+  commands named in the skill, the `server.json` structure and its
+  version sync with `package.json`.
+
+### Changed
+
+- The conformance core pin `WASM_CORE_REF` (CI and release workflows,
+  kept equal) moves to kaleidl-rs `591206d` — the wave-6 core carrying
+  the JSON-LD label manifest (`manifest_jsonld`) export.
+
+- Vectors at kaleidl-testsuite v0.1.14: the
+  `iso_iec_clause_prefixed_label_style` profile (the ISO/IEC Directives
+  Part 2:2021 clause-prefixed numbering variant) and the
+  `render_error_label_style` profile, the `clause-prefixed-tree` and
+  `render-error-tree` documents, the clause-prefixed expected map, the
+  render-error label-report vector and the JSON-LD manifest fixtures
+  (`golden-tree-manifest-jsonld.json`,
+  `anchors-tree-manifest-jsonld.json`); CI pins `TESTSUITE_REF`
+  v0.1.14.
+
+- `server.json` (the MCP Registry manifest, top-level `version` and the
+  npm package entry's `version`) moves in step with `package.json`.
+
 ## [0.1.30] - 2026-12-31
 
 ### Added
