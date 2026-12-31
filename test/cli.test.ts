@@ -2,8 +2,9 @@
  * The `kaleidl` CLI (kaleidl/kaleidl-ts#109): the subcommands mirroring
  * kaleidl-ruby's `kaleidl` CLI over the vectors — label (json/text/
  * manifest, --catalog, --compiled), verify (a labels map, carried labels
- * and drift), compile, to-lml, validate, lint (text/json/sarif), version
- * and help — plus the bin entry over stdio.
+ * and drift), compile, to-lml, validate, lint (text/json/sarif), init
+ * and profile list (the convention catalogue), version and help — plus
+ * the bin entry over stdio.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -13,9 +14,11 @@ import * as path from "node:path";
 import { spawnSync } from "node:child_process";
 import { runCli, type CliIo } from "../src/cli-core.js";
 import { loadProfile, profileToCompiled, profileToLml } from "../src/index.js";
+import { loadLml } from "../src/node.js";
 
 const ROOT = path.resolve(import.meta.dirname ?? ".", "..");
 const VECTORS = path.join(ROOT, "vectors");
+const CONVENTIONS_FILE = path.join(ROOT, "data", "conventions.json");
 const PROFILE_YAML = path.join(VECTORS, "profiles", "iso_iec_label_style.yaml");
 const PROFILE_LML = path.join(VECTORS, "profiles", "iso_iec_label_style.lml");
 const GOLDEN_TREE = path.join(VECTORS, "documents", "golden-tree.json");
@@ -89,6 +92,8 @@ test("version, help and the usage errors", async () => {
   assert.match(help.out, /^usage: kaleidl <command> \[options\] \[args\]/);
   assert.match(help.out, /lint \[--format text\|json\|sarif\] PROFILE\.\.\./);
   assert.match(help.out, /to-lml PROFILE/);
+  assert.match(help.out, /init CONVENTION \[--format lml\|yaml\] \[--out FILE\]/);
+  assert.match(help.out, /profile list \[--json\]/);
 
   const none = await run([]);
   assert.equal(none.status, 2);
@@ -398,6 +403,154 @@ test("the bin entry runs over stdio (version and an LML label)", () => {
   const failed = spawnCli(["lint", PROFILE_LML]);
   assert.equal(failed.status, 0, failed.stderr);
   assert.equal(failed.stdout, `${PROFILE_LML}\tok\t0 findings\n`);
+
+  const list = spawnCli(["profile", "list"]);
+  assert.equal(list.status, 0, list.stderr);
+  assert.equal(list.stdout.trim().split("\n").length, 7);
+  const init = spawnCli(["init", "ietf-rfc"]);
+  assert.equal(init.status, 0, init.stderr);
+  assert.match(init.stdout, /^\/\/ IETF RFC label style, in LML/);
+});
+
+interface ConventionEntry {
+  id: string;
+  title: string;
+  description: string;
+  lml: string;
+  yaml: string;
+}
+
+function conventionsCatalogue(): ConventionEntry[] {
+  return (readJson(CONVENTIONS_FILE) as { schema: string; conventions: ConventionEntry[] })
+    .conventions;
+}
+
+function instanceTypes(profile: { instances: Record<string, { type: string }> }): Record<string, string> {
+  return Object.fromEntries(
+    Object.entries(profile.instances).map(([name, instance]) => [name, instance.type]),
+  );
+}
+
+test("profile list prints the convention catalogue in catalogue order", async () => {
+  const catalogue = conventionsCatalogue();
+  assert.deepEqual(
+    catalogue.map((entry) => entry.id),
+    ["ietf-rfc", "ieee-sa", "legal", "patents", "academic", "book", "markdown-docs"],
+    "the catalogue keeps the seven conventions in order",
+  );
+
+  const text = await run(["profile", "list"]);
+  assert.equal(text.status, 0);
+  assert.equal(text.err, "");
+  assert.equal(
+    text.out,
+    catalogue
+      .map((entry) => `${entry.id}\t${entry.title}\t${entry.description}\n`)
+      .join(""),
+  );
+  assert.equal(text.out.trim().split("\n").length, 7);
+
+  const json = await run(["profile", "list", "--json"]);
+  assert.equal(json.status, 0);
+  assert.equal(json.err, "");
+  const entries = JSON.parse(json.out) as Array<Record<string, string>>;
+  assert.deepEqual(
+    entries,
+    catalogue.map(({ id, title, description }) => ({ id, title, description })),
+  );
+  assert.deepEqual(Object.keys(entries[0]), ["id", "title", "description"]);
+
+  // Usage errors exit 2.
+  const missing = await run(["profile"]);
+  assert.equal(missing.status, 2);
+  assert.match(missing.err, /usage: kaleidl profile list/);
+  const unknown = await run(["profile", "frobnicate"]);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.err, /unknown profile subcommand "frobnicate"/);
+  const extra = await run(["profile", "list", "extra"]);
+  assert.equal(extra.status, 2);
+  assert.match(extra.err, /usage: kaleidl profile list/);
+  const badOption = await run(["profile", "list", "--bogus"]);
+  assert.equal(badOption.status, 2);
+  assert.match(badOption.err, /usage: kaleidl profile list/);
+});
+
+test("init writes the convention profile sources as lml (default) and yaml", async () => {
+  const catalogue = conventionsCatalogue();
+  const byId = new Map(catalogue.map((entry) => [entry.id, entry]));
+
+  const lmlOut = await run(["init", "ietf-rfc"]);
+  assert.equal(lmlOut.status, 0);
+  assert.equal(lmlOut.err, "");
+  assert.equal(lmlOut.out, byId.get("ietf-rfc")!.lml);
+  const lmlProfile = await loadLml(lmlOut.out);
+  assert.ok(Object.keys(lmlProfile.instances).length > 0, "the LML source loads as a profile");
+
+  const yamlOut = await run(["init", "ietf-rfc", "--format", "yaml"]);
+  assert.equal(yamlOut.status, 0);
+  assert.equal(yamlOut.err, "");
+  assert.equal(yamlOut.out, byId.get("ietf-rfc")!.yaml);
+  const yamlProfile = loadProfile(yamlOut.out);
+  assert.deepEqual(
+    instanceTypes(lmlProfile),
+    instanceTypes(yamlProfile),
+    "the LML and YAML realizations declare the same instances",
+  );
+
+  // Every convention's sources are the catalogue's exact sources and load.
+  for (const entry of catalogue) {
+    const lml = await run(["init", entry.id]);
+    assert.equal(lml.status, 0, lml.err);
+    assert.equal(lml.out, entry.lml);
+    const yaml = await run(["init", entry.id, "--format", "yaml"]);
+    assert.equal(yaml.status, 0, yaml.err);
+    assert.equal(yaml.out, entry.yaml);
+    assert.deepEqual(
+      instanceTypes(await loadLml(lml.out)),
+      instanceTypes(loadProfile(yaml.out)),
+      `${entry.id}: the LML and YAML realizations declare the same instances`,
+    );
+  }
+
+  // --out writes the source to FILE instead of printing it.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaleidl-cli-init-"));
+  try {
+    const lmlFile = path.join(dir, "ietf-rfc.lml");
+    const written = await run(["init", "ietf-rfc", "--out", lmlFile]);
+    assert.equal(written.status, 0);
+    assert.equal(written.err, "");
+    const lmlSource = fs.readFileSync(lmlFile, "utf-8");
+    assert.equal(lmlSource, byId.get("ietf-rfc")!.lml);
+    assert.equal(written.out, `${lmlFile}\t${Buffer.byteLength(lmlSource, "utf8")} bytes\n`);
+    assert.ok(Object.keys((await loadLml(lmlSource)).instances).length > 0);
+
+    const yamlFile = path.join(dir, "ietf-rfc.yaml");
+    const writtenYaml = await run(["init", "ietf-rfc", "--format", "yaml", "--out", yamlFile]);
+    assert.equal(writtenYaml.status, 0);
+    assert.equal(writtenYaml.err, "");
+    const yamlSource = fs.readFileSync(yamlFile, "utf-8");
+    assert.equal(yamlSource, byId.get("ietf-rfc")!.yaml);
+    assert.equal(writtenYaml.out, `${yamlFile}\t${Buffer.byteLength(yamlSource, "utf8")} bytes\n`);
+    loadProfile(yamlSource);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Unknown convention exits 2 and names the valid ids.
+  const unknown = await run(["init", "nope"]);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.err, /kaleidl: unknown convention "nope"/);
+  for (const entry of catalogue) {
+    assert.ok(unknown.err.includes(entry.id), `the error names ${entry.id}`);
+  }
+
+  // Missing argument and invalid format are usage errors.
+  const missing = await run(["init"]);
+  assert.equal(missing.status, 2);
+  assert.match(missing.err, /usage: kaleidl init/);
+  const badFormat = await run(["init", "ietf-rfc", "--format", "xml"]);
+  assert.equal(badFormat.status, 2);
+  assert.match(badFormat.err, /invalid value "xml"/);
 });
 
 const DIFF_OLD_YAML = `schema: mn112/1

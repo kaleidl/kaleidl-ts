@@ -2,6 +2,21 @@
 
 ### Added
 
+- Convention profiles in the CLI (kaleidl/kaleidl-ts#128,
+  kaleidl/kaleidl-testsuite#121): `kaleidl profile list [--json]` prints
+  the seven-convention catalogue synced from the testsuite's
+  `data/conventions.json` (`kaleidl-conventions/1`) — one
+  `id<TAB>title<TAB>description` line per convention (`ietf-rfc`,
+  `ieee-sa`, `legal`, `patents`, `academic`, `book`, `markdown-docs`),
+  or a JSON array of `{id, title, description}` entries with `--json`.
+  `kaleidl init <convention> [--format lml|yaml] [--out FILE]` writes
+  the convention's profile source (LML by default, the YAML realization
+  with `--format yaml`) to `FILE` or stdout; an unknown convention
+  exits 2 with the valid ids. The catalogue is vendored as
+  `data/conventions.json` and generated into `src/conventions-data.ts`
+  by `scripts/sync-conventions.mjs` (with a `--check` gate wired into
+  `npm run build`, the `sync-builtins.mjs` pattern).
+
 - MCP server (kaleidl/kaleidl-ts#126): `kaleidl mcp` runs a Model Context
   Protocol server over stdio — newline-delimited JSON-RPC 2.0 on
   stdin/stdout with no SDK and no new dependencies (`src/mcp.ts`, wired

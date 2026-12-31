@@ -2,7 +2,8 @@
  * The `kaleidl` command line (kaleidl/kaleidl-ts#109): the user-facing
  * subcommands mirroring kaleidl-ruby's `kaleidl` CLI, dispatched over the
  * package's public APIs — label, diff, verify, compile, to-lml, validate,
- * lint, lint-document, mcp, lsp and version.
+ * lint, lint-document, init (convention profiles), profile list, mcp,
+ * lsp and version.
  *
  * A profile path ending in `.yaml` or `.yml` parses as YAML, anything
  * else as LML (modules resolve relative to the profile file); `--compiled`
@@ -39,6 +40,7 @@ import {
 } from "./index.js";
 import { nodeLoaders, type NodeLoaders } from "./node-loaders.js";
 import { buildElement, documentRoot, walkIds } from "./document.js";
+import { CONVENTIONS_DATA } from "./conventions-data.js";
 import { createMcpServer } from "./mcp.js";
 import { serveLspStdio } from "./lsp-server.js";
 
@@ -86,6 +88,14 @@ commands:
       the grammar; printed to stdout, or written to OUT
   to-lml PROFILE
       print the canonical LML realization of a profile
+  init CONVENTION [--format lml|yaml] [--out FILE]
+      write a built-in convention profile source (default lml; yaml
+      writes the YAML realization) to FILE, or to stdout when --out is
+      omitted; see \`profile list\` for the conventions
+  profile list [--json]
+      list the built-in convention profiles: one line per convention
+      id<TAB>title<TAB>description, or a JSON array of
+      {id, title, description} entries with --json
   validate [--json] PROFILE...
       load each profile; the first failure exits 1 (--json prints a
       {path: {ok, instances} | {ok: false, error}} object)
@@ -145,6 +155,8 @@ const VERIFY_USAGE =
   "usage: kaleidl verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT";
 const COMPILE_USAGE = "usage: kaleidl compile PROFILE [OUT]";
 const TO_LML_USAGE = "usage: kaleidl to-lml PROFILE";
+const INIT_USAGE = "usage: kaleidl init <convention> [--format lml|yaml] [--out FILE]";
+const PROFILE_USAGE = "usage: kaleidl profile list [--json]";
 const VALIDATE_USAGE = "usage: kaleidl validate [--json] PROFILE...";
 const LINT_USAGE = "usage: kaleidl lint [--format text|json|sarif] [--json] [--sarif] PROFILE...";
 const MCP_USAGE = "usage: kaleidl mcp";
@@ -510,6 +522,88 @@ async function toLmlCommand(argv: string[], io: CliIo): Promise<number> {
   return 0;
 }
 
+interface Convention {
+  id: string;
+  title: string;
+  description: string;
+  lml: string;
+  yaml: string;
+}
+
+/** The built-in convention profile catalogue (kaleidl/kaleidl-testsuite#121),
+ * in catalogue order. */
+const CONVENTIONS: Convention[] = (
+  CONVENTIONS_DATA as { conventions: Convention[] }
+).conventions;
+
+/** `kaleidl init <convention>`: write a convention profile source (LML
+ * by default, the YAML realization with `--format yaml`) to `--out
+ * FILE` or stdout. */
+async function initCommand(argv: string[], io: CliIo): Promise<number> {
+  const { values, positionals } = parseCommand(
+    argv,
+    { format: { type: "string" }, out: { type: "string" } },
+    INIT_USAGE,
+  );
+  const conventionId = positionals[0];
+  if (conventionId === undefined) throw usageFailure(INIT_USAGE);
+  const formatOption = stringOption(values, "format", INIT_USAGE);
+  const format = formatOption ?? "lml";
+  if (!["lml", "yaml"].includes(format)) {
+    throw new Failure(
+      `option --format: invalid value ${JSON.stringify(format)} (expected lml, yaml)`,
+      2,
+    );
+  }
+  const convention = CONVENTIONS.find((entry) => entry.id === conventionId);
+  if (convention === undefined) {
+    throw new Failure(
+      `unknown convention ${JSON.stringify(conventionId)} (valid conventions: ${CONVENTIONS.map((entry) => entry.id).join(", ")})`,
+      2,
+    );
+  }
+  const source = format === "yaml" ? convention.yaml : convention.lml;
+  const outPath = stringOption(values, "out", INIT_USAGE);
+  if (outPath !== undefined) {
+    fs.writeFileSync(outPath, source, "utf-8");
+    io.out(`${outPath}\t${Buffer.byteLength(source, "utf8")} bytes\n`);
+  } else {
+    io.out(source.endsWith("\n") ? source : `${source}\n`);
+  }
+  return 0;
+}
+
+async function profileCommand(argv: string[], io: CliIo): Promise<number> {
+  const [subcommand, ...rest] = argv;
+  if (subcommand === "list") return profileListCommand(rest, io);
+  if (subcommand === undefined) throw usageFailure(PROFILE_USAGE);
+  throw new Failure(
+    `unknown profile subcommand ${JSON.stringify(subcommand)} (see \`kaleidl help\`)`,
+    2,
+  );
+}
+
+/** `kaleidl profile list`: the convention catalogue — one
+ * `id<TAB>title<TAB>description` line per convention, or a JSON array
+ * of `{id, title, description}` entries in catalogue order. */
+async function profileListCommand(argv: string[], io: CliIo): Promise<number> {
+  const { values, positionals } = parseCommand(argv, { json: { type: "boolean" } }, PROFILE_USAGE);
+  if (positionals.length > 0) throw usageFailure(PROFILE_USAGE);
+  if (values.json) {
+    const entries = CONVENTIONS.map(({ id, title, description }) => ({
+      id,
+      title,
+      description,
+    }));
+    io.out(`${JSON.stringify(entries)}\n`);
+  } else {
+    for (const convention of CONVENTIONS) {
+      io.out(`${convention.id}\t${convention.title}\t${convention.description}\n`);
+    }
+  }
+  return 0;
+}
+
 async function validateCommand(argv: string[], io: CliIo): Promise<number> {
   const { values, positionals } = parseCommand(argv, { json: { type: "boolean" } }, VALIDATE_USAGE);
   if (positionals.length === 0) throw usageFailure(VALIDATE_USAGE);
@@ -830,6 +924,10 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
         return await compileCommand(rest, io);
       case "to-lml":
         return await toLmlCommand(rest, io);
+      case "init":
+        return await initCommand(rest, io);
+      case "profile":
+        return await profileCommand(rest, io);
       case "validate":
         return await validateCommand(rest, io);
       case "lint":
