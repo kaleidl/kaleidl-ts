@@ -2,6 +2,20 @@
 
 ### Added
 
+- MCP server document lint, label report and catalogue tools
+  (kaleidl/kaleidl-ts#145): `kaleidl mcp` advertises twelve read-only
+  tools. New: `lint_document` (`{ findings: [{ code, severity, element,
+  message }] }`, the document lint of `lintDocument`); `label_report`
+  (`{ labels, anchors, errors }`, the `label-report.json` shape of
+  `Engine.labelReport`, with the optional host `labels` vocabulary);
+  `list_conventions` / `get_convention` and `list_flavors` /
+  `get_flavor` (the built-in convention and Metanorma flavor
+  catalogues; an unknown id is a tool error `KALEIDL_UNKNOWN_CONVENTION`
+  / `KALEIDL_UNKNOWN_FLAVOR` with `isError: true`). The protocol
+  surface, JSON-RPC error semantics, `readOnlyHint` annotations and the
+  dependency-free CJS-safe server are unchanged; `docs/mcp.md` documents
+  the new tools, schemas and examples.
+
 - Library-level convention and flavor catalogues (kaleidl/kaleidl-ts#144,
   kaleidl/kaleidl-testsuite#121, kaleidl/kaleidl-testsuite#133): the
   library entry exports `CONVENTIONS_SCHEMA`, the `Convention` type,

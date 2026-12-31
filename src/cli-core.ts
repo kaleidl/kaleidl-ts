@@ -127,9 +127,11 @@ commands:
       --json / --sarif are shorthands for those formats
   mcp
       run the MCP (Model Context Protocol) server on stdio:
-      newline-delimited JSON-RPC 2.0 on stdin/stdout with six read-only
+      newline-delimited JSON-RPC 2.0 on stdin/stdout with twelve read-only
       tools — validate_profile, lint_profile, label_document,
-      format_lml, list_sequences and explain_label (see docs/mcp.md)
+      format_lml, list_sequences, explain_label, lint_document,
+      label_report, list_conventions, get_convention, list_flavors and
+      get_flavor (see docs/mcp.md)
   lsp [--stdio]
       the LML language server over stdin/stdout (Content-Length framed
       JSON-RPC): diagnostics, completion, hover, document symbols,

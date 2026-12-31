@@ -255,7 +255,7 @@ claude mcp add kaleidl -- npx -y kaleidl mcp
 ```
 
 It answers `initialize`, `notifications/initialized`, `ping`,
-`tools/list` and `tools/call`, and advertises six read-only tools
+`tools/list` and `tools/call`, and advertises twelve read-only tools
 (`annotations: { readOnlyHint: true }`):
 
 - `validate_profile` — load a profile from its source text and report
@@ -269,7 +269,23 @@ It answers `initialize`, `notifications/initialized`, `ping`,
 - `list_sequences` — the 34 built-in sequences with value previews;
 - `explain_label` — one element's manifest record (`assignment`,
   `reference`, `hierarchical`, `sequence_value`, `position`,
-  `labeller_id`), or a tool error when the element has no label.
+  `labeller_id`, `anchor`), or a tool error when the element has no
+  label;
+- `lint_document` — the profile-free document lint findings
+  (`{ findings: [{ code, severity, element, message }] }`, the shape of
+  `kaleidl lint-document --format json`);
+- `label_report` — the error-tolerant label report `{ labels, anchors,
+  errors }` (`Engine#labelReport`, the shape of `kaleidl label-report`):
+  per-element failures are reported in `errors` and the elements that
+  rendered keep their labels;
+- `list_conventions` / `get_convention` — the seven-convention profile
+  library (`{ conventions: [{ id, title, description }] }`; `{ id,
+  title, description, lml, yaml }`; an unknown id is a
+  `KALEIDL_UNKNOWN_CONVENTION` tool error);
+- `list_flavors` / `get_flavor` — the 36 Metanorma flavor profiles
+  (`{ flavors: [{ id, title, description }] }`; `{ id, title,
+  description, lml, yaml }`; an unknown id is a `KALEIDL_UNKNOWN_FLAVOR`
+  tool error).
 
 Profile input is the profile source text (`format: "lml"` by default,
 `"yaml"` for a YAML realization); a document is the testsuite JSON

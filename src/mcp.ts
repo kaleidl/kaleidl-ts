@@ -1,19 +1,21 @@
 /**
- * The MCP server (kaleidl/kaleidl-ts#126): `kaleidl mcp` speaks the
- * Model Context Protocol over stdio — newline-delimited JSON-RPC 2.0 on
- * stdin/stdout, with no SDK and no new dependencies. The protocol
- * surface is `initialize`, `notifications/initialized`, `ping`,
- * `tools/list` and `tools/call`, over six read-only tools that load a
- * profile from its source text, lint it, label a content tree, print
- * its canonical LML, list the built-in sequences and explain one
- * element's label.
+ * The MCP server (kaleidl/kaleidl-ts#126, kaleidl/kaleidl-ts#145):
+ * `kaleidl mcp` speaks the Model Context Protocol over stdio —
+ * newline-delimited JSON-RPC 2.0 on stdin/stdout, with no SDK and no new
+ * dependencies. The protocol surface is `initialize`,
+ * `notifications/initialized`, `ping`, `tools/list` and `tools/call`,
+ * over twelve read-only tools that load a profile from its source text,
+ * lint it, label a content tree, print its canonical LML, list the
+ * built-in sequences, explain one element's label, lint a content tree
+ * on its own, report the error-tolerant label report, and browse the
+ * convention and Metanorma flavor profile catalogues.
  *
  * Protocol failures are JSON-RPC errors (parse error -32700, invalid
  * request -32600, method not found -32601, invalid params -32602);
  * a tool that fails at run time — a profile that does not load, a
- * document that does not label, an element with no label — is a
- * successful `tools/call` result carrying `isError: true` and a text
- * content item `CODE: message`.
+ * document that does not label, an element with no label, an unknown
+ * catalogue id — is a successful `tools/call` result carrying
+ * `isError: true` and a text content item `CODE: message`.
  *
  * CJS-safe like cli-core: no `import.meta` and no top-level await.
  */
@@ -21,8 +23,13 @@ import {
   BUILTIN_SEQUENCE_SPECS,
   DEFAULT_SEQUENCES,
   Engine,
+  convention,
+  conventions,
   diagnosticFor,
+  flavor,
+  flavors,
   lint,
+  lintDocument,
   loadProfile as loadYamlProfile,
   profileToLml,
   valueFor,
@@ -50,6 +57,14 @@ export const UNKNOWN_ELEMENT_CODE = "KALEIDL_UNKNOWN_ELEMENT";
 
 /** The tool-error code when the element exists but has no label. */
 export const NO_LABEL_CODE = "KALEIDL_NO_LABEL";
+
+/** The tool-error code when the named convention is not in the
+ * convention profile library. */
+export const UNKNOWN_CONVENTION_CODE = "KALEIDL_UNKNOWN_CONVENTION";
+
+/** The tool-error code when the named flavor is not in the Metanorma
+ * flavor profile corpus. */
+export const UNKNOWN_FLAVOR_CODE = "KALEIDL_UNKNOWN_FLAVOR";
 
 export interface McpToolAnnotations {
   readOnlyHint: boolean;
@@ -94,7 +109,7 @@ const LABELS_PROPERTY = {
 
 const READ_ONLY: McpToolAnnotations = { readOnlyHint: true };
 
-/** The six tools `tools/list` advertises. */
+/** The twelve tools `tools/list` advertises. */
 export const MCP_TOOLS: McpTool[] = [
   {
     name: "validate_profile",
@@ -188,6 +203,104 @@ export const MCP_TOOLS: McpTool[] = [
     },
     annotations: READ_ONLY,
   },
+  {
+    name: "lint_document",
+    description:
+      "Lint a content tree without a profile: elements without an id, " +
+      "duplicate element ids, self targets and dangling targets, in " +
+      "depth-first pre-order — the shape of `kaleidl lint-document " +
+      "--format json`.",
+    inputSchema: {
+      type: "object",
+      properties: { document: DOCUMENT_PROPERTY },
+      required: ["document"],
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "label_report",
+    description:
+      "Label a content tree error-tolerantly: a per-element rendering " +
+      "failure is recorded in errors instead of aborting the run, and the " +
+      "elements that rendered keep their labels and anchors — the " +
+      "label-report.json shape { labels, anchors, errors }.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        ...PROFILE_PROPERTIES,
+        document: DOCUMENT_PROPERTY,
+        labels: LABELS_PROPERTY,
+      },
+      required: ["profile", "document"],
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "list_conventions",
+    description:
+      "List the built-in convention profile library in catalogue order: " +
+      "each profile's id, title and description.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "get_convention",
+    description:
+      "Get one built-in convention profile by id: its title, description " +
+      "and both profile sources (lml and yaml). An unknown id is a tool " +
+      "error KALEIDL_UNKNOWN_CONVENTION.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: {
+          type: "string",
+          minLength: 1,
+          description: "The convention id (e.g. \"ietf-rfc\").",
+        },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "list_flavors",
+    description:
+      "List the Metanorma flavor profile corpus in catalogue order: each " +
+      "profile's id, title and description.",
+    inputSchema: {
+      type: "object",
+      properties: {},
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+  },
+  {
+    name: "get_flavor",
+    description:
+      "Get one Metanorma flavor profile by id: its title, description " +
+      "and both profile sources (lml and yaml). An unknown id is a tool " +
+      "error KALEIDL_UNKNOWN_FLAVOR.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        id: {
+          type: "string",
+          minLength: 1,
+          description: "The flavor id (e.g. \"iso\").",
+        },
+      },
+      required: ["id"],
+      additionalProperties: false,
+    },
+    annotations: READ_ONLY,
+  },
 ];
 
 /** The stdio server's dependencies. */
@@ -270,6 +383,15 @@ function requireString(args: Record<string, unknown>, name: string): string {
     throw new InvalidParamsError(`${JSON.stringify(name)} must be a string`);
   }
   return value;
+}
+
+/** The `id` argument of the catalogue lookup tools: a non-empty string. */
+function requireCatalogueId(args: Record<string, unknown>): string {
+  const id = requireString(args, "id");
+  if (id === "") {
+    throw new InvalidParamsError('"id" must be a non-empty string');
+  }
+  return id;
 }
 
 function profileFormat(args: Record<string, unknown>): "lml" | "yaml" {
@@ -426,6 +548,85 @@ async function callTool(
         `element ${JSON.stringify(elementId)} has no label under this profile`,
       );
     }
+    case "lint_document": {
+      const element = buildElement(documentRoot(documentValue(args)));
+      const findings = lintDocument(element).map((finding) => ({
+        code: finding.code,
+        severity: finding.severity,
+        element: finding.element,
+        message: finding.message,
+      }));
+      return { findings };
+    }
+    case "label_report": {
+      const profile = await loadProfile(options, args);
+      const root = documentRoot(documentValue(args));
+      const labels = labelsVocabulary(args);
+      const report = new Engine(profile, labels).labelReport(buildElement(root));
+      const out: Record<string, { assignment: string; reference: string }> = {};
+      for (const [id, label] of Object.entries(report.result.labelsByElementId())) {
+        out[id] = { assignment: label.value, reference: label.reference };
+      }
+      return {
+        labels: out,
+        anchors: report.result.anchorsByElementId(),
+        errors: report.errors.map((error) => ({
+          element: error.element,
+          code: error.code,
+          message: error.message,
+        })),
+      };
+    }
+    case "list_conventions": {
+      const entries = conventions().map(({ id, title, description }) => ({
+        id,
+        title,
+        description,
+      }));
+      return { conventions: entries };
+    }
+    case "get_convention": {
+      const id = requireCatalogueId(args);
+      const entry = convention(id);
+      if (entry === undefined) {
+        throw new ToolError(
+          UNKNOWN_CONVENTION_CODE,
+          `no convention with id ${JSON.stringify(id)}`,
+        );
+      }
+      return {
+        id: entry.id,
+        title: entry.title,
+        description: entry.description,
+        lml: entry.lml,
+        yaml: entry.yaml,
+      };
+    }
+    case "list_flavors": {
+      const entries = flavors().map(({ id, title, description }) => ({
+        id,
+        title,
+        description,
+      }));
+      return { flavors: entries };
+    }
+    case "get_flavor": {
+      const id = requireCatalogueId(args);
+      const entry = flavor(id);
+      if (entry === undefined) {
+        throw new ToolError(
+          UNKNOWN_FLAVOR_CODE,
+          `no flavor with id ${JSON.stringify(id)}`,
+        );
+      }
+      return {
+        id: entry.id,
+        title: entry.title,
+        description: entry.description,
+        lml: entry.lml,
+        yaml: entry.yaml,
+      };
+    }
     default:
       throw new RpcError(INVALID_PARAMS, `Invalid params: unknown tool ${JSON.stringify(name)}`);
   }
@@ -475,8 +676,10 @@ function initializeResult(
     capabilities: { tools: {} },
     serverInfo: { name: MCP_SERVER_NAME, version: options.version },
     instructions:
-      "Validate, lint, label and explain MN 112 (LADL) profiles and content " +
-      "trees. Profile input is source text (LML by default, YAML with " +
+      "Validate, lint, label, explain, document-lint and error-tolerantly " +
+      "report MN 112 (LADL) profiles and content trees, and browse the " +
+      "built-in convention and Metanorma flavor profile catalogues. Profile " +
+      "input is source text (LML by default, YAML with " +
       'format: "yaml"); a document is the testsuite JSON tree.',
   };
 }

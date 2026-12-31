@@ -2,9 +2,11 @@
 
 `kaleidl mcp` runs a Model Context Protocol (MCP) server over stdio so
 agents and AI tools can validate, lint, label and explain MN 112 (LADL)
-profiles and content trees. It ships in the `kaleidl` package itself —
-no SDK, no extra dependencies, no network: everything runs locally over
-the same engine and loaders as the CLI.
+profiles and content trees, lint a content tree on its own, get an
+error-tolerant label report, and browse the built-in convention and
+Metanorma flavor profile catalogues. It ships in the `kaleidl` package
+itself — no SDK, no extra dependencies, no network: everything runs
+locally over the same engine and loaders as the CLI.
 
 ## Running
 
@@ -85,8 +87,8 @@ printf '%s\n' \
   `capabilities: { tools: {} }`, `serverInfo: { name: "kaleidl",
   version }` (the package version) and a short `instructions` string.
 - **`ping`** answers `{}`.
-- **`tools/list`** returns the six tools below. Every tool declares a
-  JSON Schema `inputSchema` (`additionalProperties: false`) and
+- **`tools/list`** returns the twelve tools below. Every tool declares
+  a JSON Schema `inputSchema` (`additionalProperties: false`) and
   `annotations: { readOnlyHint: true }` — all tools are read-only and
   side-effect free.
 - **`tools/call`** takes `{ "name": string, "arguments": object }`.
@@ -103,9 +105,10 @@ Protocol failures are JSON-RPC error responses:
 | `-32602` | Invalid params — an unknown tool, an undeclared argument, a missing required argument or a wrong argument type |
 
 A tool that fails while running — a profile that does not load, a
-document that does not label, an element with no label — is **not** a
-protocol error. Per MCP it is a successful `tools/call` result with
-`isError: true` and a single text content item `CODE: message`:
+document that does not label, an element with no label, an unknown
+catalogue id — is **not** a protocol error. Per MCP it is a successful
+`tools/call` result with `isError: true` and a single text content item
+`CODE: message`:
 
 ```json
 {
@@ -121,9 +124,12 @@ protocol error. Per MCP it is a successful `tools/call` result with
 The codes are the Precono diagnostic codes (`KALEIDL_PARSE_ERROR`,
 `KALEIDL_RESOLUTION_ERROR`, `KALEIDL_SEQUENCE_EXHAUSTED`,
 `KALEIDL_ERROR`; an LML grammar parse failure is `KALEIDL_PARSE_ERROR`)
-plus two tool codes from `explain_label`: `KALEIDL_UNKNOWN_ELEMENT` (no
+plus tool codes from `explain_label`: `KALEIDL_UNKNOWN_ELEMENT` (no
 element with that id is in the document) and `KALEIDL_NO_LABEL` (the
-element is in the document but the profile does not label it).
+element is in the document but the profile does not label it), and from
+the catalogue lookups: `KALEIDL_UNKNOWN_CONVENTION` (`get_convention`
+with an id not in the convention library) and `KALEIDL_UNKNOWN_FLAVOR`
+(`get_flavor` with an id not in the Metanorma flavor corpus).
 
 ### Results
 
@@ -156,10 +162,10 @@ Common arguments:
   explaining this (use the CLI's file-based `kaleidl label` /
   `kaleidl to-lml` for those).
 - `format` (`"lml"` | `"yaml"`, optional, default `"lml"`).
-- `document` (object or JSON string, required by the labeling tools) —
-  the content tree in the testsuite vectors' shape: a `{ "root": … }`
-  object or the bare element carrying `id`, `type`, `context`,
-  `definition`, `number`, `target` and `children`.
+- `document` (object or JSON string, required by the labeling and
+  document-lint tools) — the content tree in the testsuite vectors'
+  shape: a `{ "root": … }` object or the bare element carrying `id`,
+  `type`, `context`, `definition`, `number`, `target` and `children`.
 - `labels` (object of strings, optional) — host label vocabulary:
   `{ key: Fluent pattern }` entries merged over the default English
   vocabulary for `{token}` placeholders in templates.
@@ -309,9 +315,10 @@ The `labels` argument overrides vocabulary tokens:
 
 gives `{ "c1": { "assignment": "1", "reference": "Article 1" } }`.
 
-`label_document` does not include an `anchors` field yet — the anchors
-API is not part of the TypeScript engine on this release; the field
-will be added alongside it without changing the label shape.
+`label_document` returns only the labels map (the shape of
+`kaleidl label --format json`); use `label_report` for the labels,
+anchors and per-element errors together, or `explain_label` for one
+element's anchor.
 
 ### `format_lml`
 
@@ -398,6 +405,153 @@ When the element has no label the call is a tool error:
   when no element carries that id;
 - `KALEIDL_NO_LABEL: element "doc" has no label under this profile`
   when the element exists but the profile does not label it.
+
+### `lint_document`
+
+Lint a content tree without a profile: elements without an id
+(`missing_element_id`), duplicate element ids (`duplicate_element_id`),
+self targets (`self_target`) and dangling targets (`dangling_target`), in
+depth-first pre-order — the same findings and order as
+`kaleidl lint-document --format json` and `lintDocument`.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 7,
+  "method": "tools/call",
+  "params": {
+    "name": "lint_document",
+    "arguments": { "document": { "root": { "type": "document", "id": "doc", "children": [{ "type": "clause", "id": "a", "target": "a" }] } } }
+  }
+}
+```
+
+Payload: `{ findings: [{ code, severity, element, message }] }`, with
+`element` null for an element that has no id:
+
+```json
+{ "findings": [{ "code": "self_target", "severity": "error", "element": "a", "message": "Element 'a' targets itself." }] }
+```
+
+A document that is not valid JSON or has no element type is a tool
+error (`KALEIDL_PARSE_ERROR`).
+
+### `label_report`
+
+Label a content tree error-tolerantly (`Engine#labelReport`): a
+per-element rendering failure is recorded in `errors` and that element is
+omitted from the labels and anchors while every element that rendered
+keeps its label — the shape of `vectors/expected/label-report.json` and
+`kaleidl label-report`.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 8,
+  "method": "tools/call",
+  "params": {
+    "name": "label_report",
+    "arguments": {
+      "profile": "<lml text>",
+      "document": { "root": { "type": "document", "id": "doc", "children": [] } }
+    }
+  }
+}
+```
+
+Payload:
+
+```json
+{
+  "labels": { "c1": { "assignment": "1", "reference": "Clause 1" } },
+  "anchors": { "c1": "clause-1" },
+  "errors": [
+    { "element": "r_dangling", "code": "KALEIDL_RESOLUTION_ERROR", "message": "target reference names no labeled element: \"ghost\"" }
+  ]
+}
+```
+
+`labels` and `anchors` are keyed by element id in document order (the
+anchors map omits elements without an anchor); `errors` is in
+document/plan order, each `{ element, code, message }` with `element`
+null for an element that has no id (or the single planning failure).
+`format` and `labels` behave as for `label_document`. A report with
+errors is a **successful** result — inspect `errors`; only a profile or
+document failure is a tool error (`isError: true`).
+
+### `list_conventions`
+
+List the built-in convention profile library in catalogue order.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 9,
+  "method": "tools/call",
+  "params": { "name": "list_conventions", "arguments": {} }
+}
+```
+
+Payload: `{ conventions: [{ id, title, description }] }` — the seven
+conventions `ietf-rfc`, `ieee-sa`, `legal`, `patents`, `academic`,
+`book` and `markdown-docs`.
+
+### `get_convention`
+
+Get one convention profile by id: its title, description and both profile
+sources.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 10,
+  "method": "tools/call",
+  "params": { "name": "get_convention", "arguments": { "id": "ietf-rfc" } }
+}
+```
+
+Payload: `{ id, title, description, lml, yaml }`. The `lml` source can
+be passed straight back to the profile tools (or written to a file for
+`kaleidl label`). An unknown id is a tool error:
+
+```json
+{ "content": [{ "type": "text", "text": "KALEIDL_UNKNOWN_CONVENTION: no convention with id \"nope\"" }], "isError": true }
+```
+
+### `list_flavors`
+
+List the Metanorma flavor profile corpus in catalogue order.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 11,
+  "method": "tools/call",
+  "params": { "name": "list_flavors", "arguments": {} }
+}
+```
+
+Payload: `{ flavors: [{ id, title, description }] }` — the 36 flavors
+`bipm` through `wmo`, in stable id order.
+
+### `get_flavor`
+
+Get one Metanorma flavor profile by id.
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 12,
+  "method": "tools/call",
+  "params": { "name": "get_flavor", "arguments": { "id": "iso" } }
+}
+```
+
+Payload: `{ id, title, description, lml, yaml }`. An unknown id is a
+tool error: `KALEIDL_UNKNOWN_FLAVOR: no flavor with id "nope"`.
+
+For both catalogue lookups, a missing, empty or non-string `id`, or an
+undeclared argument, is a JSON-RPC invalid params error (-32602).
 
 ## Notes
 
