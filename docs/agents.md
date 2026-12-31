@@ -30,6 +30,17 @@ installed straight from the repository:
 npx skills add kaleidl/kaleidl-ts
 ```
 
+The frontmatter carries `metadata.author: Ribose Inc.` and a
+`metadata.version` synced to `package.json`. CI validates the skill with the
+Agent Skills reference validator:
+
+```sh
+npx -y skills-ref@0.1.5 validate skills/kaleidl-labeling
+```
+
+`test/agent-distribution.test.ts` pins the frontmatter, the version sync and
+the npm tarball contents (`skills/kaleidl-labeling/SKILL.md` and `server.json`).
+
 ## AGENTS.md
 
 [`AGENTS.md`](../AGENTS.md) is the repository guide for coding agents that
@@ -78,8 +89,14 @@ transport, runtime `npx` with `-y`, and the `mcp` package argument. Its
 `version` (and the package entry's `version`) is kept in sync with
 `package.json`, and `server.json`'s `name` matches `mcpName` in `package.json`
 as the registry's npm ownership verification requires. `test/agents.test.ts`
-enforces the structure and the version sync. The manifest is published to the
-MCP Registry only after the matching npm version is live.
+and `test/agent-distribution.test.ts` enforce the structure and the version
+sync, and `server.json` ships in the npm tarball (`package.json` `files`
+includes `server.json`). CI validates the manifest against the pinned MCP
+Registry schema it declares
+(`https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`)
+with `ajv-cli@5.0.0` (`ajv-formats@3.0.1` for its `uri` formats); the
+equivalent local check is `mcp-publisher validate server.json`. The manifest is
+published to the MCP Registry only after the matching npm version is live.
 
 ## CLI and JSON surfaces
 

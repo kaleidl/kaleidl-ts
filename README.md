@@ -41,6 +41,14 @@ see [Markdown numbering with remark](#markdown-numbering-with-remark)).
   `claude mcp add kaleidl -- npx -y kaleidl mcp`. The MCP Registry manifest is
   [`server.json`](server.json); [docs/agents.md](docs/agents.md) maps all the
   agent surfaces.
+- **Agent distribution validation** — CI runs the Agent Skills reference
+  validator
+  (`npx -y skills-ref@0.1.5 validate skills/kaleidl-labeling`) and validates
+  [`server.json`](server.json) against the pinned MCP Registry schema
+  (`https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`);
+  `test/agent-distribution.test.ts` keeps the skill's `metadata.version` and
+  the manifest in sync with `package.json` and checks that both ship in the
+  npm tarball.
 - **CLI quickstart** — the [Command line](#command-line) reference below.
 
 ## Usage
