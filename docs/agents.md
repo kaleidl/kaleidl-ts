@@ -58,10 +58,40 @@ stdio — newline-delimited JSON-RPC 2.0, no SDK and no extra dependencies. It
 advertises twelve tools: `validate_profile`, `lint_profile`, `label_document`,
 `format_lml`, `list_sequences`, `explain_label`, `lint_document`,
 `label_report`, `list_conventions`, `get_convention`, `list_flavors` and
-`get_flavor`. It is dual-era: the modern `2026-07-28` revision
-(`server/discover`, per-request `_meta`, `resultType`, `ttlMs`/`cacheScope`)
-is served alongside the legacy initialize-based revisions (`2025-11-25` and
-earlier).
+`get_flavor`. Each tool declares a `title` and a JSON Schema 2020-12
+`outputSchema`, and a successful `tools/call` result carries
+`structuredContent` (the same JSON object as the backwards-compatible text
+content item); a tool error keeps `isError: true` and its `CODE: message`
+text and carries no `structuredContent`. It is dual-era: the modern
+`2026-07-28` revision (`server/discover`, per-request `_meta`, `resultType`,
+`ttlMs`/`cacheScope`) is served alongside the legacy initialize-based
+revisions (`2025-11-25` and earlier).
+
+### MCP resources
+
+The capabilities advertise `resources: { listChanged: false }`. The static
+catalogues are served as `application/json` resources (the same JSON payloads
+as the matching tools); `resources/templates/list` carries the per-id
+profile templates, and an unknown resource is `-32602`.
+
+| Resource | URI | Payload |
+| --- | --- | --- |
+| Built-in sequences | `kaleidl://sequences` | `{ sequences: [{ name, type, preview }] }` (`list_sequences`) |
+| Convention profiles | `kaleidl://conventions` | `{ conventions: [{ id, title, description }] }` (`list_conventions`) |
+| One convention profile | `kaleidl://conventions/{id}` | `{ id, title, description, lml, yaml }` (`get_convention`) |
+| Metanorma flavor profiles | `kaleidl://flavors` | `{ flavors: [{ id, title, description }] }` (`list_flavors`) |
+| One Metanorma flavor profile | `kaleidl://flavors/{id}` | `{ id, title, description, lml, yaml }` (`get_flavor`) |
+
+### MCP prompts
+
+The capabilities advertise `prompts: { listChanged: false }`. Three worked
+prompts return a single `user` message naming the task and the tools to call:
+
+| Prompt | Arguments | Task |
+| --- | --- | --- |
+| `label-document` | `profile`, `document` (required) | Label a content tree with a profile (`label_document`, `explain_label`, `label_report`) |
+| `validate-profile` | `profile` (required) | Validate a profile and report its errors and findings (`validate_profile`, `lint_profile`, `format_lml`) |
+| `choose-profile` | `use_case` (required) | Pick the closest built-in convention or flavor profile for a use case (`list_conventions`, `list_flavors`, `get_convention`, `get_flavor`, `validate_profile`) |
 
 Register it with Claude Code:
 

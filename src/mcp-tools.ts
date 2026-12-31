@@ -1,9 +1,10 @@
 /**
- * The MCP tool registry and JSON-RPC 2.0 message handler shared by the
- * stdio server (`src/mcp.ts`, `kaleidl mcp`) and the hosted Streamable
- * HTTP endpoint (`worker/src/mcp.ts`, `POST /mcp`)
+ * The MCP tool registry, resource catalogue, prompt library and JSON-RPC
+ * 2.0 message handler shared by the stdio server (`src/mcp.ts`,
+ * `kaleidl mcp`) and the hosted Streamable HTTP endpoint
+ * (`worker/src/mcp.ts`, `POST /mcp`)
  * (kaleidl/kaleidl-ts#126, kaleidl/kaleidl-ts#145,
- * kaleidl/kaleidl-ts#154).
+ * kaleidl/kaleidl-ts#154, kaleidl/kaleidl-ts#162).
  *
  * The server is **dual-era**: it speaks both the legacy initialize-based
  * revisions (`2025-11-25` and earlier) and the modern, stateless
@@ -17,16 +18,29 @@
  * its source text, lint it, label a content tree, print its canonical
  * LML, list the built-in sequences, explain one element's label, lint a
  * content tree on its own, report the error-tolerant label report, and
- * browse the convention and Metanorma flavor profile catalogues.
+ * browse the convention and Metanorma flavor profile catalogues. Each
+ * tool declares a `title` and a JSON Schema 2020-12 `outputSchema`; a
+ * successful `tools/call` result carries the payload both as the text
+ * content item (backwards compatible) and as `structuredContent`, which
+ * conforms to the tool's `outputSchema`. A tool that fails at run time
+ * keeps `isError: true` and its `CODE: message` text item and carries
+ * no `structuredContent`.
+ *
+ * The server also exposes the static catalogues as MCP resources
+ * (`kaleidl://sequences`, `kaleidl://conventions`, `kaleidl://flavors`
+ * and the per-id `kaleidl://conventions/{id}` / `kaleidl://flavors/{id}`
+ * templates) and three worked prompts (`label-document`,
+ * `validate-profile`, `choose-profile`).
  *
  * Protocol failures are JSON-RPC errors (parse error -32700, invalid
- * request -32600, method not found -32601, invalid params -32602;
- * 2026-07-28 adds `UnsupportedProtocolVersion` -32022, `HeaderMismatch`
- * -32020 and `MissingRequiredClientCapability` -32021); a tool that
- * fails at run time — a profile that does not load, a document that
- * does not label, an element with no label, an unknown catalogue id —
- * is a successful `tools/call` result carrying `isError: true` and a
- * text content item `CODE: message`.
+ * request -32600, method not found -32601, invalid params -32602 —
+ * including an unknown resource or prompt; 2026-07-28 adds
+ * `UnsupportedProtocolVersion` -32022, `HeaderMismatch` -32020 and
+ * `MissingRequiredClientCapability` -32021); a tool that fails at run
+ * time — a profile that does not load, a document that does not label,
+ * an element with no label, an unknown catalogue id — is a successful
+ * `tools/call` result carrying `isError: true` and a text content item
+ * `CODE: message`.
  *
  * Edge-safe and CJS-safe: imports only the pure modules (`src/index.ts`,
  * `src/document.ts`) — no Node built-ins — and uses no `import.meta` and
@@ -91,18 +105,40 @@ export const MCP_DISCOVER_TTL_MS = 3600000;
  * is static and returned in a deterministic order). */
 export const MCP_TOOLS_LIST_TTL_MS = 300000;
 
+/** `ttlMs` on the 2026-era `resources/list` and
+ * `resources/templates/list` results (the resource catalogue and its
+ * templates are static). */
+export const MCP_RESOURCES_LIST_TTL_MS = 300000;
+
+/** `ttlMs` on the 2026-era `resources/read` result (the catalogue
+ * payloads are static). */
+export const MCP_RESOURCES_READ_TTL_MS = 300000;
+
+/** `ttlMs` on the 2026-era `prompts/list` result (the prompt library is
+ * static). */
+export const MCP_PROMPTS_LIST_TTL_MS = 300000;
+
 /** `cacheScope` on the cacheable 2026-era results: the responses are the
  * same for every caller and carry no user data. */
 export const MCP_CACHE_SCOPE = "public";
+
+/** The MIME type of every Kaleidl resource (`resources/list` and
+ * `resources/read`). */
+export const MCP_RESOURCE_MIME_TYPE = "application/json";
 
 /** The `instructions` guidance string returned by `initialize` and
  * `server/discover`. */
 export const MCP_INSTRUCTIONS =
   "Validate, lint, label, explain, document-lint and error-tolerantly " +
   "report MN 112 (LADL) profiles and content trees, and browse the " +
-  "built-in convention and Metanorma flavor profile catalogues. Profile " +
-  "input is source text (LML by default, YAML with " +
-  'format: "yaml"); a document is the testsuite JSON tree.';
+  "built-in convention and Metanorma flavor profile catalogues. Every " +
+  "tool returns structuredContent matching its outputSchema; the " +
+  "catalogues are also MCP resources (kaleidl://sequences, " +
+  "kaleidl://conventions, kaleidl://flavors and the per-id templates) " +
+  "and three worked prompts (label-document, validate-profile, " +
+  "choose-profile) are available. Profile input is source text (LML by " +
+  'default, YAML with format: "yaml"); a document is the testsuite ' +
+  "JSON tree.";
 
 /** JSON-RPC 2.0 / MCP error codes. */
 export const PARSE_ERROR = -32700;
@@ -132,12 +168,16 @@ export const UNKNOWN_FLAVOR_CODE = "KALEIDL_UNKNOWN_FLAVOR";
 
 export interface McpToolAnnotations {
   readOnlyHint: boolean;
+  idempotentHint: boolean;
+  openWorldHint: boolean;
 }
 
 export interface McpTool {
   name: string;
+  title: string;
   description: string;
   inputSchema: Record<string, unknown>;
+  outputSchema: Record<string, unknown>;
   annotations: McpToolAnnotations;
 }
 
@@ -171,12 +211,320 @@ const LABELS_PROPERTY = {
     "the default English vocabulary for {token} placeholders.",
 };
 
-const READ_ONLY: McpToolAnnotations = { readOnlyHint: true };
+/** The JSON Schema dialect every tool `outputSchema` declares (MCP's
+ * default dialect; 2026-07-28 `basic/index.md`, JSON Schema Usage). */
+export const JSON_SCHEMA_DIALECT = "https://json-schema.org/draft/2020-12/schema";
+
+const ERROR_RECORD_SCHEMA = {
+  type: "object",
+  properties: {
+    code: { type: "string", description: "The stable KALEIDL_* diagnostic code." },
+    message: { type: "string", description: "The diagnostic message." },
+  },
+  required: ["code", "message"],
+  additionalProperties: false,
+};
+
+const LABEL_SCHEMA = {
+  type: "object",
+  properties: {
+    assignment: { type: "string", description: "The local label (assignment form)." },
+    reference: { type: "string", description: "The global label (reference form)." },
+  },
+  required: ["assignment", "reference"],
+  additionalProperties: false,
+};
+
+const LABELS_MAP_SCHEMA = {
+  type: "object",
+  description: "Labels keyed by element id, in document order.",
+  additionalProperties: LABEL_SCHEMA,
+};
+
+const CATALOGUE_ENTRY_SCHEMA = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    title: { type: "string" },
+    description: { type: "string" },
+  },
+  required: ["id", "title", "description"],
+  additionalProperties: false,
+};
+
+const PROFILE_RECORD_SCHEMA = {
+  type: "object",
+  properties: {
+    id: { type: "string" },
+    title: { type: "string" },
+    description: { type: "string" },
+    lml: { type: "string", description: "The LML profile source." },
+    yaml: { type: "string", description: "The YAML realization." },
+  },
+  required: ["id", "title", "description", "lml", "yaml"],
+  additionalProperties: false,
+};
+
+const VALIDATE_PROFILE_OUTPUT_SCHEMA = {
+  $schema: JSON_SCHEMA_DIALECT,
+  type: "object",
+  description:
+    "Whether the profile loaded, how many instances it declares when it did, " +
+    "and every error it raises.",
+  properties: {
+    valid: { type: "boolean", description: "True when the profile loaded." },
+    instances: {
+      type: "integer",
+      minimum: 0,
+      description: "The number of instances declared (present when valid is true).",
+    },
+    errors: {
+      type: "array",
+      description: "The diagnostics raised when the profile did not load.",
+      items: ERROR_RECORD_SCHEMA,
+    },
+  },
+  required: ["valid", "errors"],
+  additionalProperties: false,
+};
+
+const LINT_PROFILE_OUTPUT_SCHEMA = {
+  $schema: JSON_SCHEMA_DIALECT,
+  type: "object",
+  description: "The profile lint findings, most severe first.",
+  properties: {
+    findings: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          code: { type: "string", description: "The check's stable code." },
+          severity: { type: "string", enum: ["error", "warning"] },
+          instance: {
+            type: ["string", "null"],
+            description: "The instance the finding names.",
+          },
+          message: { type: "string" },
+        },
+        required: ["code", "severity", "instance", "message"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["findings"],
+  additionalProperties: false,
+};
+
+const LABEL_DOCUMENT_OUTPUT_SCHEMA = {
+  $schema: JSON_SCHEMA_DIALECT,
+  type: "object",
+  description: "The labels keyed by element id, in document order.",
+  additionalProperties: LABEL_SCHEMA,
+};
+
+const FORMAT_LML_OUTPUT_SCHEMA = {
+  $schema: JSON_SCHEMA_DIALECT,
+  type: "object",
+  description: "The canonical LML realization of the profile.",
+  properties: {
+    lml: { type: "string" },
+  },
+  required: ["lml"],
+  additionalProperties: false,
+};
+
+const LIST_SEQUENCES_OUTPUT_SCHEMA = {
+  $schema: JSON_SCHEMA_DIALECT,
+  type: "object",
+  description: "The built-in MN 112 sequences in registry order.",
+  properties: {
+    sequences: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          name: {
+            type: "string",
+            description: "The sequence name a profile's sequence reference uses.",
+          },
+          type: {
+            type: "string",
+            enum: ["NumericSequence", "CharacterSequence"],
+            description: "The sequence model type.",
+          },
+          preview: {
+            type: "array",
+            items: { type: "string" },
+            description: "A preview of the sequence's first values.",
+          },
+        },
+        required: ["name", "type", "preview"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["sequences"],
+  additionalProperties: false,
+};
+
+const EXPLAIN_LABEL_OUTPUT_SCHEMA = {
+  $schema: JSON_SCHEMA_DIALECT,
+  type: "object",
+  description: "One element's label manifest record.",
+  properties: {
+    assignment: { type: "string", description: "The local label (assignment form)." },
+    reference: { type: "string", description: "The global label (reference form)." },
+    hierarchical: {
+      type: ["string", "null"],
+      description: "The ancestor-chain hierarchical path.",
+    },
+    sequence_value: {
+      type: ["string", "null"],
+      description: "The resolved sequence value at the element's position.",
+    },
+    position: {
+      type: ["integer", "null"],
+      description: "The 1-based position in the element's context.",
+    },
+    labeller_id: {
+      type: ["string", "null"],
+      description: "The model id of the labeller that produced the label.",
+    },
+    anchor: {
+      type: ["string", "null"],
+      description: "The element's anchor, or null when it has none.",
+    },
+  },
+  required: [
+    "assignment",
+    "reference",
+    "hierarchical",
+    "sequence_value",
+    "position",
+    "labeller_id",
+    "anchor",
+  ],
+  additionalProperties: false,
+};
+
+const LINT_DOCUMENT_OUTPUT_SCHEMA = {
+  $schema: JSON_SCHEMA_DIALECT,
+  type: "object",
+  description: "The profile-free document lint findings in depth-first pre-order.",
+  properties: {
+    findings: {
+      type: "array",
+      items: {
+        type: "object",
+        properties: {
+          code: { type: "string", description: "The check's stable code." },
+          severity: { type: "string", enum: ["error", "warning"] },
+          element: {
+            type: ["string", "null"],
+            description: "The element id the finding is about, or null.",
+          },
+          message: { type: "string" },
+        },
+        required: ["code", "severity", "element", "message"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["findings"],
+  additionalProperties: false,
+};
+
+const LABEL_REPORT_OUTPUT_SCHEMA = {
+  $schema: JSON_SCHEMA_DIALECT,
+  type: "object",
+  description:
+    "The error-tolerant label report: the labels and anchors of every " +
+    "element that rendered and the per-element rendering failures.",
+  properties: {
+    labels: LABELS_MAP_SCHEMA,
+    anchors: {
+      type: "object",
+      description:
+        "Anchors keyed by element id, in document order (elements without an anchor are omitted).",
+      additionalProperties: { type: "string" },
+    },
+    errors: {
+      type: "array",
+      description: "Per-element rendering failures, in document/plan order.",
+      items: {
+        type: "object",
+        properties: {
+          element: {
+            type: ["string", "null"],
+            description: "The element id, or null for an element without one.",
+          },
+          code: { type: "string", description: "The stable KALEIDL_* error code." },
+          message: { type: "string" },
+        },
+        required: ["element", "code", "message"],
+        additionalProperties: false,
+      },
+    },
+  },
+  required: ["labels", "anchors", "errors"],
+  additionalProperties: false,
+};
+
+const LIST_CONVENTIONS_OUTPUT_SCHEMA = {
+  $schema: JSON_SCHEMA_DIALECT,
+  type: "object",
+  description: "The built-in convention profile catalogue in catalogue order.",
+  properties: {
+    conventions: { type: "array", items: CATALOGUE_ENTRY_SCHEMA },
+  },
+  required: ["conventions"],
+  additionalProperties: false,
+};
+
+const GET_CONVENTION_OUTPUT_SCHEMA = {
+  $schema: JSON_SCHEMA_DIALECT,
+  type: "object",
+  description:
+    "One convention profile: its title, description and both profile sources.",
+  properties: PROFILE_RECORD_SCHEMA.properties,
+  required: PROFILE_RECORD_SCHEMA.required,
+  additionalProperties: false,
+};
+
+const LIST_FLAVORS_OUTPUT_SCHEMA = {
+  $schema: JSON_SCHEMA_DIALECT,
+  type: "object",
+  description: "The Metanorma flavor profile corpus in catalogue order.",
+  properties: {
+    flavors: { type: "array", items: CATALOGUE_ENTRY_SCHEMA },
+  },
+  required: ["flavors"],
+  additionalProperties: false,
+};
+
+const GET_FLAVOR_OUTPUT_SCHEMA = {
+  $schema: JSON_SCHEMA_DIALECT,
+  type: "object",
+  description:
+    "One Metanorma flavor profile: its title, description and both profile sources.",
+  properties: PROFILE_RECORD_SCHEMA.properties,
+  required: PROFILE_RECORD_SCHEMA.required,
+  additionalProperties: false,
+};
+
+/** Every tool is read-only, idempotent and closed-world (it never reads
+ * the filesystem or the network; inputs are source text). */
+const READ_ONLY: McpToolAnnotations = {
+  readOnlyHint: true,
+  idempotentHint: true,
+  openWorldHint: false,
+};
 
 /** The twelve tools `tools/list` advertises. */
 export const MCP_TOOLS: McpTool[] = [
   {
     name: "validate_profile",
+    title: "Validate profile",
     description:
       "Load a profile from its source text and report whether it is valid, " +
       "how many instances it declares, and every error it raises. An invalid " +
@@ -187,10 +535,12 @@ export const MCP_TOOLS: McpTool[] = [
       required: ["profile"],
       additionalProperties: false,
     },
+    outputSchema: VALIDATE_PROFILE_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
   },
   {
     name: "lint_profile",
+    title: "Lint profile",
     description:
       "Lint a profile: instances no path from the style reaches, contexts " +
       "with no labeller, labellers without a template, duplicate labeller " +
@@ -201,10 +551,12 @@ export const MCP_TOOLS: McpTool[] = [
       required: ["profile"],
       additionalProperties: false,
     },
+    outputSchema: LINT_PROFILE_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
   },
   {
     name: "label_document",
+    title: "Label document",
     description:
       "Label a content tree with a profile and return the labels keyed by " +
       "element id (assignment and reference), the shape of " +
@@ -219,10 +571,12 @@ export const MCP_TOOLS: McpTool[] = [
       required: ["profile", "document"],
       additionalProperties: false,
     },
+    outputSchema: LABEL_DOCUMENT_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
   },
   {
     name: "format_lml",
+    title: "Format LML",
     description: "Print the canonical LML realization of a profile.",
     inputSchema: {
       type: "object",
@@ -230,10 +584,12 @@ export const MCP_TOOLS: McpTool[] = [
       required: ["profile"],
       additionalProperties: false,
     },
+    outputSchema: FORMAT_LML_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
   },
   {
     name: "list_sequences",
+    title: "List built-in sequences",
     description:
       "List the built-in MN 112 sequences: each sequence's name (the ref id " +
       "profiles use), its model type and a preview of its first values.",
@@ -242,10 +598,12 @@ export const MCP_TOOLS: McpTool[] = [
       properties: {},
       additionalProperties: false,
     },
+    outputSchema: LIST_SEQUENCES_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
   },
   {
     name: "explain_label",
+    title: "Explain label",
     description:
       "Explain the label a profile gives one element: its manifest record — " +
       "assignment, reference, hierarchical path, sequence value, position, " +
@@ -265,10 +623,12 @@ export const MCP_TOOLS: McpTool[] = [
       required: ["profile", "document", "element_id"],
       additionalProperties: false,
     },
+    outputSchema: EXPLAIN_LABEL_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
   },
   {
     name: "lint_document",
+    title: "Lint document",
     description:
       "Lint a content tree without a profile: elements without an id, " +
       "duplicate element ids, self targets and dangling targets, in " +
@@ -280,10 +640,12 @@ export const MCP_TOOLS: McpTool[] = [
       required: ["document"],
       additionalProperties: false,
     },
+    outputSchema: LINT_DOCUMENT_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
   },
   {
     name: "label_report",
+    title: "Label report",
     description:
       "Label a content tree error-tolerantly: a per-element rendering " +
       "failure is recorded in errors instead of aborting the run, and the " +
@@ -299,10 +661,12 @@ export const MCP_TOOLS: McpTool[] = [
       required: ["profile", "document"],
       additionalProperties: false,
     },
+    outputSchema: LABEL_REPORT_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
   },
   {
     name: "list_conventions",
+    title: "List convention profiles",
     description:
       "List the built-in convention profile library in catalogue order: " +
       "each profile's id, title and description.",
@@ -311,10 +675,12 @@ export const MCP_TOOLS: McpTool[] = [
       properties: {},
       additionalProperties: false,
     },
+    outputSchema: LIST_CONVENTIONS_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
   },
   {
     name: "get_convention",
+    title: "Get convention profile",
     description:
       "Get one built-in convention profile by id: its title, description " +
       "and both profile sources (lml and yaml). An unknown id is a tool " +
@@ -331,10 +697,12 @@ export const MCP_TOOLS: McpTool[] = [
       required: ["id"],
       additionalProperties: false,
     },
+    outputSchema: GET_CONVENTION_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
   },
   {
     name: "list_flavors",
+    title: "List Metanorma flavor profiles",
     description:
       "List the Metanorma flavor profile corpus in catalogue order: each " +
       "profile's id, title and description.",
@@ -343,10 +711,12 @@ export const MCP_TOOLS: McpTool[] = [
       properties: {},
       additionalProperties: false,
     },
+    outputSchema: LIST_FLAVORS_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
   },
   {
     name: "get_flavor",
+    title: "Get Metanorma flavor profile",
     description:
       "Get one Metanorma flavor profile by id: its title, description " +
       "and both profile sources (lml and yaml). An unknown id is a tool " +
@@ -363,9 +733,203 @@ export const MCP_TOOLS: McpTool[] = [
       required: ["id"],
       additionalProperties: false,
     },
+    outputSchema: GET_FLAVOR_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
   },
 ];
+
+/** One MCP resource definition (`resources/list`). */
+export interface McpResource {
+  uri: string;
+  name: string;
+  title: string;
+  description: string;
+  mimeType: string;
+}
+
+/** One MCP resource template definition (`resources/templates/list`). */
+export interface McpResourceTemplate {
+  uriTemplate: string;
+  name: string;
+  title: string;
+  description: string;
+  mimeType: string;
+}
+
+/** One text content item of a `resources/read` result. */
+export interface McpResourceContent {
+  uri: string;
+  mimeType: string;
+  text: string;
+}
+
+/** The URI of the built-in sequences resource. */
+export const MCP_RESOURCE_SEQUENCES_URI = "kaleidl://sequences";
+
+/** The URI of the convention profile catalogue resource. */
+export const MCP_RESOURCE_CONVENTIONS_URI = "kaleidl://conventions";
+
+/** The URI of the Metanorma flavor profile catalogue resource. */
+export const MCP_RESOURCE_FLAVORS_URI = "kaleidl://flavors";
+
+/** The URI template of a single convention profile resource. */
+export const MCP_RESOURCE_CONVENTION_TEMPLATE = "kaleidl://conventions/{id}";
+
+/** The URI template of a single Metanorma flavor profile resource. */
+export const MCP_RESOURCE_FLAVOR_TEMPLATE = "kaleidl://flavors/{id}";
+
+const CONVENTION_URI_PREFIX = "kaleidl://conventions/";
+const FLAVOR_URI_PREFIX = "kaleidl://flavors/";
+
+/** The static catalogue resources `resources/list` advertises: the
+ * built-in sequences, the convention profile catalogue and the
+ * Metanorma flavor profile catalogue. The per-id profile resources are
+ * advertised as templates (`MCP_RESOURCE_TEMPLATES`) and read through
+ * `resources/read`. */
+export const MCP_RESOURCES: McpResource[] = [
+  {
+    uri: MCP_RESOURCE_SEQUENCES_URI,
+    name: "sequences",
+    title: "Built-in sequences",
+    description:
+      "The built-in MN 112 sequences: each sequence's name, model type " +
+      "and a preview of its first values (the list_sequences payload).",
+    mimeType: MCP_RESOURCE_MIME_TYPE,
+  },
+  {
+    uri: MCP_RESOURCE_CONVENTIONS_URI,
+    name: "conventions",
+    title: "Convention profiles",
+    description:
+      "The built-in convention profile catalogue in catalogue order: each " +
+      "profile's id, title and description (the list_conventions payload).",
+    mimeType: MCP_RESOURCE_MIME_TYPE,
+  },
+  {
+    uri: MCP_RESOURCE_FLAVORS_URI,
+    name: "flavors",
+    title: "Metanorma flavor profiles",
+    description:
+      "The Metanorma flavor profile catalogue in catalogue order: each " +
+      "profile's id, title and description (the list_flavors payload).",
+    mimeType: MCP_RESOURCE_MIME_TYPE,
+  },
+];
+
+/** The parameterized resource templates `resources/templates/list`
+ * advertises for the per-id convention and flavor profile sources. */
+export const MCP_RESOURCE_TEMPLATES: McpResourceTemplate[] = [
+  {
+    uriTemplate: MCP_RESOURCE_CONVENTION_TEMPLATE,
+    name: "convention-profile",
+    title: "Convention profile",
+    description:
+      "One built-in convention profile by id: its title, description and " +
+      "both profile sources (lml and yaml) — the get_convention payload.",
+    mimeType: MCP_RESOURCE_MIME_TYPE,
+  },
+  {
+    uriTemplate: MCP_RESOURCE_FLAVOR_TEMPLATE,
+    name: "flavor-profile",
+    title: "Metanorma flavor profile",
+    description:
+      "One Metanorma flavor profile by id: its title, description and " +
+      "both profile sources (lml and yaml) — the get_flavor payload.",
+    mimeType: MCP_RESOURCE_MIME_TYPE,
+  },
+];
+
+/** One argument of an MCP prompt (`prompts/list`). */
+export interface McpPromptArgument {
+  name: string;
+  description: string;
+  required: boolean;
+}
+
+/** One MCP prompt definition (`prompts/list`). */
+export interface McpPrompt {
+  name: string;
+  title: string;
+  description: string;
+  arguments: McpPromptArgument[];
+}
+
+/** One message of a `prompts/get` result. */
+export interface McpPromptMessage {
+  role: "user";
+  content: McpTextContent;
+}
+
+/** The result of a `prompts/get`. */
+export interface McpPromptGetResult {
+  description: string;
+  messages: McpPromptMessage[];
+}
+
+/** The three worked prompts `prompts/list` advertises. */
+export const MCP_PROMPTS: McpPrompt[] = [
+  {
+    name: "label-document",
+    title: "Label a document",
+    description:
+      "Label a content tree with an MN 112 (LADL) profile and return the " +
+      "labels keyed by element id.",
+    arguments: [
+      {
+        name: "profile",
+        description:
+          "The profile source text (LML by default, or YAML with format: yaml).",
+        required: true,
+      },
+      {
+        name: "document",
+        description: "The content tree in the testsuite JSON shape, as JSON text.",
+        required: true,
+      },
+    ],
+  },
+  {
+    name: "validate-profile",
+    title: "Validate a profile",
+    description:
+      "Load an MN 112 (LADL) profile and report whether it is valid, how " +
+      "many instances it declares and every error it raises.",
+    arguments: [
+      {
+        name: "profile",
+        description:
+          "The profile source text (LML by default, or YAML with format: yaml).",
+        required: true,
+      },
+    ],
+  },
+  {
+    name: "choose-profile",
+    title: "Choose a profile",
+    description:
+      "Pick the closest built-in convention or Metanorma flavor profile " +
+      "for a described use case.",
+    arguments: [
+      {
+        name: "use_case",
+        description:
+          "A description of the document type, numbering convention or Metanorma flavor needed.",
+        required: true,
+      },
+    ],
+  },
+];
+
+/** The default `capabilities` object of `initialize` and
+ * `server/discover`: the twelve read-only tools, the static resources
+ * and the prompts (none of which change during a session). */
+export function defaultCapabilities(): Record<string, unknown> {
+  return {
+    tools: {},
+    resources: { listChanged: false },
+    prompts: { listChanged: false },
+  };
+}
 
 /** The MCP server's dependencies and negotiated surface. */
 export interface McpServerOptions {
@@ -385,8 +949,9 @@ export interface McpServerOptions {
    * not in `protocolVersions`; default [DEFAULT_PROTOCOL_VERSION]. */
   defaultProtocolVersion?: string;
   /** The `capabilities` object of the `initialize` and `server/discover`
-   * results; default `{ tools: {} }` (the hosted endpoint adds
-   * `listChanged: false`). */
+   * results; default `defaultCapabilities()` (`{ tools: {},
+   * resources: { listChanged: false }, prompts: { listChanged: false } }`);
+   * the hosted endpoint also sets `tools.listChanged: false`. */
   capabilities?: Record<string, unknown>;
 }
 
@@ -396,10 +961,12 @@ export interface McpTextContent {
   text: string;
 }
 
-/** The result of a `tools/call`: content items, and `isError` on a tool
- * execution failure. */
+/** The result of a `tools/call`: content items, the structured payload
+ * matching the tool's `outputSchema` on a successful call, and `isError`
+ * on a tool execution failure (which carries no `structuredContent`). */
 export interface McpToolResult {
   content: McpTextContent[];
+  structuredContent?: unknown;
   isError?: boolean;
 }
 
@@ -571,6 +1138,61 @@ function sequencePreview(name: string): string[] {
   return preview;
 }
 
+/** The `list_sequences` payload (also the `kaleidl://sequences`
+ * resource). */
+function sequencesPayload(): {
+  sequences: Array<{ name: string; type: string; preview: string[] }>;
+} {
+  const sequences = Object.keys(BUILTIN_SEQUENCE_SPECS).map((name) => ({
+    name,
+    type: DEFAULT_SEQUENCES[name].type,
+    preview: sequencePreview(name),
+  }));
+  return { sequences };
+}
+
+/** The catalogue listing entries (id, title, description) in catalogue
+ * order — the `list_conventions` / `list_flavors` payloads and the
+ * `kaleidl://conventions` / `kaleidl://flavors` resources. */
+function catalogueEntries(
+  entries: readonly { id: string; title: string; description: string }[],
+): Array<{ id: string; title: string; description: string }> {
+  return entries.map(({ id, title, description }) => ({ id, title, description }));
+}
+
+/** The `list_conventions` payload (also the `kaleidl://conventions`
+ * resource). */
+function conventionsPayload(): {
+  conventions: Array<{ id: string; title: string; description: string }>;
+} {
+  return { conventions: catalogueEntries(conventions()) };
+}
+
+/** The `list_flavors` payload (also the `kaleidl://flavors` resource). */
+function flavorsPayload(): {
+  flavors: Array<{ id: string; title: string; description: string }>;
+} {
+  return { flavors: catalogueEntries(flavors()) };
+}
+
+/** One profile record with both sources — the `get_convention` /
+ * `get_flavor` payload and the per-id resources. */
+function profileRecordPayload(entry: {
+  id: string;
+  title: string;
+  description: string;
+  lml: string;
+  yaml: string;
+}): { id: string; title: string; description: string; lml: string; yaml: string } {
+  return {
+    id: entry.id,
+    title: entry.title,
+    description: entry.description,
+    lml: entry.lml,
+    yaml: entry.yaml,
+  };
+}
+
 async function callTool(
   name: string,
   args: Record<string, unknown>,
@@ -614,14 +1236,8 @@ async function callTool(
       const profile = await loadProfile(options, args);
       return { lml: profileToLml(profile) };
     }
-    case "list_sequences": {
-      const sequences = Object.keys(BUILTIN_SEQUENCE_SPECS).map((name) => ({
-        name,
-        type: DEFAULT_SEQUENCES[name].type,
-        preview: sequencePreview(name),
-      }));
-      return { sequences };
-    }
+    case "list_sequences":
+      return sequencesPayload();
     case "explain_label": {
       const profile = await loadProfile(options, args);
       const root = documentRoot(documentValue(args));
@@ -677,14 +1293,8 @@ async function callTool(
         })),
       };
     }
-    case "list_conventions": {
-      const entries = conventions().map(({ id, title, description }) => ({
-        id,
-        title,
-        description,
-      }));
-      return { conventions: entries };
-    }
+    case "list_conventions":
+      return conventionsPayload();
     case "get_convention": {
       const id = requireCatalogueId(args);
       const entry = convention(id);
@@ -694,22 +1304,10 @@ async function callTool(
           `no convention with id ${JSON.stringify(id)}`,
         );
       }
-      return {
-        id: entry.id,
-        title: entry.title,
-        description: entry.description,
-        lml: entry.lml,
-        yaml: entry.yaml,
-      };
+      return profileRecordPayload(entry);
     }
-    case "list_flavors": {
-      const entries = flavors().map(({ id, title, description }) => ({
-        id,
-        title,
-        description,
-      }));
-      return { flavors: entries };
-    }
+    case "list_flavors":
+      return flavorsPayload();
     case "get_flavor": {
       const id = requireCatalogueId(args);
       const entry = flavor(id);
@@ -719,13 +1317,7 @@ async function callTool(
           `no flavor with id ${JSON.stringify(id)}`,
         );
       }
-      return {
-        id: entry.id,
-        title: entry.title,
-        description: entry.description,
-        lml: entry.lml,
-        yaml: entry.yaml,
-      };
+      return profileRecordPayload(entry);
     }
     default:
       throw new RpcError(INVALID_PARAMS, `Invalid params: unknown tool ${JSON.stringify(name)}`);
@@ -739,13 +1331,18 @@ async function runTool(
 ): Promise<McpToolResult> {
   try {
     const payload = await callTool(name, args, options);
-    return { content: [{ type: "text", text: JSON.stringify(payload) }] };
+    return {
+      content: [{ type: "text", text: JSON.stringify(payload) }],
+      structuredContent: payload,
+    };
   } catch (error) {
     if (error instanceof InvalidParamsError) {
       throw new RpcError(INVALID_PARAMS, `Invalid params: ${error.message}`);
     }
     if (error instanceof RpcError) throw error;
     const { code, message } = errorCodeAndMessage(error);
+    // A tool execution error keeps the text `CODE: message` item and
+    // carries no structuredContent: it does not conform to outputSchema.
     return { content: [{ type: "text", text: `${code}: ${message}` }], isError: true };
   }
 }
@@ -826,7 +1423,7 @@ function initializeResult(
     requested !== undefined && versions.includes(requested) ? requested : fallback;
   return {
     protocolVersion,
-    capabilities: options.capabilities ?? { tools: {} },
+    capabilities: options.capabilities ?? defaultCapabilities(),
     serverInfo: serverInfo(options),
     instructions: MCP_INSTRUCTIONS,
   };
@@ -922,10 +1519,170 @@ async function toolsCallResult(
   return runTool(name, args, options);
 }
 
+/** The JSON-RPC error for a `resources/read` URI the server does not
+ * serve: MCP 2026-07-28 specifies `-32602` (Invalid params) with the
+ * requested URI in `data`. */
+function resourceNotFound(uri: string): RpcError {
+  return new RpcError(INVALID_PARAMS, "Resource not found", { uri });
+}
+
+/** Reads one resource URI: the three static catalogue resources and the
+ * per-id convention/flavor profile sources. Returns the compact JSON
+ * payload as an `application/json` text content item; an unknown URI
+ * (including an unknown profile id) is `Resource not found` (-32602). */
+function readResourceContent(uri: string): McpResourceContent {
+  let payload: unknown;
+  if (uri === MCP_RESOURCE_SEQUENCES_URI) {
+    payload = sequencesPayload();
+  } else if (uri === MCP_RESOURCE_CONVENTIONS_URI) {
+    payload = conventionsPayload();
+  } else if (uri === MCP_RESOURCE_FLAVORS_URI) {
+    payload = flavorsPayload();
+  } else if (uri.startsWith(CONVENTION_URI_PREFIX)) {
+    const id = uri.slice(CONVENTION_URI_PREFIX.length);
+    const entry = convention(id);
+    if (entry === undefined) throw resourceNotFound(uri);
+    payload = profileRecordPayload(entry);
+  } else if (uri.startsWith(FLAVOR_URI_PREFIX)) {
+    const id = uri.slice(FLAVOR_URI_PREFIX.length);
+    const entry = flavor(id);
+    if (entry === undefined) throw resourceNotFound(uri);
+    payload = profileRecordPayload(entry);
+  } else {
+    throw resourceNotFound(uri);
+  }
+  return {
+    uri,
+    mimeType: MCP_RESOURCE_MIME_TYPE,
+    text: JSON.stringify(payload),
+  };
+}
+
+/** Validates a `resources/read` request (shared by both eras) and reads
+ * the resource: returns `{ contents }` or throws a JSON-RPC error. */
+function resourcesReadResult(params: unknown): { contents: McpResourceContent[] } {
+  if (!isObject(params)) {
+    throw new RpcError(INVALID_PARAMS, "Invalid params: resources/read requires { uri }");
+  }
+  const uri = params.uri;
+  if (typeof uri !== "string") {
+    throw new RpcError(INVALID_PARAMS, 'Invalid params: "uri" must be a string');
+  }
+  return { contents: [readResourceContent(uri)] };
+}
+
+/** Renders the message text of one prompt from its validated arguments. */
+function renderPrompt(name: string, args: Record<string, string>): string {
+  switch (name) {
+    case "label-document":
+      return (
+        "Label this content tree with the given MN 112 (LADL) profile.\n\n" +
+        "Call the `label_document` MCP tool with the `profile` and `document` " +
+        "arguments below (or write them to files and run `kaleidl label --format " +
+        "json`), then report the labels keyed by element id. Use `explain_label` " +
+        "to explain one element's label, or `label_report` for error-tolerant " +
+        "labeling.\n\n" +
+        `profile:\n${args.profile}\n\n` +
+        `document:\n${args.document}`
+      );
+    case "validate-profile":
+      return (
+        "Validate this MN 112 (LADL) profile.\n\n" +
+        "Call the `validate_profile` MCP tool with the `profile` argument below " +
+        "and report whether the profile is valid, how many instances it declares " +
+        "and every error it raises. Follow with `lint_profile` for house-style " +
+        "findings and `format_lml` for its canonical LML realization.\n\n" +
+        `profile:\n${args.profile}`
+      );
+    case "choose-profile":
+      return (
+        "Choose the closest built-in profile for this use case:\n\n" +
+        `${args.use_case}\n\n` +
+        "Browse the seven convention profiles and the 36 Metanorma flavor " +
+        "profiles with the `list_conventions` and `list_flavors` MCP tools (or " +
+        "read the `kaleidl://conventions` and `kaleidl://flavors` resources). " +
+        "Then fetch the chosen profile's LML and YAML sources with " +
+        "`get_convention` or `get_flavor` and confirm it loads with " +
+        "`validate_profile`."
+      );
+    default:
+      throw new RpcError(
+        INVALID_PARAMS,
+        `Invalid params: unknown prompt ${JSON.stringify(name)}`,
+      );
+  }
+}
+
+/** Validates a `prompts/get` request (shared by both eras) and renders
+ * the prompt: returns `{ description, messages }` or throws a JSON-RPC
+ * error (unknown prompt, unknown argument, non-string argument, or a
+ * missing required argument — all `-32602`). */
+function promptsGetResult(params: unknown): McpPromptGetResult {
+  if (!isObject(params)) {
+    throw new RpcError(
+      INVALID_PARAMS,
+      "Invalid params: prompts/get requires { name, arguments }",
+    );
+  }
+  if (typeof params.name !== "string") {
+    throw new RpcError(INVALID_PARAMS, 'Invalid params: "name" must be a string');
+  }
+  const name = params.name;
+  const prompt = MCP_PROMPTS.find((candidate) => candidate.name === name);
+  if (prompt === undefined) {
+    throw new RpcError(
+      INVALID_PARAMS,
+      `Invalid params: unknown prompt ${JSON.stringify(name)}`,
+    );
+  }
+  const rawArguments = params.arguments;
+  if (rawArguments !== undefined && !isObject(rawArguments)) {
+    throw new RpcError(INVALID_PARAMS, 'Invalid params: "arguments" must be an object');
+  }
+  const args: Record<string, unknown> = rawArguments ?? {};
+  const declared = new Map(prompt.arguments.map((argument) => [argument.name, argument]));
+  for (const [key, value] of Object.entries(args)) {
+    if (!declared.has(key)) {
+      throw new RpcError(
+        INVALID_PARAMS,
+        `Invalid params: unknown argument ${JSON.stringify(key)}`,
+      );
+    }
+    if (typeof value !== "string") {
+      throw new RpcError(
+        INVALID_PARAMS,
+        `Invalid params: argument ${JSON.stringify(key)} must be a string`,
+      );
+    }
+  }
+  for (const argument of prompt.arguments) {
+    if (argument.required && !Object.prototype.hasOwnProperty.call(args, argument.name)) {
+      throw new RpcError(
+        INVALID_PARAMS,
+        `Invalid params: missing required argument ${JSON.stringify(argument.name)}`,
+      );
+    }
+  }
+  const values: Record<string, string> = {};
+  for (const [key, value] of Object.entries(args)) values[key] = value as string;
+  return {
+    description: prompt.description,
+    messages: [
+      {
+        role: "user",
+        content: { type: "text", text: renderPrompt(prompt.name, values) },
+      },
+    ],
+  };
+}
+
 /** Serves one request under the 2026-07-28 per-request-metadata model:
- * validates `_meta`, dispatches `server/discover`, `ping`, `tools/list`
- * and `tools/call`, and shapes every result as
- * `{ resultType: "complete", …, _meta: { serverInfo } }`. */
+ * validates `_meta`, dispatches `server/discover`, `ping`, `tools/list`,
+ * `tools/call`, `resources/list`, `resources/read`,
+ * `resources/templates/list`, `prompts/list` and `prompts/get`, and
+ * shapes every result as `{ resultType: "complete", …, _meta:
+ * { serverInfo } }` (the cacheable list/read results also carry `ttlMs`
+ * and `cacheScope`). */
 async function handleModernRequest(
   responseId: string | number | null,
   method: string,
@@ -940,7 +1697,7 @@ async function handleModernRequest(
         id: responseId,
         result: modernResult(options, {
           supportedVersions: supportedProtocolVersions(options),
-          capabilities: options.capabilities ?? { tools: {} },
+          capabilities: options.capabilities ?? defaultCapabilities(),
           instructions: MCP_INSTRUCTIONS,
           ttlMs: MCP_DISCOVER_TTL_MS,
           cacheScope: MCP_CACHE_SCOPE,
@@ -961,8 +1718,64 @@ async function handleModernRequest(
     case "tools/call": {
       const toolResult = await toolsCallResult(params, options);
       const fields: Record<string, unknown> = { content: toolResult.content };
+      if (toolResult.structuredContent !== undefined) {
+        fields.structuredContent = toolResult.structuredContent;
+      }
       if (toolResult.isError !== undefined) fields.isError = toolResult.isError;
       return { jsonrpc: "2.0", id: responseId, result: modernResult(options, fields) };
+    }
+    case "resources/list":
+      return {
+        jsonrpc: "2.0",
+        id: responseId,
+        result: modernResult(options, {
+          resources: MCP_RESOURCES,
+          ttlMs: MCP_RESOURCES_LIST_TTL_MS,
+          cacheScope: MCP_CACHE_SCOPE,
+        }),
+      };
+    case "resources/templates/list":
+      return {
+        jsonrpc: "2.0",
+        id: responseId,
+        result: modernResult(options, {
+          resourceTemplates: MCP_RESOURCE_TEMPLATES,
+          ttlMs: MCP_RESOURCES_LIST_TTL_MS,
+          cacheScope: MCP_CACHE_SCOPE,
+        }),
+      };
+    case "resources/read": {
+      const resourceResult = resourcesReadResult(params);
+      return {
+        jsonrpc: "2.0",
+        id: responseId,
+        result: modernResult(options, {
+          contents: resourceResult.contents,
+          ttlMs: MCP_RESOURCES_READ_TTL_MS,
+          cacheScope: MCP_CACHE_SCOPE,
+        }),
+      };
+    }
+    case "prompts/list":
+      return {
+        jsonrpc: "2.0",
+        id: responseId,
+        result: modernResult(options, {
+          prompts: MCP_PROMPTS,
+          ttlMs: MCP_PROMPTS_LIST_TTL_MS,
+          cacheScope: MCP_CACHE_SCOPE,
+        }),
+      };
+    case "prompts/get": {
+      const promptResult = promptsGetResult(params);
+      return {
+        jsonrpc: "2.0",
+        id: responseId,
+        result: modernResult(options, {
+          description: promptResult.description,
+          messages: promptResult.messages,
+        }),
+      };
     }
     default:
       return jsonRpcErrorResponse(responseId, METHOD_NOT_FOUND, `Method not found: ${method}`);
@@ -1031,6 +1844,24 @@ export async function handleMessage(
           id: responseId,
           result: await toolsCallResult(params, options),
         };
+      case "resources/list":
+        return {
+          jsonrpc: "2.0",
+          id: responseId,
+          result: { resources: MCP_RESOURCES },
+        };
+      case "resources/templates/list":
+        return {
+          jsonrpc: "2.0",
+          id: responseId,
+          result: { resourceTemplates: MCP_RESOURCE_TEMPLATES },
+        };
+      case "resources/read":
+        return { jsonrpc: "2.0", id: responseId, result: resourcesReadResult(params) };
+      case "prompts/list":
+        return { jsonrpc: "2.0", id: responseId, result: { prompts: MCP_PROMPTS } };
+      case "prompts/get":
+        return { jsonrpc: "2.0", id: responseId, result: promptsGetResult(params) };
       default:
         return jsonRpcErrorResponse(responseId, METHOD_NOT_FOUND, `Method not found: ${method}`);
     }

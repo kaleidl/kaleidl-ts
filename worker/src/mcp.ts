@@ -1,7 +1,8 @@
 /**
- * The hosted MCP endpoint (kaleidl/kaleidl-ts#154, kaleidl/kaleidl-ts#161):
- * `POST /mcp` speaks the Model Context Protocol's Streamable HTTP
- * transport over the same twelve-tool registry as the stdio server
+ * The hosted MCP endpoint (kaleidl/kaleidl-ts#154, kaleidl/kaleidl-ts#161,
+ * kaleidl/kaleidl-ts#162): `POST /mcp` speaks the Model Context
+ * Protocol's Streamable HTTP transport over the same twelve-tool
+ * registry, resource catalogue and prompt library as the stdio server
  * (`src/mcp-tools.ts`, `kaleidl mcp`).
  *
  * The endpoint is **dual-era**: it serves both the modern, stateless
@@ -27,8 +28,16 @@
  * - An unimplemented method (including the legacy `initialize`) answers
  *   HTTP `404` with `-32601`.
  * - Results carry `resultType: "complete"` and
- *   `_meta["io.modelcontextprotocol/serverInfo"]`; `server/discover` and
- *   `tools/list` add the caching hints `ttlMs` and `cacheScope`.
+ *   `_meta["io.modelcontextprotocol/serverInfo"]`; `server/discover`,
+ *   `tools/list`, `resources/list`, `resources/templates/list`,
+ *   `resources/read` and `prompts/list` add the caching hints `ttlMs`
+ *   and `cacheScope`. A `tools/call` success carries the tool payload
+ *   both in the text content item and as `structuredContent` (matching
+ *   the tool's `outputSchema`); the static catalogues are served as
+ *   resources and three worked prompts are served through `prompts/get`.
+ * - An unknown resource (including an unknown profile id), an unknown
+ *   prompt and a missing or unknown prompt argument answer `400` with
+ *   JSON-RPC `-32602`.
  * - `Mcp-Session-Id` and `Last-Event-ID` are ignored; no session is
  *   minted and no SSE stream is opened; `GET`/`DELETE` stay `405`.
  *
@@ -127,7 +136,11 @@ export function mcpServerOptions(options: McpEndpointOptions): McpServerOptions 
     protocolVersions: MCP_HTTP_PROTOCOL_VERSIONS,
     modernProtocolVersions: MCP_HTTP_MODERN_PROTOCOL_VERSIONS,
     defaultProtocolVersion: MCP_HTTP_DEFAULT_PROTOCOL_VERSION,
-    capabilities: { tools: { listChanged: false } },
+    capabilities: {
+      tools: { listChanged: false },
+      resources: { listChanged: false },
+      prompts: { listChanged: false },
+    },
   };
 }
 

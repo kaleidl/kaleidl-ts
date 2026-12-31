@@ -36,7 +36,8 @@ see [Markdown numbering with remark](#markdown-numbering-with-remark)).
   `npx skills add kaleidl/kaleidl-ts`.
 - **Repository guide** — [`AGENTS.md`](AGENTS.md): layout, build and test
   commands, and conventions for coding agents working on this repository.
-- **MCP server** — `kaleidl mcp` serves twelve read-only tools over stdio
+- **MCP server** — `kaleidl mcp` serves twelve read-only tools, the
+  catalogue resources and three worked prompts over stdio
   ([docs/mcp.md](docs/mcp.md)); register it with
   `claude mcp add kaleidl -- npx -y kaleidl mcp`. The MCP Registry manifest is
   [`server.json`](server.json); [docs/agents.md](docs/agents.md) maps all the
@@ -292,8 +293,19 @@ claude mcp add kaleidl -- npx -y kaleidl mcp
 ```
 
 It answers `initialize`, `notifications/initialized`, `ping`,
-`tools/list` and `tools/call`, and advertises twelve read-only tools
-(`annotations: { readOnlyHint: true }`):
+`tools/list`, `tools/call`, `resources/list`, `resources/read`,
+`resources/templates/list`, `prompts/list`, `prompts/get` (and the
+modern `2026-07-28` era's `server/discover`), and advertises twelve
+read-only tools (`annotations: { readOnlyHint: true, idempotentHint:
+true, openWorldHint: false }`), each with a `title` and a JSON Schema
+2020-12 `outputSchema`. A successful `tools/call` result carries the
+payload both in the text content item and as `structuredContent`; a
+tool error keeps `isError: true` and the `CODE: message` text and
+carries no `structuredContent`. The static catalogues are MCP resources
+(`kaleidl://sequences`, `kaleidl://conventions`, `kaleidl://flavors`
+and the per-id `kaleidl://conventions/{id}` / `kaleidl://flavors/{id}`
+templates) and three worked prompts (`label-document`,
+`validate-profile`, `choose-profile`) are available:
 
 - `validate_profile` — load a profile from its source text and report
   `{ valid, instances?, errors: [{ code, message }] }` (an invalid
@@ -327,11 +339,13 @@ It answers `initialize`, `notifications/initialized`, `ping`,
 Profile input is the profile source text (`format: "lml"` by default,
 `"yaml"` for a YAML realization); a document is the testsuite JSON
 tree, as an object or a JSON string. Protocol failures are JSON-RPC
-errors (-32700, -32600, -32601, -32602); a tool that fails at run time
-returns a successful result with `isError: true` and a text content
+errors (-32700, -32600, -32601, -32602 — including an unknown resource
+or prompt); a tool that fails at run time returns a successful result
+with `isError: true` (and no `structuredContent`) and a text content
 item `CODE: message`. See [docs/mcp.md](docs/mcp.md) for the protocol
 notes, client configuration (Claude Desktop, Claude Code, generic stdio
-client) and the per-tool request/response examples.
+client), the resources and prompts tables and the per-tool
+request/response examples.
 
 `kaleidl lsp [--stdio]` serves the LML language server over stdin/stdout
 with `Content-Length`-framed JSON-RPC (only protocol frames go to

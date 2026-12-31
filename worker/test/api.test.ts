@@ -21,10 +21,17 @@ import { convention, conventions, flavor, flavors, lint } from "../../src/index.
 import {
   MCP_CACHE_SCOPE,
   MCP_DISCOVER_TTL_MS,
+  MCP_PROMPTS,
+  MCP_PROMPTS_LIST_TTL_MS,
+  MCP_RESOURCES,
+  MCP_RESOURCES_LIST_TTL_MS,
+  MCP_RESOURCES_READ_TTL_MS,
+  MCP_RESOURCE_TEMPLATES,
   MCP_TOOLS,
   MCP_TOOLS_LIST_TTL_MS,
   META_SERVER_INFO,
 } from "../../src/mcp-tools.js";
+import { validateJsonSchema } from "../../test/support/json-schema.js";
 import { loadLmlWithBase } from "../../src/node.js";
 import {
   createFetch,
@@ -581,7 +588,11 @@ test("POST /mcp initialize, notifications/initialized, ping and tools/list", asy
   assert.equal(initBody.jsonrpc, "2.0");
   assert.equal(initBody.id, 1);
   assert.equal(initBody.result.protocolVersion, "2025-06-18");
-  assert.deepEqual(initBody.result.capabilities, { tools: { listChanged: false } });
+  assert.deepEqual(initBody.result.capabilities, {
+    tools: { listChanged: false },
+    resources: { listChanged: false },
+    prompts: { listChanged: false },
+  });
   assert.deepEqual(initBody.result.serverInfo, { name: "kaleidl", version: packageJson.version });
   assert.equal(typeof initBody.result.instructions, "string");
   assert.ok(initBody.result.instructions.length > 0);
@@ -682,7 +693,7 @@ test("POST /mcp answers JSON-RPC protocol errors and validates MCP-Protocol-Vers
   }
 
   // Unknown method: JSON-RPC -32601, HTTP 200.
-  const unknown = await mcpPost(fetch, jsonRpcRequest(2, "resources/list"));
+  const unknown = await mcpPost(fetch, jsonRpcRequest(2, "logging/setLevel", { level: "info" }));
   assert.equal(unknown.status, 200);
   const unknownBody = await rpcBody(unknown);
   assert.equal(unknownBody.id, 2);
@@ -818,7 +829,11 @@ test("POST /mcp 2026-07-28 server/discover returns versions, capabilities, serve
     "2025-06-18",
     "2025-03-26",
   ]);
-  assert.deepEqual(result.capabilities, { tools: { listChanged: false } });
+  assert.deepEqual(result.capabilities, {
+    tools: { listChanged: false },
+    resources: { listChanged: false },
+    prompts: { listChanged: false },
+  });
   assert.equal(typeof result.instructions, "string");
   assert.ok(result.instructions.length > 0);
   assert.deepEqual(result._meta, {
@@ -1044,8 +1059,9 @@ test("POST /mcp 2026-07-28 ping, tools/list, tools/call, unknown methods and not
   );
   assert.equal(legacyCall.status, 200);
   const legacyBody = await rpcBody(legacyCall);
-  assert.deepEqual(Object.keys(legacyBody.result), ["content"]);
+  assert.deepEqual(Object.keys(legacyBody.result), ["content", "structuredContent"]);
   assert.equal(legacyBody.result.content[0].text, callBody.result.content[0].text);
+  assert.deepEqual(legacyBody.result.structuredContent, callBody.result.structuredContent);
 
   // A tool execution failure is a successful result with isError: true.
   const failed = await modernPost(
@@ -1074,10 +1090,8 @@ test("POST /mcp 2026-07-28 ping, tools/list, tools/call, unknown methods and not
   // Unimplemented methods in the modern era: HTTP 404 with -32601 — including
   // the legacy initialize handshake.
   const unknownMethods = [
-    modernRpc(11, "resources/list"),
-    modernRpc(12, "resources/read", { uri: "file:///x" }),
-    modernRpc(13, "prompts/list"),
-    modernRpc(14, "prompts/get", { name: "x" }),
+    modernRpc(11, "logging/setLevel", { level: "info" }),
+    modernRpc(12, "resources/subscribe", { uri: "kaleidl://sequences" }),
     modernRpc(15, "initialize", { protocolVersion: MODERN_VERSION }),
   ];
   for (const message of unknownMethods) {
@@ -1114,6 +1128,268 @@ test("POST /mcp 2026-07-28 ping, tools/list, tools/call, unknown methods and not
   const nonObject = await mcpPost(fetch, 42, { "mcp-protocol-version": MODERN_VERSION });
   assert.equal(nonObject.status, 400);
   assert.equal((await rpcBody(nonObject)).error.code, -32600);
+});
+
+// ---------------------------------------------------------------------------
+// Structured tool output, resources and prompts over POST /mcp
+// (kaleidl/kaleidl-ts#162)
+// ---------------------------------------------------------------------------
+
+const TOOL_FIXTURES: Array<[string, Record<string, unknown>]> = [
+  ["validate_profile", { profile: goldenYaml, format: "yaml" }],
+  ["lint_profile", { profile: goldenYaml, format: "yaml" }],
+  ["label_document", { profile: goldenYaml, format: "yaml", document: goldenTree }],
+  ["format_lml", { profile: goldenYaml, format: "yaml" }],
+  ["list_sequences", {}],
+  ["explain_label", { profile: goldenYaml, format: "yaml", document: goldenTree, element_id: "scope" }],
+  ["lint_document", { document: goldenTree }],
+  ["label_report", { profile: goldenYaml, format: "yaml", document: goldenTree }],
+  ["list_conventions", {}],
+  ["get_convention", { id: "ietf-rfc" }],
+  ["list_flavors", {}],
+  ["get_flavor", { id: "iso" }],
+];
+
+test("POST /mcp tools/call returns structuredContent validated against outputSchema in both eras", async () => {
+  const fetch = stubApp();
+  for (const [index, [name, args]] of TOOL_FIXTURES.entries()) {
+    const tool = MCP_TOOLS.find((candidate) => candidate.name === name);
+    assert.ok(tool, `MCP_TOOLS advertises ${name}`);
+    assert.equal(tool!.outputSchema.type, "object");
+
+    const legacyRes = await mcpPost(
+      fetch,
+      jsonRpcRequest(1 + index, "tools/call", { name, arguments: args }),
+    );
+    assert.equal(legacyRes.status, 200, name);
+    const legacyResult = (await rpcBody(legacyRes)).result;
+    assert.equal(legacyResult.isError, undefined, name);
+    assert.equal(legacyResult.content.length, 1, name);
+    assert.equal(legacyResult.content[0].type, "text", name);
+    assert.deepEqual(
+      legacyResult.structuredContent,
+      JSON.parse(legacyResult.content[0].text),
+      `${name} structuredContent equals the text JSON (legacy)`,
+    );
+    assert.deepEqual(
+      validateJsonSchema(tool!.outputSchema, legacyResult.structuredContent),
+      [],
+      `${name} legacy structuredContent conforms to outputSchema`,
+    );
+
+    const modernRes = await modernPost(
+      fetch,
+      modernRpc(100 + index, "tools/call", { name, arguments: args }),
+    );
+    assert.equal(modernRes.status, 200, name);
+    const modernResult = (await rpcBody(modernRes)).result;
+    assert.equal(modernResult.resultType, "complete", name);
+    assert.equal(modernResult.isError, undefined, name);
+    assert.deepEqual(modernResult.structuredContent, legacyResult.structuredContent, name);
+    assert.deepEqual(
+      validateJsonSchema(tool!.outputSchema, modernResult.structuredContent),
+      [],
+      `${name} modern structuredContent conforms to outputSchema`,
+    );
+  }
+
+  // Tool execution errors keep isError and the CODE: message text and
+  // carry no structuredContent, in both eras.
+  const legacyError = await rpcBody(
+    await mcpPost(
+      fetch,
+      jsonRpcRequest(50, "tools/call", { name: "get_convention", arguments: { id: "nope" } }),
+    ),
+  );
+  assert.equal(legacyError.result.isError, true);
+  assert.match(legacyError.result.content[0].text, /^KALEIDL_UNKNOWN_CONVENTION: /);
+  assert.equal("structuredContent" in legacyError.result, false);
+  const modernError = await rpcBody(
+    await modernPost(
+      fetch,
+      modernRpc(51, "tools/call", { name: "get_flavor", arguments: { id: "nope" } }),
+    ),
+  );
+  assert.equal(modernError.result.resultType, "complete");
+  assert.equal(modernError.result.isError, true);
+  assert.match(modernError.result.content[0].text, /^KALEIDL_UNKNOWN_FLAVOR: /);
+  assert.equal("structuredContent" in modernError.result, false);
+});
+
+test("POST /mcp resources/list, resources/templates/list and resources/read (legacy and modern)", async () => {
+  const fetch = stubApp();
+  const serverInfoMeta = {
+    [META_SERVER_INFO]: { name: "kaleidl", version: packageJson.version },
+  };
+
+  // Legacy era: plain results.
+  const listed = await rpcBody(await mcpPost(fetch, jsonRpcRequest(1, "resources/list")));
+  assert.deepEqual(listed.result, { resources: MCP_RESOURCES });
+  const templates = await rpcBody(await mcpPost(fetch, jsonRpcRequest(2, "resources/templates/list")));
+  assert.deepEqual(templates.result, { resourceTemplates: MCP_RESOURCE_TEMPLATES });
+
+  const sequences = await rpcBody(
+    await mcpPost(fetch, jsonRpcRequest(3, "resources/read", { uri: "kaleidl://sequences" })),
+  );
+  assert.equal(sequences.result.contents.length, 1);
+  assert.equal(sequences.result.contents[0].uri, "kaleidl://sequences");
+  assert.equal(sequences.result.contents[0].mimeType, "application/json");
+  assert.equal(JSON.parse(sequences.result.contents[0].text).sequences.length, 34);
+
+  const ietf = await rpcBody(
+    await mcpPost(
+      fetch,
+      jsonRpcRequest(4, "resources/read", { uri: "kaleidl://conventions/ietf-rfc" }),
+    ),
+  );
+  const ietfPayload = JSON.parse(ietf.result.contents[0].text);
+  assert.equal(ietfPayload.id, "ietf-rfc");
+  assert.equal(typeof ietfPayload.lml, "string");
+  assert.equal(typeof ietfPayload.yaml, "string");
+
+  const iso = await rpcBody(
+    await mcpPost(fetch, jsonRpcRequest(5, "resources/read", { uri: "kaleidl://flavors/iso" })),
+  );
+  assert.equal(JSON.parse(iso.result.contents[0].text).id, "iso");
+
+  // Unknown resource: JSON-RPC -32602 with data.uri, HTTP 200 in the
+  // legacy era.
+  const unknownRes = await mcpPost(
+    fetch,
+    jsonRpcRequest(6, "resources/read", { uri: "kaleidl://conventions/nope" }),
+  );
+  assert.equal(unknownRes.status, 200);
+  const unknownBody = await rpcBody(unknownRes);
+  assert.equal(unknownBody.error.code, -32602);
+  assert.equal(unknownBody.error.message, "Resource not found");
+  assert.deepEqual(unknownBody.error.data, { uri: "kaleidl://conventions/nope" });
+  const badUri = await rpcBody(
+    await mcpPost(fetch, jsonRpcRequest(7, "resources/read", { uri: 42 })),
+  );
+  assert.equal(badUri.error.code, -32602);
+
+  // Modern era: resultType, serverInfo, ttlMs and cacheScope; the
+  // Mcp-Name header mirrors params.uri for resources/read.
+  const modernListed = await modernPost(fetch, modernRpc(10, "resources/list"));
+  assert.equal(modernListed.status, 200);
+  const modernListedBody = await rpcBody(modernListed);
+  assert.equal(modernListedBody.result.resultType, "complete");
+  assert.deepEqual(modernListedBody.result.resources, MCP_RESOURCES);
+  assert.equal(modernListedBody.result.ttlMs, MCP_RESOURCES_LIST_TTL_MS);
+  assert.equal(modernListedBody.result.cacheScope, MCP_CACHE_SCOPE);
+  assert.deepEqual(modernListedBody.result._meta, serverInfoMeta);
+
+  const modernTemplates = await rpcBody(
+    await modernPost(fetch, modernRpc(11, "resources/templates/list")),
+  );
+  assert.deepEqual(modernTemplates.result.resourceTemplates, MCP_RESOURCE_TEMPLATES);
+  assert.equal(modernTemplates.result.ttlMs, MCP_RESOURCES_LIST_TTL_MS);
+  assert.equal(modernTemplates.result.cacheScope, MCP_CACHE_SCOPE);
+  assert.equal(modernTemplates.result.resultType, "complete");
+  assert.deepEqual(modernTemplates.result._meta, serverInfoMeta);
+
+  const modernRead = await modernPost(
+    fetch,
+    modernRpc(12, "resources/read", { uri: "kaleidl://flavors/wmo" }),
+  );
+  assert.equal(modernRead.status, 200);
+  const modernReadBody = await rpcBody(modernRead);
+  assert.equal(modernReadBody.result.resultType, "complete");
+  assert.equal(modernReadBody.result.ttlMs, MCP_RESOURCES_READ_TTL_MS);
+  assert.equal(modernReadBody.result.cacheScope, MCP_CACHE_SCOPE);
+  assert.equal(JSON.parse(modernReadBody.result.contents[0].text).id, "wmo");
+  assert.deepEqual(modernReadBody.result._meta, serverInfoMeta);
+
+  // A modern resources/read of an unknown resource: HTTP 400 with -32602
+  // (invalid params) and the URI in data.
+  const modernUnknown = await modernPost(
+    fetch,
+    modernRpc(13, "resources/read", { uri: "kaleidl://nope" }),
+  );
+  assert.equal(modernUnknown.status, 400);
+  const modernUnknownBody = await rpcBody(modernUnknown);
+  assert.equal(modernUnknownBody.error.code, -32602);
+  assert.equal(modernUnknownBody.error.message, "Resource not found");
+  assert.deepEqual(modernUnknownBody.error.data, { uri: "kaleidl://nope" });
+});
+
+test("POST /mcp prompts/list and prompts/get (legacy and modern)", async () => {
+  const fetch = stubApp();
+  const serverInfoMeta = {
+    [META_SERVER_INFO]: { name: "kaleidl", version: packageJson.version },
+  };
+
+  // Legacy era: plain results.
+  const listed = await rpcBody(await mcpPost(fetch, jsonRpcRequest(1, "prompts/list")));
+  assert.deepEqual(listed.result, { prompts: MCP_PROMPTS });
+  assert.deepEqual(
+    listed.result.prompts.map((prompt: any) => prompt.name),
+    ["label-document", "validate-profile", "choose-profile"],
+  );
+
+  const label = await rpcBody(
+    await mcpPost(
+      fetch,
+      jsonRpcRequest(2, "prompts/get", {
+        name: "label-document",
+        arguments: { profile: "PROFILE-TEXT", document: "{}" },
+      }),
+    ),
+  );
+  assert.equal(label.result.messages[0].role, "user");
+  assert.equal(label.result.messages[0].content.type, "text");
+  assert.match(label.result.messages[0].content.text, /label_document/);
+  assert.match(label.result.messages[0].content.text, /PROFILE-TEXT/);
+
+  // Invalid prompt names and missing required arguments: -32602, HTTP 200
+  // in the legacy era.
+  for (const [index, params] of [
+    { name: "nope" },
+    { name: "validate-profile" },
+    { name: "validate-profile", arguments: { profile: 42 } },
+    { name: "validate-profile", arguments: { profile: "x", extra: "y" } },
+  ].entries()) {
+    const res = await mcpPost(fetch, jsonRpcRequest(10 + index, "prompts/get", params));
+    assert.equal(res.status, 200, JSON.stringify(params));
+    assert.equal((await rpcBody(res)).error.code, -32602, JSON.stringify(params));
+  }
+
+  // Modern era: prompts/list is cacheable; prompts/get is not.
+  const modernListed = await rpcBody(
+    await modernPost(fetch, modernRpc(20, "prompts/list")),
+  );
+  assert.equal(modernListed.result.resultType, "complete");
+  assert.deepEqual(modernListed.result.prompts, MCP_PROMPTS);
+  assert.equal(modernListed.result.ttlMs, MCP_PROMPTS_LIST_TTL_MS);
+  assert.equal(modernListed.result.cacheScope, MCP_CACHE_SCOPE);
+  assert.deepEqual(modernListed.result._meta, serverInfoMeta);
+
+  const modernPrompt = await modernPost(
+    fetch,
+    modernRpc(21, "prompts/get", {
+      name: "choose-profile",
+      arguments: { use_case: "ISO standards" },
+    }),
+  );
+  assert.equal(modernPrompt.status, 200);
+  const modernPromptBody = await rpcBody(modernPrompt);
+  assert.equal(modernPromptBody.result.resultType, "complete");
+  assert.equal(modernPromptBody.result.ttlMs, undefined);
+  assert.equal(modernPromptBody.result.cacheScope, undefined);
+  assert.match(modernPromptBody.result.messages[0].content.text, /list_conventions/);
+  assert.match(modernPromptBody.result.messages[0].content.text, /ISO standards/);
+  assert.deepEqual(modernPromptBody.result._meta, serverInfoMeta);
+
+  // Missing required argument / unknown prompt are HTTP 400 with -32602 in
+  // the modern era.
+  for (const [index, params] of [
+    { name: "validate-profile" },
+    { name: "nope", arguments: {} },
+  ].entries()) {
+    const res = await modernPost(fetch, modernRpc(30 + index, "prompts/get", params));
+    assert.equal(res.status, 400, JSON.stringify(params));
+    assert.equal((await rpcBody(res)).error.code, -32602, JSON.stringify(params));
+  }
 });
 
 // ---------------------------------------------------------------------------

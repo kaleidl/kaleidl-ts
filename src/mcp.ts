@@ -1,15 +1,17 @@
 /**
  * The MCP stdio server (kaleidl/kaleidl-ts#126, kaleidl/kaleidl-ts#145,
- * kaleidl/kaleidl-ts#161): `kaleidl mcp` speaks the Model Context
- * Protocol over stdio — newline-delimited JSON-RPC 2.0 on stdin/stdout,
- * with no SDK and no new dependencies. It is dual-era: the legacy
- * initialize-based revisions (`2025-11-25` and earlier) and the modern
- * `2026-07-28` per-request-`_meta` revision (`server/discover`,
- * `resultType`) are both served by the shared handlers. The tool
- * registry, input handling and JSON-RPC handlers live in the edge-safe
- * `src/mcp-tools.ts`, shared with the hosted Streamable HTTP endpoint
- * (`POST /mcp` on the API worker, kaleidl/kaleidl-ts#154); this module
- * keeps the stdio line framing and the server's public exports.
+ * kaleidl/kaleidl-ts#161, kaleidl/kaleidl-ts#162): `kaleidl mcp` speaks
+ * the Model Context Protocol over stdio — newline-delimited JSON-RPC 2.0
+ * on stdin/stdout, with no SDK and no new dependencies. It is dual-era:
+ * the legacy initialize-based revisions (`2025-11-25` and earlier) and
+ * the modern `2026-07-28` per-request-`_meta` revision
+ * (`server/discover`, `resultType`) are both served by the shared
+ * handlers. The tool registry (with its output schemas), resource
+ * catalogue, prompt library, input handling and JSON-RPC handlers live in
+ * the edge-safe `src/mcp-tools.ts`, shared with the hosted Streamable
+ * HTTP endpoint (`POST /mcp` on the API worker, kaleidl/kaleidl-ts#154);
+ * this module keeps the stdio line framing and the server's public
+ * exports.
  *
  * CJS-safe like cli-core: no `import.meta` and no top-level await.
  */

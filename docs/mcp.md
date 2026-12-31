@@ -7,8 +7,19 @@ error-tolerant label report, and browse the built-in convention and
 Metanorma flavor profile catalogues. It ships in the `kaleidl` package
 itself — no SDK, no extra dependencies, no network: everything runs
 locally over the same engine and loaders as the CLI. The Cloudflare
-Worker in `worker/` serves the same twelve tools over MCP Streamable
-HTTP at `POST /mcp` ([Hosted MCP endpoint](#hosted-mcp-endpoint)).
+Worker in `worker/` serves the same twelve tools, resources and prompts
+over MCP Streamable HTTP at `POST /mcp`
+([Hosted MCP endpoint](#hosted-mcp-endpoint)).
+
+Every tool declares a `title` and a JSON Schema 2020-12 `outputSchema`;
+a successful `tools/call` result carries its payload both as the
+backwards-compatible text content item and as `structuredContent`
+([Structured output](#structured-output)). The static catalogues are
+exposed as MCP **resources** (`kaleidl://sequences`,
+`kaleidl://conventions`, `kaleidl://flavors` and the per-id templates
+under `kaleidl://conventions/{id}` and `kaleidl://flavors/{id}`) and
+three worked **prompts** (`label-document`, `validate-profile`,
+`choose-profile`) are available.
 
 ## Running
 
@@ -24,7 +35,8 @@ messages only; a client may write logs and errors to stderr.
 ## Hosted MCP endpoint
 
 The Cloudflare Worker in `worker/` (the hosted API) also serves the same
-twelve tools over MCP Streamable HTTP at `POST /mcp`.
+twelve tools, resources and prompts over MCP Streamable HTTP at
+`POST /mcp`.
 
 > **Availability:** `https://api.kaleidl.org/mcp` is available **when
 > the hosted API is deployed** — the Worker's `api.kaleidl.org` custom
@@ -65,11 +77,15 @@ initialize-based Streamable HTTP revisions.
 - **No sessions, no server-initiated stream**: no `Mcp-Session-Id` is
   minted (a client-sent one, and `Last-Event-ID`, are ignored), and
   `GET /mcp` and `DELETE /mcp` answer `405` with `Allow: POST`.
-- **Same tools, same semantics as stdio**: `initialize`, `ping`,
-  `tools/list`, `tools/call` (the legacy era) and `server/discover`,
-  `ping`, `tools/list`, `tools/call` (the modern era) handle the exact
-  twelve tools of `kaleidl mcp` (`src/mcp-tools.ts` is shared by both
-  servers). LML profiles are loaded in the Worker's wasm core (the same
+- **Same tools, resources and prompts, same semantics as stdio**:
+  `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`,
+  `resources/read`, `resources/templates/list`, `prompts/list` and
+  `prompts/get` (the legacy era) and `server/discover`, `ping`,
+  `tools/list`, `tools/call`, `resources/list`, `resources/read`,
+  `resources/templates/list`, `prompts/list` and `prompts/get` (the
+  modern era) handle the exact twelve tools, resources and prompts of
+  `kaleidl mcp` (`src/mcp-tools.ts` is shared by both servers). LML
+  profiles are loaded in the Worker's wasm core (the same
   `compile_profile` parse behind `POST /label`); the shared handlers
   label the tree with the package's pure engine. Legacy: JSON-RPC parse
   errors (`-32700`) and invalid requests (`-32600`) answer HTTP `400`
@@ -80,7 +96,8 @@ initialize-based Streamable HTTP revisions.
   methods answer HTTP `404` with `-32601`; missing or mismatched
   headers answer `400` with `-32020`; an unsupported version answers
   `400` with `-32022`; a request missing a required `_meta` field
-  answers `400` with `-32602`.
+  answers `400` with `-32602`; invalid params — including an unknown
+  resource or prompt — answer `400` with `-32602`.
 - **Same body cap and CORS as the REST routes**: 1 MiB request bodies
   (`413` `KALEIDL_PAYLOAD_TOO_LARGE`), permissive CORS headers on every
   response (`Access-Control-Allow-Headers: content-type,
@@ -99,7 +116,8 @@ claude mcp add --transport http kaleidl http://localhost:8787/mcp
 ### curl
 
 `initialize` answers the negotiated revision, the capabilities
-(`{ tools: { listChanged: false } }`) and the server info:
+(`{ tools: { listChanged: false }, resources: { listChanged: false },
+prompts: { listChanged: false } }`) and the server info:
 
 ```sh
 curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
@@ -107,7 +125,7 @@ curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
   -H 'accept: application/json, text/event-stream' \
   -H 'MCP-Protocol-Version: 2025-06-18' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
-# {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"kaleidl","version":"..."},"instructions":"..."}}
+# {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false},"resources":{"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"kaleidl","version":"..."},"instructions":"..."}}
 ```
 
 `notifications/initialized` is a notification — `202 Accepted` with no
@@ -136,7 +154,29 @@ jq -n --rawfile profile vectors/profiles/iso_iec_label_style.lml \
   curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
     -H 'content-type: application/json' \
     --data-binary @-
-# {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"scope\":{\"assignment\":\"1\",\"reference\":\"Clause 1\"},...}"}]}}
+# {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"scope\":{\"assignment\":\"1\",\"reference\":\"Clause 1\"},...}"}],"structuredContent":{"scope":{"assignment":"1","reference":"Clause 1"},...}}}
+```
+
+The catalogue resources and prompts are JSON-RPC methods too:
+
+```sh
+# list resources, read one, list the per-id templates
+curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":4,"method":"resources/list"}'
+curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":5,"method":"resources/read","params":{"uri":"kaleidl://conventions/ietf-rfc"}}'
+curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":6,"method":"resources/templates/list"}'
+# list the three worked prompts and render one
+curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":7,"method":"prompts/list"}'
+curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":8,"method":"prompts/get","params":{"name":"choose-profile","arguments":{"use_case":"IETF RFC numbering"}}}'
 ```
 
 ### curl: 2026-07-28 over Streamable HTTP
@@ -152,7 +192,7 @@ curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
   -H 'MCP-Protocol-Version: 2026-07-28' \
   -H 'Mcp-Method: server/discover' \
   -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"curl","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
-# {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25","2025-06-18","2025-03-26"],"capabilities":{"tools":{"listChanged":false}},"instructions":"...","ttlMs":3600000,"cacheScope":"public","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
+# {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25","2025-06-18","2025-03-26"],"capabilities":{"tools":{"listChanged":false},"resources":{"listChanged":false},"prompts":{"listChanged":false}},"instructions":"...","ttlMs":3600000,"cacheScope":"public","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
 ```
 
 `tools/call` also carries `Mcp-Name` (the tool name):
@@ -164,7 +204,20 @@ curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
   -H 'Mcp-Method: tools/call' \
   -H 'Mcp-Name: get_convention' \
   -d '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"get_convention","arguments":{"id":"ietf-rfc"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
-# {"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"id\":\"ietf-rfc\",...}"}],"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
+# {"jsonrpc":"2.0","id":2,"result":{"resultType":"complete","content":[{"type":"text","text":"{\"id\":\"ietf-rfc\",...}"}],"structuredContent":{"id":"ietf-rfc","title":"IETF RFC",...},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
+```
+
+`resources/read` and `prompts/get` carry `Mcp-Name` too (the `uri` and
+the prompt `name`), and the list/read results are cacheable:
+
+```sh
+curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: resources/read' \
+  -H 'Mcp-Name: kaleidl://conventions/ietf-rfc' \
+  -d '{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"kaleidl://conventions/ietf-rfc","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+# {"jsonrpc":"2.0","id":3,"result":{"resultType":"complete","contents":[{"uri":"kaleidl://conventions/ietf-rfc","mimeType":"application/json","text":"{\"id\":\"ietf-rfc\",...}"}],"ttlMs":300000,"cacheScope":"public","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
 ```
 
 ## Client configuration
@@ -245,14 +298,28 @@ The legacy shapes below are unchanged for existing clients.
 - **`initialize`**: echoes the client's `protocolVersion` when it is one
   the server speaks — `2025-11-25`, `2025-06-18`, `2025-03-26` or
   `2024-11-05` — and answers `2025-06-18` otherwise. The result carries
-  `capabilities: { tools: {} }`, `serverInfo: { name: "kaleidl",
+  `capabilities: { tools: {}, resources: { listChanged: false },
+  prompts: { listChanged: false } }`, `serverInfo: { name: "kaleidl",
   version }` (the package version) and a short `instructions` string.
 - **`ping`** answers `{}`.
 - **`tools/list`** returns the twelve tools below. Every tool declares
-  a JSON Schema `inputSchema` (`additionalProperties: false`) and
-  `annotations: { readOnlyHint: true }` — all tools are read-only and
-  side-effect free.
-- **`tools/call`** takes `{ "name": string, "arguments": object }`.
+  a `title`, a JSON Schema `inputSchema` (`additionalProperties: false`),
+  a JSON Schema 2020-12 `outputSchema` (root `type: "object"`, the shape
+  of its `structuredContent`) and
+  `annotations: { readOnlyHint: true, idempotentHint: true,
+  openWorldHint: false }` — all tools are read-only, idempotent and
+  closed-world (no filesystem or network access; inputs are source
+  text).
+- **`tools/call`** takes `{ "name": string, "arguments": object }`. A
+  success carries `structuredContent` equal to the JSON payload in the
+  text content item; a tool error carries `isError: true` and the
+  `CODE: message` text item and no `structuredContent`.
+- **`resources/list`** returns the three static catalogue resources,
+  **`resources/templates/list`** the two per-id templates and
+  **`resources/read`** takes `{ "uri": string }` ([Resources](#resources)).
+- **`prompts/list`** returns the three worked prompts and
+  **`prompts/get`** takes `{ "name": string, "arguments"?: object }`
+  ([Prompts](#prompts)).
 
 ### MCP 2026-07-28 (dual era)
 
@@ -309,11 +376,14 @@ server accepts or rejects each request independently and answers with
 - **`resultType` and `_meta`**: every 2026-era result carries
   `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`
   = `{ "name": "kaleidl", "version": <package version> }`. The cacheable
-  list results (`server/discover`, `tools/list`) also carry `ttlMs` and
-  `cacheScope`; `tools/list` is returned in a deterministic order (the
-  fixed registry order). `tools/call` keeps the same text `content`
-  items (and `isError: true` on tool failures) as the legacy era,
-  wrapped with `resultType` and `_meta`:
+  list and read results (`server/discover`, `tools/list`,
+  `resources/list`, `resources/templates/list`, `resources/read`,
+  `prompts/list`) also carry `ttlMs` and `cacheScope`; the lists are
+  returned in a deterministic order (the fixed registry order).
+  `tools/call` keeps the same text `content` items and adds
+  `structuredContent` (matching the tool's `outputSchema`; a tool error
+  keeps `isError: true` and no `structuredContent`), wrapped with
+  `resultType` and `_meta`:
 
   ```json
   {
@@ -322,6 +392,7 @@ server accepts or rejects each request independently and answers with
     "result": {
       "resultType": "complete",
       "content": [{ "type": "text", "text": "{\"valid\":true,\"instances\":5,\"errors\":[]}" }],
+      "structuredContent": { "valid": true, "instances": 5, "errors": [] },
       "_meta": {
         "io.modelcontextprotocol/serverInfo": { "name": "kaleidl", "version": "0.1.31" }
       }
@@ -329,10 +400,16 @@ server accepts or rejects each request independently and answers with
   }
   ```
 
-- **Modern methods**: `server/discover`, `ping`, `tools/list` and
-  `tools/call`. `ping` answers `{ "resultType": "complete", "_meta":
-  { … } }`. Any other method — including `initialize` — is unknown
-  (`-32601`); over Streamable HTTP that is HTTP `404`.
+  `resources/read` returns `{ contents }` with `ttlMs` and `cacheScope`;
+  `prompts/list` returns `{ prompts }` with `ttlMs` and `cacheScope`, and
+  `prompts/get` returns `{ description, messages }` without caching hints.
+
+- **Modern methods**: `server/discover`, `ping`, `tools/list`,
+  `tools/call`, `resources/list`, `resources/read`,
+  `resources/templates/list`, `prompts/list` and `prompts/get`. `ping`
+  answers `{ "resultType": "complete", "_meta": { … } }`. Any other
+  method — including `initialize` — is unknown (`-32601`); over Streamable
+  HTTP that is HTTP `404`.
 - **Streamable HTTP headers** (hosted endpoint): a modern `POST /mcp`
   must carry `MCP-Protocol-Version` (matching `_meta`),
   `Mcp-Method` (matching the body `method`) and, for `tools/call`,
@@ -353,7 +430,7 @@ Protocol failures are JSON-RPC error responses:
 | `-32700` | Parse error — the line is not JSON (response `id` is `null`); HTTP `400` |
 | `-32600` | Invalid request — not a single JSON-RPC 2.0 request object; HTTP `400` |
 | `-32601` | Method not found — an unknown method; HTTP `200` on legacy revisions, `404` on `2026-07-28` |
-| `-32602` | Invalid params — an unknown tool, an undeclared argument, a missing required argument or a wrong argument type; also a 2026-era request missing a required `_meta` field; HTTP `200` on legacy revisions, `400` on `2026-07-28` |
+| `-32602` | Invalid params — an unknown tool, an undeclared argument, a missing required argument or a wrong argument type; an unknown resource or prompt, an unknown prompt argument or a missing required prompt argument; also a 2026-era request missing a required `_meta` field; HTTP `200` on legacy revisions, `400` on `2026-07-28` |
 | `-32020` | `HeaderMismatch` (`2026-07-28` over Streamable HTTP) — `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name` missing, malformed or not matching the request body; HTTP `400` |
 | `-32022` | `UnsupportedProtocolVersion` (`2026-07-28`) — the requested protocol version is not one the server speaks; `data.supported` lists the supported versions; HTTP `400` on `POST /mcp` |
 
@@ -388,18 +465,29 @@ the catalogue lookups: `KALEIDL_UNKNOWN_CONVENTION` (`get_convention`
 with an id not in the convention library) and `KALEIDL_UNKNOWN_FLAVOR`
 (`get_flavor` with an id not in the Metanorma flavor corpus).
 
+A `resources/read` of an unknown resource (including an unknown profile
+id) is a JSON-RPC invalid params error `-32602` with message
+`Resource not found` and `data: { "uri": <requested uri> }` (the
+2026-07-28 revision changed resource-not-found from `-32002` to
+`-32602`). An unknown prompt, an undeclared prompt argument, a
+non-string argument or a missing required prompt argument is `-32602`
+as well.
+
 ### Results
 
 A successful tool result carries one text content item whose text is the
-JSON value of the payload documented per tool below. For example
-`tools/call` for `validate_profile` returns:
+JSON value of the payload documented per tool below, and a
+`structuredContent` field holding that same JSON object — see
+[Structured output](#structured-output). For example `tools/call` for
+`validate_profile` returns (legacy era):
 
 ```json
 {
   "jsonrpc": "2.0",
   "id": 1,
   "result": {
-    "content": [{ "type": "text", "text": "{\"valid\":true,\"instances\":5,\"errors\":[]}" }]
+    "content": [{ "type": "text", "text": "{\"valid\":true,\"instances\":5,\"errors\":[]}" }],
+    "structuredContent": { "valid": true, "instances": 5, "errors": [] }
   }
 }
 ```
@@ -407,6 +495,43 @@ JSON value of the payload documented per tool below. For example
 `validate_profile` reports an invalid profile as a **successful** result
 with `"valid": false` — never as `isError` — so a client can inspect the
 errors programmatically.
+
+### Structured output
+
+Every tool advertises a `title` and an `outputSchema` — a JSON Schema
+2020-12 (`$schema: https://json-schema.org/draft/2020-12/schema`) object
+schema with root `type: "object"` describing exactly what the tool
+returns. A successful `tools/call` result (in both protocol eras)
+carries:
+
+- `content`: one `{ "type": "text", "text": "<serialized JSON>" }` item,
+  unchanged for backwards compatibility;
+- `structuredContent`: the same JSON object, conforming to the tool's
+  `outputSchema`.
+
+A **tool execution error** (a profile that does not load, a document
+that does not label, an unknown catalogue id, a missing label) keeps its
+existing shape — `isError: true` and a single text content item
+`CODE: message` — and carries **no** `structuredContent`: the error
+text does not conform to `outputSchema`.
+
+Per-tool `title`s and output shapes (each `outputSchema` is the JSON
+Schema form of this shape):
+
+| Tool | Title | `structuredContent` |
+| --- | --- | --- |
+| `validate_profile` | Validate profile | `{ valid, instances?, errors: [{ code, message }] }` |
+| `lint_profile` | Lint profile | `{ findings: [{ code, severity, instance, message }] }` |
+| `label_document` | Label document | `{ <element id>: { assignment, reference } }` |
+| `format_lml` | Format LML | `{ lml }` |
+| `list_sequences` | List built-in sequences | `{ sequences: [{ name, type, preview }] }` |
+| `explain_label` | Explain label | `{ assignment, reference, hierarchical, sequence_value, position, labeller_id, anchor }` |
+| `lint_document` | Lint document | `{ findings: [{ code, severity, element, message }] }` |
+| `label_report` | Label report | `{ labels, anchors, errors: [{ element, code, message }] }` |
+| `list_conventions` | List convention profiles | `{ conventions: [{ id, title, description }] }` |
+| `get_convention` | Get convention profile | `{ id, title, description, lml, yaml }` |
+| `list_flavors` | List Metanorma flavor profiles | `{ flavors: [{ id, title, description }] }` |
+| `get_flavor` | Get Metanorma flavor profile | `{ id, title, description, lml, yaml }` |
 
 ## Tools
 
@@ -809,6 +934,132 @@ tool error: `KALEIDL_UNKNOWN_FLAVOR: no flavor with id "nope"`.
 
 For both catalogue lookups, a missing, empty or non-string `id`, or an
 undeclared argument, is a JSON-RPC invalid params error (-32602).
+
+## Resources
+
+The server advertises `capabilities.resources: { listChanged: false }`
+and exposes the static catalogues as MCP resources with
+`mimeType: "application/json"` text contents. A resource's `text` is the
+compact JSON payload of the matching tool, so a resource read is the
+same data the tool returns (`structuredContent`):
+
+| URI | Name | Payload |
+| --- | --- | --- |
+| `kaleidl://sequences` | `sequences` | `{ sequences: [{ name, type, preview }] }` — the `list_sequences` payload |
+| `kaleidl://conventions` | `conventions` | `{ conventions: [{ id, title, description }] }` — the `list_conventions` payload |
+| `kaleidl://flavors` | `flavors` | `{ flavors: [{ id, title, description }] }` — the `list_flavors` payload |
+
+`resources/list` returns these three resources in this order;
+`resources/templates/list` returns the per-id templates for the profile
+sources:
+
+| URI template | Name | Payload |
+| --- | --- | --- |
+| `kaleidl://conventions/{id}` | `convention-profile` | `{ id, title, description, lml, yaml }` — the `get_convention` payload |
+| `kaleidl://flavors/{id}` | `flavor-profile` | `{ id, title, description, lml, yaml }` — the `get_flavor` payload |
+
+`resources/read` takes `{ "uri": string }` and serves the three static
+URIs plus every `kaleidl://conventions/<id>` and
+`kaleidl://flavors/<id>` in the catalogues (the seven convention ids and
+the 36 flavor ids). Its result is `{ contents: [{ uri, mimeType,
+text }] }` (legacy era), wrapped with `resultType` and `_meta` and
+cached with `ttlMs` (`300000`) and `cacheScope: "public"` in the
+2026-07-28 era:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 11,
+  "method": "resources/read",
+  "params": { "uri": "kaleidl://conventions/ietf-rfc" }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 11,
+  "result": {
+    "contents": [
+      {
+        "uri": "kaleidl://conventions/ietf-rfc",
+        "mimeType": "application/json",
+        "text": "{\"id\":\"ietf-rfc\",\"title\":\"IETF RFC\",\"description\":\"…\",\"lml\":\"…\",\"yaml\":\"…\"}"
+      }
+    ]
+  }
+}
+```
+
+`resources/list` and `resources/templates/list` carry `ttlMs` (`300000`)
+and `cacheScope: "public"` in the 2026-07-28 era. An unknown resource
+URI, an unknown profile id, a missing or non-string `uri` is a JSON-RPC
+invalid params error `-32602`:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 4,
+  "error": {
+    "code": -32602,
+    "message": "Resource not found",
+    "data": { "uri": "kaleidl://conventions/nope" }
+  }
+}
+```
+
+## Prompts
+
+The server advertises `capabilities.prompts: { listChanged: false }` and
+ships three worked prompts. `prompts/list` returns them in this order,
+each with its `name`, `title`, `description` and `arguments`:
+
+| Prompt | Title | Arguments | Task |
+| --- | --- | --- | --- |
+| `label-document` | Label a document | `profile` (required), `document` (required) | Label a content tree with a profile; names `label_document`, `explain_label` and `label_report` |
+| `validate-profile` | Validate a profile | `profile` (required) | Validate a profile and report its errors, instance count and findings; names `validate_profile`, `lint_profile` and `format_lml` |
+| `choose-profile` | Choose a profile | `use_case` (required) | Pick the closest built-in profile for a described use case; names `list_conventions`, `list_flavors`, `get_convention`, `get_flavor` and `validate_profile` (and the `kaleidl://conventions` / `kaleidl://flavors` resources) |
+
+`prompts/get` takes `{ "name": string, "arguments"?: { <arg>: string }
+}` and returns `{ description, messages }`, where the single message is
+`{ role: "user", content: { type: "text", text } }` with the rendered
+prompt embedding the argument values:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 12,
+  "method": "prompts/get",
+  "params": {
+    "name": "choose-profile",
+    "arguments": { "use_case": "IETF RFC numbering" }
+  }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 12,
+  "result": {
+    "description": "Pick the closest built-in convention or Metanorma flavor profile for a described use case.",
+    "messages": [
+      {
+        "role": "user",
+        "content": { "type": "text", "text": "Choose the closest built-in profile for this use case:\n\nIETF RFC numbering\n\n…" }
+      }
+    ]
+  }
+}
+```
+
+A `prompts/get` result carries `resultType: "complete"` and `_meta` in
+the 2026-07-28 era (no caching hints); `prompts/list` adds `ttlMs`
+(`300000`) and `cacheScope: "public"`. An unknown prompt name, an
+undeclared argument, a non-string argument or a missing required
+argument is a JSON-RPC invalid params error `-32602`. Prompts never
+execute tools: they return the user message naming the task and the
+tools to call.
 
 ## Notes
 

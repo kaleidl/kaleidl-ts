@@ -17,13 +17,14 @@ import * as fs from "node:fs";
 import * as path from "node:path";
 import * as yaml from "js-yaml";
 import { USAGE } from "../src/cli-core.js";
-import { MCP_TOOLS } from "../src/mcp.js";
+import { MCP_PROMPTS, MCP_RESOURCES, MCP_RESOURCE_TEMPLATES, MCP_TOOLS } from "../src/mcp.js";
 
 const ROOT = path.resolve(import.meta.dirname ?? ".", "..");
 const SKILL = path.join(ROOT, "skills", "kaleidl-labeling", "SKILL.md");
 const AGENTS = path.join(ROOT, "AGENTS.md");
 const SERVER_JSON = path.join(ROOT, "server.json");
 const AGENTS_DOC = path.join(ROOT, "docs", "agents.md");
+const MCP_DOC = path.join(ROOT, "docs", "mcp.md");
 const README = path.join(ROOT, "README.md");
 const CONTRIBUTING = path.join(ROOT, "CONTRIBUTING.md");
 const PACKAGE_JSON = path.join(ROOT, "package.json");
@@ -247,6 +248,52 @@ test("docs/agents.md and README map the agent surfaces", () => {
     sectionText.includes("claude mcp add kaleidl -- npx -y kaleidl mcp"),
     'README "For AI agents" shows the MCP install command',
   );
+});
+
+test("docs/mcp.md and docs/agents.md document the tools, resources, prompts and structured output", () => {
+  const mcpDoc = readText(MCP_DOC);
+  const agentsDoc = readText(AGENTS_DOC);
+
+  // Every tool name, title and the structured-output contract.
+  for (const tool of MCP_TOOLS) {
+    assert.ok(mcpDoc.includes(tool.name), `docs/mcp.md documents the ${tool.name} tool`);
+    assert.ok(mcpDoc.includes(tool.title), `docs/mcp.md lists the ${tool.name} title`);
+  }
+  for (const term of ["outputSchema", "structuredContent", "JSON Schema 2020-12", "isError"]) {
+    assert.ok(mcpDoc.includes(term), `docs/mcp.md documents ${JSON.stringify(term)}`);
+    assert.ok(agentsDoc.includes(term), `docs/agents.md documents ${JSON.stringify(term)}`);
+  }
+
+  // Every static resource URI, template URI and prompt (with its
+  // arguments) in both MCP docs.
+  for (const resource of MCP_RESOURCES) {
+    assert.ok(mcpDoc.includes(resource.uri), `docs/mcp.md lists ${resource.uri}`);
+    assert.ok(agentsDoc.includes(resource.uri), `docs/agents.md lists ${resource.uri}`);
+  }
+  for (const template of MCP_RESOURCE_TEMPLATES) {
+    assert.ok(mcpDoc.includes(template.uriTemplate), `docs/mcp.md lists ${template.uriTemplate}`);
+    assert.ok(agentsDoc.includes(template.uriTemplate), `docs/agents.md lists ${template.uriTemplate}`);
+  }
+  for (const prompt of MCP_PROMPTS) {
+    assert.ok(mcpDoc.includes(prompt.name), `docs/mcp.md lists the ${prompt.name} prompt`);
+    assert.ok(agentsDoc.includes(prompt.name), `docs/agents.md lists the ${prompt.name} prompt`);
+    for (const argument of prompt.arguments) {
+      assert.ok(
+        mcpDoc.includes(argument.name),
+        `docs/mcp.md lists the ${prompt.name} argument ${argument.name}`,
+      );
+    }
+  }
+
+  // README mirrors the MCP server surface too.
+  const readme = readText(README);
+  const mcpSection = section(readme, "## MCP server");
+  for (const term of ["structuredContent", "outputSchema", "kaleidl://sequences", "label-document"]) {
+    assert.ok(
+      mcpSection.includes(term),
+      `README MCP server section mentions ${JSON.stringify(term)}`,
+    );
+  }
 });
 
 test("CONTRIBUTING.md keeps server.json in the release checklist", () => {

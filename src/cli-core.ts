@@ -145,7 +145,9 @@ commands:
       tools — validate_profile, lint_profile, label_document,
       format_lml, list_sequences, explain_label, lint_document,
       label_report, list_conventions, get_convention, list_flavors and
-      get_flavor (see docs/mcp.md)
+      get_flavor — plus the catalogue resources (kaleidl://sequences,
+      kaleidl://conventions, kaleidl://flavors and their {id} templates)
+      and three worked prompts (see docs/mcp.md)
   lsp [--stdio]
       the LML language server over stdin/stdout (Content-Length framed
       JSON-RPC): diagnostics, completion, hover, document symbols,

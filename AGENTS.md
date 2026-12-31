@@ -104,6 +104,10 @@ and run in the `tree-sitter` workflow.
 - The MCP tool list is defined once in `src/mcp.ts` (`MCP_TOOLS`) and mirrored
   in `docs/mcp.md`, `README.md` and `skills/kaleidl-labeling/SKILL.md`;
   `test/agents.test.ts` asserts the skill's tool list matches `MCP_TOOLS`.
+  The resource catalogue (`MCP_RESOURCES`, `MCP_RESOURCE_TEMPLATES`) and
+  prompt library (`MCP_PROMPTS`) live beside it in `src/mcp-tools.ts` and are
+  mirrored in `docs/mcp.md` and `docs/agents.md`; `MCP_TOOLS` carries each
+  tool's `title`, `outputSchema` and annotations.
 
 ### Version sync
 
