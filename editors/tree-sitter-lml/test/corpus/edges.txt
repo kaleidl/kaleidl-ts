@@ -1,0 +1,32 @@
+==================
+prose with braces and a multiline string
+==================
+
+Labeller "Braces" {
+  definition {
+    Prose with a {nested} brace pair.
+    // not a comment, just prose text
+  }
+  pattern = "line one
+line two"
+}
+---
+
+(source_file
+  (instance
+    (type
+      (identifier))
+    (instance_name
+      (quoted_name))
+    (block
+      (definition_statement
+        (definition_block
+          (prose_text)
+          (prose_braces
+            (prose_text))
+          (prose_text)))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string))))))

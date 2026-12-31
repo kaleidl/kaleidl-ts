@@ -2,7 +2,7 @@
  * The `kaleidl` command line (kaleidl/kaleidl-ts#109): the user-facing
  * subcommands mirroring kaleidl-ruby's `kaleidl` CLI, dispatched over the
  * package's public APIs — label, diff, verify, compile, to-lml, validate,
- * lint, lint-document, mcp and version.
+ * lint, lint-document, mcp, lsp and version.
  *
  * A profile path ending in `.yaml` or `.yml` parses as YAML, anything
  * else as LML (modules resolve relative to the profile file); `--compiled`
@@ -40,6 +40,7 @@ import {
 import { nodeLoaders, type NodeLoaders } from "./node-loaders.js";
 import { buildElement, documentRoot, walkIds } from "./document.js";
 import { createMcpServer } from "./mcp.js";
+import { serveLspStdio } from "./lsp-server.js";
 
 /** The text sinks of a CLI run; `input` is the byte/line source an
  * interactive subcommand (`mcp`) reads, defaulting to process.stdin. */
@@ -109,6 +110,11 @@ commands:
       newline-delimited JSON-RPC 2.0 on stdin/stdout with six read-only
       tools — validate_profile, lint_profile, label_document,
       format_lml, list_sequences and explain_label (see docs/mcp.md)
+  lsp [--stdio]
+      the LML language server over stdin/stdout (Content-Length framed
+      JSON-RPC): diagnostics, completion, hover, document symbols,
+      go-to-definition, code actions, formatting, references, rename and
+      semantic tokens; exits on shutdown/exit
   version
       the package version (the engine has the same version)
 
@@ -145,6 +151,7 @@ const MCP_USAGE = "usage: kaleidl mcp";
 const DIFF_USAGE = "usage: kaleidl diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT";
 const LINT_DOCUMENT_USAGE =
   "usage: kaleidl lint-document [--format text|json|sarif] [--json] [--sarif] DOCUMENT";
+const LSP_USAGE = "usage: kaleidl lsp [--stdio]";
 
 type OptionSpec = Record<string, { type: "string" | "boolean" }>;
 
@@ -762,6 +769,22 @@ async function lintDocumentCommand(argv: string[], io: CliIo): Promise<number> {
   return 0;
 }
 
+/** The LML language server (kaleidl/kaleidl-ts#124): serves LSP over
+ * stdin/stdout (`--stdio` is the only transport and the default). Only
+ * protocol frames are written to stdout; the server's logs go to stderr. */
+async function lspCommand(argv: string[], io: CliIo): Promise<number> {
+  const { positionals } = parseCommand(argv, { stdio: { type: "boolean" } }, LSP_USAGE);
+  if (positionals.length > 0) throw usageFailure(LSP_USAGE);
+  const loaders = profileLoaders();
+  return serveLspStdio({
+    input: process.stdin,
+    output: process.stdout,
+    log: (line) => io.err(`${line}\n`),
+    loadLml: (source) => loaders.loadLml(source),
+    loadLmlWithBase: (source, basePath) => loaders.loadLmlWithBase(source, basePath),
+  });
+}
+
 /** The package version, read from the `package.json` next to the running
  * entry (`dist/cli.js` or `src/cli.ts` are both one directory down). */
 function packageVersion(): string {
@@ -815,6 +838,8 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
         return await lintDocumentCommand(rest, io);
       case "mcp":
         return await mcpCommand(rest, io);
+      case "lsp":
+        return await lspCommand(rest, io);
       case "version":
       case "--version":
       case "-v":

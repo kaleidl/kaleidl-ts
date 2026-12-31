@@ -1,0 +1,147 @@
+==================
+isa body-statement form
+==================
+
+// Body-statement isa (trimmed from vectors/profiles/isa_syntax_label_style.lml)
+instance "ISOIECLabelStyle" { isa LabelStyle;
+  name = "ISO/IEC Label Style"
+  definition {
+    The ISO/IEC label style.
+  }
+  labellers = ["id:clause_labeller"]
+  contexts = [ref:(DocumentContext)]
+}
+
+instance "DocumentContext" { isa LabelContext;
+  name = "document"
+  definition "Top-level document context for ISO/IEC documents"
+}
+---
+
+(source_file
+  (comment)
+  (instance
+    (instance_name
+      (quoted_name))
+    (block
+      (isa_statement
+        (type
+          (identifier)))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))
+      (definition_statement
+        (definition_block
+          (prose_text)))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (list
+            (value
+              (string)))))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (list
+            (value
+              (reference
+                (reference_name
+                  (identifier)))))))))
+  (instance
+    (instance_name
+      (quoted_name))
+    (block
+      (isa_statement
+        (type
+          (identifier)))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))
+      (definition_statement
+        (string)))))
+
+==================
+draft and generic instance headers
+==================
+
+// instance Name < Type form
+instance DocumentContext < LabelContext {
+  name = "document"
+}
+
+// generic unknown type in the typed positional form
+CustomThing "Zoo" {
+  flag = true
+  count = -2
+}
+
+// generic lutaml-lml form: header name, isa type in the body
+GenericEntry { isa LabelTemplate;
+  pattern = "%n"
+}
+
+// an inline one-line block
+LabelContext "InlineContext" { name = "inline" }
+---
+
+(source_file
+  (comment)
+  (instance
+    (instance_name
+      (identifier))
+    (type
+      (identifier))
+    (block
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))))
+  (comment)
+  (instance
+    (type
+      (identifier))
+    (instance_name
+      (quoted_name))
+    (block
+      (property
+        (property_key
+          (identifier))
+        (value
+          (boolean)))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (number)))))
+  (comment)
+  (instance
+    (instance_name
+      (identifier))
+    (block
+      (isa_statement
+        (type
+          (identifier)))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))))
+  (comment)
+  (instance
+    (type
+      (identifier))
+    (instance_name
+      (quoted_name))
+    (block
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string))))))

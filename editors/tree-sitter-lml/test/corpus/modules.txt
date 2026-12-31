@@ -1,0 +1,75 @@
+==================
+LML module: import and override
+==================
+
+// The child module (trimmed from vectors/profiles/modules/child.lml)
+import "base.lml"
+
+override LabelTemplate "ClauseLabelTemplate" {
+  pattern = "§%n"
+}
+
+// A new instance appended after the base's instances
+LabelTemplate "ModulesExtraLabelTemplate" {
+  pattern = "Extra %n"
+}
+---
+
+(source_file
+  (comment)
+  (import_statement
+    (string))
+  (instance
+    (type
+      (identifier))
+    (instance_name
+      (quoted_name))
+    (block
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))))
+  (comment)
+  (instance
+    (type
+      (identifier))
+    (instance_name
+      (quoted_name))
+    (block
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string))))))
+
+==================
+LML module: override instance form
+==================
+
+override instance "SubclauseContext" { isa LabelContext;
+  name = "subclause"
+  parent = ref:(ClauseContext)
+}
+---
+
+(source_file
+  (instance
+    (instance_name
+      (quoted_name))
+    (block
+      (isa_statement
+        (type
+          (identifier)))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (string)))
+      (property
+        (property_key
+          (identifier))
+        (value
+          (reference
+            (reference_name
+              (identifier))))))))

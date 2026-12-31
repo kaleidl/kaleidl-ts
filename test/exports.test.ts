@@ -13,8 +13,9 @@ import {
   validateProfileEntries,
   writeInstance,
 } from "../src/index.js";
-import { loadLml } from "../src/node.js";
+import { loadLml, loadLmlWithBase } from "../src/node.js";
 import { remarkKaleidl } from "../src/remark.js";
+import { createLspServer, loadProfileText, semanticTokens, type LspOutgoingMessage } from "../src/lsp.js";
 
 const BUILTIN = Object.keys(BUILTIN_SEQUENCE_SPECS)[0];
 
@@ -138,4 +139,23 @@ test("the remark export numbers a heading from a YAML profile source", () => {
     assignment: "Clause 1",
     reference: "Clause 1",
   });
+});
+
+test("the ./lsp entry exposes the language server factory and the LSP core", async () => {
+  const sent: LspOutgoingMessage[] = [];
+  const server = createLspServer({
+    loadLml: (source) => loadLml(source),
+    loadLmlWithBase: (source, basePath) => loadLmlWithBase(source, basePath),
+    send: (message) => sent.push(message),
+  });
+  assert.equal(server.initialize().capabilities.documentFormattingProvider, true);
+
+  const text = ['LabelContext "C" {', '  name = "c"', "}", ""].join("\n");
+  const loaded = await loadProfileText(text);
+  assert.equal(loaded.error, null);
+  assert.ok(loaded.profile?.instances.C);
+  assert.ok(semanticTokens(text).length > 0);
+  await server.didOpen({ textDocument: { uri: "file:///c.lml", version: 1, text } });
+  assert.equal(sent.length, 1);
+  assert.equal((sent[0] as { method?: string }).method, "textDocument/publishDiagnostics");
 });

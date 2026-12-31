@@ -1,6 +1,7 @@
-// Pack smoke (CJS): a plain require() of both entry points of the
-// installed tarball — no tsx, no strip-types — driving one real engine
-// run each (loadProfile + one label; loadProfileFile).
+// Pack smoke (CJS): a plain require() of the installed tarball's entry
+// points (core, node loaders, LSP, SARIF) — no tsx, no strip-types —
+// driving one real engine run each (loadProfileFile + one label; the LSP
+// server factory; kaleidl/sarif through dynamic import()).
 const assert = require("node:assert");
 const fs = require("node:fs");
 const os = require("node:os");
@@ -45,9 +46,12 @@ instances:
 
 const { Engine, loadProfile } = require("kaleidl");
 const { loadProfileFile } = require("kaleidl/node");
+const { createLspServer, loadProfileText } = require("kaleidl/lsp");
 
 assert.strictEqual(typeof loadProfile, "function");
 assert.strictEqual(typeof loadProfileFile, "function");
+assert.strictEqual(typeof createLspServer, "function");
+assert.strictEqual(typeof loadProfileText, "function");
 
 const profile = loadProfile(PROFILE_YAML);
 assert.ok(profile.instances.ClauseLabeller);

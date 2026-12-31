@@ -1,6 +1,7 @@
-// Pack smoke (ESM): a plain import of both entry points of the
-// installed tarball — no tsx, no strip-types — driving one real engine
-// run each (loadProfile + one label; loadProfileFile).
+// Pack smoke (ESM): a plain import of the installed tarball's entry
+// points (core, node loaders, LSP, SARIF) — no tsx, no strip-types —
+// driving one real engine run each (loadProfile + one label;
+// loadProfileFile; the LSP server factory).
 import assert from "node:assert";
 import fs from "node:fs";
 import os from "node:os";
@@ -45,7 +46,11 @@ instances:
 
 import { Engine, loadProfile } from "kaleidl";
 import { loadProfileFile } from "kaleidl/node";
+import { createLspServer, loadProfileText } from "kaleidl/lsp";
 import { lintSarif } from "kaleidl/sarif";
+
+assert.strictEqual(typeof createLspServer, "function");
+assert.strictEqual(typeof loadProfileText, "function");
 
 assert.strictEqual(typeof loadProfile, "function");
 assert.strictEqual(typeof loadProfileFile, "function");

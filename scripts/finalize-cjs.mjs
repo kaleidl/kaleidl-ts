@@ -9,9 +9,10 @@ import { readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 const dist = new URL("../dist/", import.meta.url);
 const cjs = new URL("cjs/", dist);
 
-// The CJS entry source is node-cjs.ts so its output can take the
-// public ./node slot (node.cjs / node.d.cts) next to the ESM node.js.
-const RENAME = { "node-cjs": "node" };
+// The CJS entry sources are node-cjs.ts and lsp-cjs.ts so their outputs
+// can take the public ./node and ./lsp slots (node.cjs / node.d.cts,
+// lsp.cjs / lsp.d.cts) next to the ESM node.js and lsp.js.
+const RENAME = { "node-cjs": "node", "lsp-cjs": "lsp" };
 
 for (const name of readdirSync(cjs)) {
   const stem = name.replace(/\.js$/, "").replace(/\.d\.ts$/, "");
