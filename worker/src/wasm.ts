@@ -20,6 +20,17 @@ export interface WasmBindings {
     labels_json?: string | null,
   ): string;
   compile_profile?(profile_source: string): string;
+  compile_profile_with_imports?(
+    profile_source: string,
+    base_path: string,
+    files_json: string,
+  ): string;
+  lint_document_json?(document_json: string): string;
+  label_report_json?(
+    profile_source: string,
+    document_json: string,
+    labels_json?: string | null,
+  ): string;
   version(): string;
 }
 
@@ -31,6 +42,9 @@ export function workerPkg(bindings: WasmBindings): WasmPkg {
     manifest: bindings.manifest,
     manifest_compiled: bindings.manifest_compiled,
     compile_profile: bindings.compile_profile,
+    compile_profile_with_imports: bindings.compile_profile_with_imports,
+    lint_document_json: bindings.lint_document_json,
+    label_report_json: bindings.label_report_json,
     version: bindings.version,
   };
 }

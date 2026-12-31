@@ -21,9 +21,24 @@
  * profile that does not change between runs is compiled once
  * (`compileProfile`, kaleidl/kaleidl-rs#92) and the compiled text passed
  * where the source would go: the grammar is then skipped on every label.
+ *
+ * The core also lints a document without a profile (`lintDocument`,
+ * kaleidl/kaleidl-rs#148), labels error-tolerantly (`labelReport`, the
+ * conformance `label-report.json` shape, kaleidl/kaleidl-rs#148) and
+ * compiles an LML entry source whose `import` directives resolve against
+ * in-memory module files (`compileProfileWithImports`,
+ * kaleidl/kaleidl-rs#154). Each wrapper throws a "predates …" error when
+ * the loaded package predates the export.
  */
 
-import { Element, Result, type Label, type ManifestEntry } from "./index.js";
+import {
+  Element,
+  Result,
+  type DocumentFinding,
+  type Label,
+  type LabelError,
+  type ManifestEntry,
+} from "./index.js";
 
 /** The wasm-bindgen module: its initializer and the bound functions. */
 export interface WasmPkg {
@@ -35,6 +50,20 @@ export interface WasmPkg {
     labels_json?: string | null,
   ): string;
   compile_profile?(profile_source: string): string;
+  /** In-memory LML module compilation (kaleidl/kaleidl-rs#154). */
+  compile_profile_with_imports?(
+    profile_source: string,
+    base_path: string,
+    files_json: string,
+  ): string;
+  /** Document lint findings (kaleidl/kaleidl-rs#148). */
+  lint_document_json?(document_json: string): string;
+  /** Error-tolerant labeling (kaleidl/kaleidl-rs#148). */
+  label_report_json?(
+    profile_source: string,
+    document_json: string,
+    labels_json?: string | null,
+  ): string;
   /** The stateful relabel session (kaleidl/kaleidl-rs#91). */
   Session?: new (
     compiled: string,
@@ -44,6 +73,16 @@ export interface WasmPkg {
   load_cldr_data_text?(manifest: string): void;
   set_cldr_artifact?(path: string, text: string): void;
   version(): string;
+}
+
+/** The outcome of error-tolerant labeling (`WasmCore#labelReport`,
+ * kaleidl/kaleidl-rs#148): the labels and anchors of the elements that
+ * rendered, keyed by element id in document order, and the per-element
+ * failures in document/plan order — the `label-report.json` shape. */
+export interface WasmLabelReport {
+  labels: Record<string, { assignment: string; reference: string }>;
+  anchors: Record<string, string>;
+  errors: LabelError[];
 }
 
 /** The wasm `Session` object: `relabel` returns the edited document's manifest JSON. */
@@ -104,6 +143,65 @@ export class WasmCore {
       throw new Error("this kaleidl-wasm package predates compile_profile");
     }
     return this.pkg.compile_profile(profileSource);
+  }
+
+  /**
+   * Compiles an LML profile whose `import "path"` directives resolve
+   * against in-memory module files (kaleidl/kaleidl-rs#154):
+   * `profileSource` is the entry LML source, `files` maps POSIX-style
+   * paths relative to `basePath` (the entry source's virtual directory,
+   * "." when the keys are relative to the entry file's directory) to LML
+   * source text, and the return is the same `kaleidl-profile-compiled/1`
+   * envelope `compileProfile` returns. Imports resolve relative to the
+   * importing file's directory, depth-first in file order; a diamond
+   * loads once, a cycle is an error, and an `override` replaces the
+   * same-named instance in place.
+   */
+  compileProfileWithImports(
+    profileSource: string,
+    files: Record<string, string>,
+    basePath = ".",
+  ): string {
+    if (!this.pkg.compile_profile_with_imports) {
+      throw new Error("this kaleidl-wasm package predates compile_profile_with_imports");
+    }
+    return this.pkg.compile_profile_with_imports(profileSource, basePath, JSON.stringify(files));
+  }
+
+  /**
+   * The document lint findings (kaleidl/kaleidl-rs#148): the
+   * profile-free checks over a content tree — missing and duplicate
+   * element ids, self targets and dangling targets — in depth-first
+   * pre-order and the core's per-element rule order. The same findings
+   * the pure `lintDocument` computes.
+   */
+  lintDocument(tree: Element): DocumentFinding[] {
+    if (!this.pkg.lint_document_json) {
+      throw new Error("this kaleidl-wasm package predates lint_document_json");
+    }
+    return JSON.parse(this.pkg.lint_document_json(JSON.stringify(elementJson(tree))));
+  }
+
+  /**
+   * Error-tolerant labeling (kaleidl/kaleidl-rs#148): the labels and
+   * anchors of the elements that rendered and the per-element failures
+   * in document/plan order — the conformance `label-report.json` shape.
+   * `profile` is the profile source (LML or YAML) or its compiled form;
+   * a source is compiled first, as `session` does.
+   */
+  labelReport(
+    profile: string,
+    tree: Element,
+    labels: Record<string, string> = {},
+  ): WasmLabelReport {
+    if (!this.pkg.label_report_json) {
+      throw new Error("this kaleidl-wasm package predates label_report_json");
+    }
+    const compiled = isCompiled(profile) ? profile : this.compileProfile(profile);
+    const catalog = Object.keys(labels).length ? JSON.stringify(labels) : null;
+    return JSON.parse(
+      this.pkg.label_report_json(compiled, JSON.stringify(elementJson(tree)), catalog),
+    );
   }
 
   /**

@@ -18,6 +18,8 @@ import {
   loadProfileCompiled,
   ParseError,
   profileToCompiled,
+  type DocumentFinding,
+  type LabelError,
   type ManifestEntry,
   type Profile,
 } from "../../src/index.js";
@@ -50,6 +52,10 @@ export interface ValidateResponse {
 export interface ProfileInput {
   profile: string;
   format?: ProfileFormat;
+  /** In-memory LML module files (relative module path → LML source),
+   * compiled as an LML entry source through `compileProfileWithImports`
+   * with base path ".". */
+  files?: Record<string, string>;
 }
 
 export interface LabelInput extends ProfileInput {
@@ -57,10 +63,31 @@ export interface LabelInput extends ProfileInput {
   labels?: Record<string, string>;
 }
 
+export interface DocumentInput {
+  document: unknown;
+}
+
+export interface LabelReportInput extends ProfileInput {
+  document: unknown;
+  labels?: Record<string, string>;
+}
+
+/** The `label-report.json` shape: labels and anchors of the elements
+ * that rendered, keyed by element id in document order, and the
+ * per-element failures in document/plan order. */
+export interface LabelReportResponse {
+  labels: Record<string, { assignment: string; reference: string }>;
+  anchors: Record<string, string>;
+  errors: LabelError[];
+}
+
 /** The operations the HTTP routes call. Everything is synchronous once
  * the wasm core is loaded. */
 export interface WorkerRuntime {
   label(input: LabelInput): LabelResponse;
+  lintDocument(input: DocumentInput): { findings: DocumentFinding[] };
+  labelReport(input: LabelReportInput): LabelReportResponse;
+  compile(input: ProfileInput): string;
   lint(input: ProfileInput): { findings: Finding[] };
   validate(input: ProfileInput): ValidateResponse;
   sarif(input: ProfileInput): Record<string, unknown>;
@@ -144,8 +171,17 @@ export function buildDocument(document: unknown): Element {
 }
 
 export function createRuntime(core: WasmCore): WorkerRuntime {
-  function parseProfile(source: string, format?: ProfileFormat): { profile: Profile; compiled: string } {
+  function parseProfile(
+    source: string,
+    format?: ProfileFormat,
+    files?: Record<string, string>,
+  ): { profile: Profile; compiled: string } {
     const compiledInput = isCompiledSource(source);
+    if (files !== undefined && format === "yaml") {
+      throw new ParseError(
+        "`format`: \"yaml\" cannot be combined with `files`: profile modules are LML",
+      );
+    }
     if (format !== undefined) {
       if (compiledInput) {
         throw new ParseError(
@@ -162,7 +198,16 @@ export function createRuntime(core: WasmCore): WorkerRuntime {
       }
     }
     let compiled: string;
-    if (compiledInput) {
+    if (files !== undefined) {
+      // The entry source is LML whose `import "path"` directives resolve
+      // against the in-memory module map, keys relative to the entry's
+      // directory (".").
+      try {
+        compiled = core.compileProfileWithImports(source, files);
+      } catch (error) {
+        throw coreError(error, "KALEIDL_PARSE_ERROR");
+      }
+    } else if (compiledInput) {
       // Re-emit the canonical compiled envelope (the exact bytes the core
       // writes, which `WasmCore#manifest` recognizes as compiled).
       compiled = profileToCompiled(loadProfileCompiled(source));
@@ -181,7 +226,7 @@ export function createRuntime(core: WasmCore): WorkerRuntime {
 
   return {
     label(input: LabelInput): LabelResponse {
-      const { compiled } = parseProfile(input.profile, input.format);
+      const { compiled } = parseProfile(input.profile, input.format, input.files);
       const tree = buildDocument(input.document);
       let manifest: Record<string, ManifestEntry>;
       try {
@@ -200,14 +245,37 @@ export function createRuntime(core: WasmCore): WorkerRuntime {
       return { labels, manifest };
     },
 
+    lintDocument(input: DocumentInput): { findings: DocumentFinding[] } {
+      const tree = buildDocument(input.document);
+      try {
+        return { findings: core.lintDocument(tree) };
+      } catch (error) {
+        throw coreError(error, "KALEIDL_ERROR");
+      }
+    },
+
+    labelReport(input: LabelReportInput): LabelReportResponse {
+      const { compiled } = parseProfile(input.profile, input.format, input.files);
+      const tree = buildDocument(input.document);
+      try {
+        return core.labelReport(compiled, tree, input.labels ?? {});
+      } catch (error) {
+        throw coreError(error, "KALEIDL_ERROR");
+      }
+    },
+
+    compile(input: ProfileInput): string {
+      return parseProfile(input.profile, input.format, input.files).compiled;
+    },
+
     lint(input: ProfileInput): { findings: Finding[] } {
-      const { profile } = parseProfile(input.profile, input.format);
+      const { profile } = parseProfile(input.profile, input.format, input.files);
       return { findings: lint(profile) };
     },
 
     validate(input: ProfileInput): ValidateResponse {
       try {
-        const { profile } = parseProfile(input.profile, input.format);
+        const { profile } = parseProfile(input.profile, input.format, input.files);
         return { valid: true, instances: Object.keys(profile.instances).length };
       } catch (error) {
         const classified = classifyError(error);
@@ -219,7 +287,7 @@ export function createRuntime(core: WasmCore): WorkerRuntime {
     },
 
     sarif(input: ProfileInput): Record<string, unknown> {
-      const { profile } = parseProfile(input.profile, input.format);
+      const { profile } = parseProfile(input.profile, input.format, input.files);
       return lintSarif(profile);
     },
   };

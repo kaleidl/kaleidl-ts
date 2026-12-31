@@ -2,6 +2,47 @@
 
 ### Added
 
+- WasmCore document lint, error-tolerant label report and in-memory LML
+  module compilation (kaleidl/kaleidl-ts#146, kaleidl/kaleidl-rs#148,
+  kaleidl/kaleidl-rs#154): `WasmPkg` carries optional
+  `lint_document_json`, `label_report_json` and
+  `compile_profile_with_imports` bindings (older packages still load).
+  `WasmCore#lintDocument(tree)` wraps `lint_document_json` and returns
+  the `DocumentFinding[]` the pure `lintDocument` computes;
+  `WasmCore#labelReport(profile, tree, labels?)` returns the
+  conformance `{ labels, anchors, errors }` shape of
+  `Engine#labelReport`, accepting a profile source (compiled first) or
+  a compiled envelope; `WasmCore#compileProfileWithImports(source,
+  files, basePath?)` compiles an LML entry source whose `import`
+  directives resolve against an in-memory module map and returns the
+  `kaleidl-profile-compiled/1` envelope. Each wrapper throws a clear
+  "this kaleidl-wasm package predates …" error when the export is
+  absent; the wasm-core tests skip gracefully when the package predates
+  them and otherwise hold `lintDocument` to the pure document-lint tree,
+  `labelReport` to the label-report vector and the pure
+  `Engine#labelReport`, and `compileProfileWithImports` over the
+  testsuite's `vectors/profiles/modules/` files to the flat twin and
+  the modules expected map.
+
+- Hosted API worker routes for document lint, label report, compilation,
+  profile catalogues and LML modules (kaleidl/kaleidl-ts#148,
+  kaleidl/kaleidl-rs#148, kaleidl/kaleidl-rs#154): `POST /lint-document`
+  (`{ document }` → `{ findings }`), `POST /label-report` (→ the
+  `label-report.json` shape `{ labels, anchors, errors }`),
+  `POST /compile` (→ the `kaleidl-profile-compiled/1` envelope),
+  `GET /conventions` and `GET /conventions/<id>`, `GET /flavors` and
+  `GET /flavors/<id>` (catalogue summaries or one full record; 404
+  `KALEIDL_NOT_FOUND` for an unknown id). Every profile-bearing route
+  (`/label`, `/lint`, `/validate`, `/sarif`, `/label-report`, `/compile`)
+  accepts an optional `files` object mapping relative LML module paths
+  to source text, compiled via `WasmCore#compileProfileWithImports`
+  with base path `"."`; `format: "yaml"` with `files` is a 400
+  `KALEIDL_INVALID_REQUEST`, and `/lint` and `/sarif` hydrate the
+  compiled envelope with `loadProfileCompiled` for the pure lint.
+  `worker/openapi.json`, `worker/README.md` and the route tests cover the
+  new surfaces (CORS, 1 MiB cap, error envelope and 404/405 semantics
+  unchanged).
+
 - CLI `kaleidl label-report` (kaleidl/kaleidl-ts#147,
   kaleidl/kaleidl-rs#136): error-tolerant labeling from the command line
   — `kaleidl label-report [--catalog FILE] [--compiled]
@@ -62,6 +103,11 @@
   Conventions are unchanged.
 
 ### Changed
+
+- The conformance core pin `WASM_CORE_REF` (CI and release workflows,
+  kept equal) moves to kaleidl-rs `f42a0e8` — the wave-5 core carrying
+  `lint_document_json`, `label_report_json` accepting compiled
+  envelopes, and `compile_profile_with_imports`.
 
 - Vectors at kaleidl-testsuite v0.1.12 (the Metanorma flavor profile
   corpus: 36 real flavor profiles with probe trees and expected maps);

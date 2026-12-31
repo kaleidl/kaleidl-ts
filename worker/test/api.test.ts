@@ -17,6 +17,8 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import openapi from "../openapi.json" with { type: "json" };
 import packageJson from "../../package.json" with { type: "json" };
+import { convention, conventions, flavor, flavors, lint } from "../../src/index.js";
+import { loadLmlWithBase } from "../../src/node.js";
 import {
   createFetch,
   CORS_HEADERS,
@@ -82,6 +84,9 @@ function bindingsOf(pkg: any): WasmBindings {
     manifest: pkg.manifest,
     manifest_compiled: pkg.manifest_compiled,
     compile_profile: pkg.compile_profile,
+    compile_profile_with_imports: pkg.compile_profile_with_imports,
+    lint_document_json: pkg.lint_document_json,
+    label_report_json: pkg.label_report_json,
     version: pkg.version,
   };
 }
@@ -117,6 +122,19 @@ const goldenTree = readJson(path.join(VECTORS, "documents", "golden-tree.json"))
 const goldenLml = fs.readFileSync(path.join(VECTORS, "profiles", "iso_iec_label_style.lml"), "utf-8");
 const goldenYaml = fs.readFileSync(path.join(VECTORS, "profiles", "iso_iec_label_style.yaml"), "utf-8");
 const goldenExpected = readJson(path.join(VECTORS, "expected", "golden-tree-labels.json"));
+
+const DOCUMENT_LINT_TREE = readJson(path.join(VECTORS, "documents", "document-lint-tree.json"));
+const DOCUMENT_LINT_EXPECTED = readJson(path.join(VECTORS, "expected", "document-lint.json"));
+const LABEL_REPORT_TREE = readJson(path.join(VECTORS, "documents", "label-report-tree.json"));
+const LABEL_REPORT_EXPECTED = readJson(path.join(VECTORS, "expected", "label-report.json"));
+const ANCHORS_YAML = fs.readFileSync(path.join(VECTORS, "profiles", "anchors_label_style.yaml"), "utf-8");
+const ANCHORS_LML = fs.readFileSync(path.join(VECTORS, "profiles", "anchors_label_style.lml"), "utf-8");
+const MODULES_DIR = path.join(VECTORS, "profiles", "modules");
+const MODULES_BASE_LML = fs.readFileSync(path.join(MODULES_DIR, "base.lml"), "utf-8");
+const MODULES_CHILD_LML = fs.readFileSync(path.join(MODULES_DIR, "child.lml"), "utf-8");
+const MODULES_FLAT_LML = fs.readFileSync(path.join(MODULES_DIR, "child.flat.lml"), "utf-8");
+const MODULES_TREE = readJson(path.join(VECTORS, "documents", "modules-tree.json"));
+const MODULES_EXPECTED = readJson(path.join(VECTORS, "expected", "modules-tree-labels.json"));
 
 const FINDINGS_YAML = `schema: mn112/1
 instances:
@@ -274,7 +292,16 @@ test("OPTIONS answers a CORS preflight with 204", async () => {
 
 test("an unknown route answers 404 with the error envelope", async () => {
   const fetch = stubApp();
-  for (const [method, route] of [["GET", "/nope"], ["POST", "/label/extra"], ["GET", "/__proto__"], ["POST", "/constructor"]]) {
+  for (const [method, route] of [
+    ["GET", "/nope"],
+    ["POST", "/label/extra"],
+    ["GET", "/conventions/ietf-rfc/extra"],
+    ["GET", "/conventions/"],
+    ["GET", "/flavors/"],
+    ["GET", "/conventions/ietf-rfc/lml"],
+    ["GET", "/__proto__"],
+    ["POST", "/constructor"],
+  ]) {
     const res = await fetch(new Request(`https://api.kaleidl.org${route}`, { method }));
     assert.equal(res.status, 404, `${method} ${route}`);
     expectCors(res);
@@ -284,14 +311,40 @@ test("an unknown route answers 404 with the error envelope", async () => {
   }
 });
 
+test("an unknown convention or flavor id answers 404 with the error envelope", async () => {
+  const fetch = stubApp();
+  const cases: [string, RegExp][] = [
+    ["/conventions/nope", /no convention with id/],
+    ["/conventions/__proto__", /no convention with id/],
+    ["/flavors/nope", /no flavor with id/],
+    ["/flavors/constructor", /no flavor with id/],
+  ];
+  for (const [route, message] of cases) {
+    const res = await fetch(new Request(`https://api.kaleidl.org${route}`));
+    assert.equal(res.status, 404, route);
+    expectCors(res);
+    const error = await errorOf(res);
+    assert.equal(error.code, "KALEIDL_NOT_FOUND");
+    assert.match(error.message, message);
+  }
+});
+
 test("a known route with the wrong method answers 405 with Allow", async () => {
   const fetch = stubApp();
   const cases: [string, string, string][] = [
     ["GET", "/label", "POST"],
     ["GET", "/lint", "POST"],
+    ["GET", "/lint-document", "POST"],
+    ["GET", "/label-report", "POST"],
+    ["GET", "/compile", "POST"],
     ["GET", "/validate", "POST"],
     ["GET", "/sarif", "POST"],
     ["POST", "/health", "GET"],
+    ["POST", "/conventions", "GET"],
+    ["POST", "/conventions/ietf-rfc", "GET"],
+    ["DELETE", "/conventions/ietf-rfc", "GET"],
+    ["POST", "/flavors", "GET"],
+    ["DELETE", "/flavors/iso", "GET"],
     ["DELETE", "/openapi.json", "GET"],
   ];
   for (const [method, route, allow] of cases) {
@@ -302,6 +355,47 @@ test("a known route with the wrong method answers 405 with Allow", async () => {
     const error = await errorOf(res);
     assert.equal(error.code, "KALEIDL_METHOD_NOT_ALLOWED");
   }
+});
+
+test("GET /conventions and /flavors serve the built-in catalogues", async () => {
+  const fetch = stubApp();
+  const convRes = await fetch(new Request("https://api.kaleidl.org/conventions"));
+  assert.equal(convRes.status, 200);
+  expectCors(convRes);
+  const convBody: any = await convRes.json();
+  assert.deepEqual(Object.keys(convBody), ["conventions"]);
+  assert.deepEqual(
+    convBody.conventions,
+    conventions().map(({ id, title, description }) => ({ id, title, description })),
+  );
+  assert.equal(convBody.conventions.length, 7);
+  for (const entry of convBody.conventions) {
+    assert.deepEqual(Object.keys(entry).sort(), ["description", "id", "title"]);
+  }
+
+  const oneRes = await fetch(new Request("https://api.kaleidl.org/conventions/ietf-rfc"));
+  assert.equal(oneRes.status, 200);
+  expectCors(oneRes);
+  const one: any = await oneRes.json();
+  assert.deepEqual(one, { ...convention("ietf-rfc") });
+  assert.deepEqual(Object.keys(one).sort(), ["description", "id", "lml", "title", "yaml"]);
+  assert.equal(one.lml, convention("ietf-rfc")!.lml);
+  assert.equal(one.yaml, convention("ietf-rfc")!.yaml);
+
+  const flavRes = await fetch(new Request("https://api.kaleidl.org/flavors"));
+  assert.equal(flavRes.status, 200);
+  expectCors(flavRes);
+  const flavBody: any = await flavRes.json();
+  assert.deepEqual(Object.keys(flavBody), ["flavors"]);
+  assert.deepEqual(
+    flavBody.flavors,
+    flavors().map(({ id, title, description }) => ({ id, title, description })),
+  );
+  assert.equal(flavBody.flavors.length, 36);
+
+  const flavorRes = await fetch(new Request("https://api.kaleidl.org/flavors/iso"));
+  assert.equal(flavorRes.status, 200);
+  assert.deepEqual(await flavorRes.json(), { ...flavor("iso") });
 });
 
 test("a malformed request answers 400 before any profile is read", async () => {
@@ -317,9 +411,31 @@ test("a malformed request answers 400 before any profile is read", async () => {
     post(fetch, "/label", { profile: goldenLml, document: goldenTree, format: "xml" }),
     post(fetch, "/label", { profile: goldenLml, document: goldenTree, labels: [] }),
     post(fetch, "/label", { profile: goldenLml, document: goldenTree, labels: { k: 1 } }),
+    post(fetch, "/label", { profile: goldenLml, document: goldenTree, files: [] }),
+    post(fetch, "/label", { profile: goldenLml, document: goldenTree, files: { "base.lml": 1 } }),
+    post(fetch, "/label", { profile: goldenLml, document: goldenTree, files: { "": "x" } }),
+    post(fetch, "/label", {
+      profile: goldenLml,
+      format: "yaml",
+      files: { "base.lml": MODULES_BASE_LML },
+      document: goldenTree,
+    }),
     post(fetch, "/lint", {}),
+    post(fetch, "/lint", { profile: goldenLml, files: "nope" }),
+    post(fetch, "/lint-document", {}),
+    post(fetch, "/lint-document", { document: "nope" }),
+    post(fetch, "/lint-document", { document: [] }),
+    post(fetch, "/label-report", { profile: goldenLml }),
+    post(fetch, "/label-report", { profile: goldenLml, document: "nope" }),
+    post(fetch, "/label-report", { profile: goldenLml, document: goldenTree, format: "xml" }),
+    post(fetch, "/label-report", { profile: goldenLml, document: goldenTree, labels: { k: 1 } }),
+    post(fetch, "/compile", {}),
+    post(fetch, "/compile", { profile: goldenLml, files: { "base.lml": null } }),
+    post(fetch, "/compile", { profile: goldenLml, files: {}, format: "yaml" }),
     post(fetch, "/validate", { profile: null }),
+    post(fetch, "/validate", { profile: goldenLml, format: "yaml", files: {} }),
     post(fetch, "/sarif", { format: "yaml" }),
+    post(fetch, "/sarif", { profile: goldenLml, files: [] }),
   ];
   for (const pending of bad) {
     const res = await pending;
@@ -605,6 +721,218 @@ test("POST /sarif returns a SARIF 2.1.0 log of the lint findings", { skip: SKIP 
   assert.equal((await errorOf(invalid)).code, "KALEIDL_RESOLUTION_ERROR");
 });
 
+test("POST /lint-document returns the document lint findings in the core order", { skip: SKIP }, async () => {
+  const fetch = await wasmApp();
+  const res = await post(fetch, "/lint-document", { document: DOCUMENT_LINT_TREE });
+  assert.equal(res.status, 200);
+  expectCors(res);
+  const body: any = await res.json();
+  assert.deepEqual(Object.keys(body), ["findings"]);
+  assert.deepEqual(body.findings, DOCUMENT_LINT_EXPECTED);
+  for (const finding of body.findings) {
+    assert.deepEqual(Object.keys(finding).sort(), ["code", "element", "message", "severity"]);
+  }
+
+  // A bare root element (no `{ root }` wrapper) lints the same.
+  const bare = await post(fetch, "/lint-document", { document: DOCUMENT_LINT_TREE.root });
+  assert.equal(bare.status, 200);
+  assert.deepEqual(await bare.json(), body);
+
+  const clean = await post(fetch, "/lint-document", { document: goldenTree });
+  assert.equal(clean.status, 200);
+  assert.deepEqual(await clean.json(), { findings: [] });
+
+  // A malformed document is a parse error envelope.
+  const malformed = await post(fetch, "/lint-document", { document: { id: "x" } });
+  assert.equal(malformed.status, 400);
+  assert.equal((await errorOf(malformed)).code, "KALEIDL_PARSE_ERROR");
+  const nested = await post(fetch, "/lint-document", {
+    document: { root: { type: "document", children: [{ id: "x" }] } },
+  });
+  assert.equal(nested.status, 400);
+  const nestedError = await errorOf(nested);
+  assert.equal(nestedError.code, "KALEIDL_PARSE_ERROR");
+  assert.match(nestedError.message, /document\.children\[0\]/);
+});
+
+test("POST /label-report returns the label-report shape and errors", { skip: SKIP }, async () => {
+  const fetch = await wasmApp();
+  const res = await post(fetch, "/label-report", {
+    profile: ANCHORS_YAML,
+    format: "yaml",
+    document: LABEL_REPORT_TREE,
+  });
+  assert.equal(res.status, 200);
+  expectCors(res);
+  const body: any = await res.json();
+  assert.deepEqual(body, LABEL_REPORT_EXPECTED);
+  assert.deepEqual(Object.keys(body).sort(), ["anchors", "errors", "labels"]);
+  assert.deepEqual(
+    body.errors.map((error: any) => [error.element, error.code]),
+    [
+      ["r_no_target", "KALEIDL_RESOLUTION_ERROR"],
+      ["r_dangling", "KALEIDL_RESOLUTION_ERROR"],
+    ],
+  );
+  for (const error of body.errors) {
+    assert.deepEqual(Object.keys(error).sort(), ["code", "element", "message"]);
+  }
+
+  const fromLml = await post(fetch, "/label-report", { profile: ANCHORS_LML, document: LABEL_REPORT_TREE });
+  assert.equal(fromLml.status, 200);
+  assert.deepEqual(await fromLml.json(), LABEL_REPORT_EXPECTED);
+
+  // Per-element labeling errors stay in the 200 report; a malformed
+  // document or profile is an error envelope.
+  const badDoc = await post(fetch, "/label-report", { profile: ANCHORS_YAML, document: { id: "x" } });
+  assert.equal(badDoc.status, 400);
+  assert.equal((await errorOf(badDoc)).code, "KALEIDL_PARSE_ERROR");
+  const badProfile = await post(fetch, "/label-report", { profile: "not a profile", document: LABEL_REPORT_TREE });
+  assert.equal(badProfile.status, 400);
+  assert.equal((await errorOf(badProfile)).code, "KALEIDL_PARSE_ERROR");
+  const unresolved = await post(fetch, "/label-report", { profile: UNRESOLVED_YAML, document: LABEL_REPORT_TREE });
+  assert.equal(unresolved.status, 400);
+  assert.equal((await errorOf(unresolved)).code, "KALEIDL_RESOLUTION_ERROR");
+
+  // A host label catalog passes through, as for /label.
+  const vocabProfile = fs.readFileSync(path.join(VECTORS, "profiles", "vocab-label-style.yaml"), "utf-8");
+  const vocabTree = readJson(path.join(VECTORS, "documents", "vocab-tree.json"));
+  const catalog = readJson(path.join(VECTORS, "documents", "labels-fr.json"));
+  const vocabExpected = readJson(path.join(VECTORS, "expected", "vocab-tree-labels-fr.json"));
+  const vocabRes = await post(fetch, "/label-report", {
+    profile: vocabProfile,
+    format: "yaml",
+    document: vocabTree,
+    labels: catalog,
+  });
+  assert.equal(vocabRes.status, 200);
+  const vocabReport: any = await vocabRes.json();
+  assert.deepEqual(vocabReport.labels, vocabExpected);
+  assert.deepEqual(vocabReport.errors, []);
+});
+
+test("POST /compile returns the compiled-profile envelope", { skip: SKIP }, async () => {
+  const fetch = await wasmApp();
+  const res = await post(fetch, "/compile", { profile: goldenLml });
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "application/json");
+  expectCors(res);
+  const text = await res.text();
+  assert.equal(isCompiledSource(text), true);
+  const compiled = JSON.parse(text);
+  assert.equal(compiled.schema, "kaleidl-profile-compiled/1");
+
+  // The envelope labels, lints and validates like its source.
+  const labeled = await post(fetch, "/label", { profile: text, document: goldenTree });
+  assert.equal(labeled.status, 200);
+  const fromSource = await post(fetch, "/label", { profile: goldenLml, document: goldenTree });
+  assert.deepEqual(await labeled.json(), await fromSource.json());
+  const lint = await post(fetch, "/lint", { profile: text });
+  assert.equal(lint.status, 200);
+  assert.deepEqual(await lint.json(), { findings: [] });
+
+  // The YAML realization compiles to the same envelope; compiling an
+  // already-compiled envelope re-emits it.
+  const fromYaml = await post(fetch, "/compile", { profile: goldenYaml, format: "yaml" });
+  assert.equal(fromYaml.status, 200);
+  assert.equal(await fromYaml.text(), text);
+  const again = await post(fetch, "/compile", { profile: text });
+  assert.equal(again.status, 200);
+  assert.equal(await again.text(), text);
+
+  const invalid = await post(fetch, "/compile", { profile: "not a profile" });
+  assert.equal(invalid.status, 400);
+  assert.equal((await errorOf(invalid)).code, "KALEIDL_PARSE_ERROR");
+  const unresolved = await post(fetch, "/compile", { profile: UNRESOLVED_YAML });
+  assert.equal(unresolved.status, 400);
+  assert.equal((await errorOf(unresolved)).code, "KALEIDL_RESOLUTION_ERROR");
+  const withFormat = await post(fetch, "/compile", { profile: text, format: "lml" });
+  assert.equal(withFormat.status, 400);
+  assert.equal((await errorOf(withFormat)).code, "KALEIDL_PARSE_ERROR");
+});
+
+test("profile-bearing routes compile in-memory LML modules given `files`", { skip: SKIP }, async () => {
+  const fetch = await wasmApp();
+  const files = { "base.lml": MODULES_BASE_LML };
+
+  // /compile: child.lml importing base.lml equals the flat twin.
+  const compiledRes = await post(fetch, "/compile", { profile: MODULES_CHILD_LML, files });
+  assert.equal(compiledRes.status, 200);
+  assert.equal(compiledRes.headers.get("content-type"), "application/json");
+  expectCors(compiledRes);
+  const compiledText = await compiledRes.text();
+  assert.equal(isCompiledSource(compiledText), true);
+  const flatRes = await post(fetch, "/compile", { profile: MODULES_FLAT_LML });
+  assert.equal(flatRes.status, 200);
+  assert.equal(compiledText, await flatRes.text());
+
+  // /label
+  const labeled = await post(fetch, "/label", {
+    profile: MODULES_CHILD_LML,
+    files,
+    document: MODULES_TREE,
+  });
+  assert.equal(labeled.status, 200);
+  const labelBody: any = await labeled.json();
+  assert.deepEqual(Object.keys(labelBody.labels), Object.keys(MODULES_EXPECTED));
+  for (const [id, expected] of Object.entries(MODULES_EXPECTED as Record<string, any>)) {
+    assert.equal(labelBody.labels[id].assignment, expected.assignment, id);
+    assert.equal(labelBody.labels[id].reference, expected.reference, id);
+  }
+
+  // /validate
+  const validateRes = await post(fetch, "/validate", { profile: MODULES_CHILD_LML, files });
+  assert.equal(validateRes.status, 200);
+  const validateBody: any = await validateRes.json();
+  assert.equal(validateBody.valid, true);
+  assert.equal(validateBody.instances, JSON.parse(compiledText).instances.length);
+
+  // /lint and /sarif hydrate the compiled envelope with the pure loader.
+  const pure = await loadLmlWithBase(MODULES_CHILD_LML, MODULES_DIR);
+  const expectedFindings = lint(pure);
+  const lintRes = await post(fetch, "/lint", { profile: MODULES_CHILD_LML, files });
+  assert.equal(lintRes.status, 200);
+  assert.deepEqual(await lintRes.json(), { findings: expectedFindings });
+  const sarifRes = await post(fetch, "/sarif", { profile: MODULES_CHILD_LML, files });
+  assert.equal(sarifRes.status, 200);
+  assert.equal(sarifRes.headers.get("content-type"), "application/sarif+json");
+  assert.equal((await sarifRes.json()).runs[0].results.length, expectedFindings.length);
+
+  // /label-report
+  const reportRes = await post(fetch, "/label-report", {
+    profile: MODULES_CHILD_LML,
+    files,
+    document: MODULES_TREE,
+  });
+  assert.equal(reportRes.status, 200);
+  const report: any = await reportRes.json();
+  assert.deepEqual(report.labels, MODULES_EXPECTED);
+  assert.deepEqual(report.anchors, {});
+  assert.deepEqual(report.errors, []);
+
+  // A missing imported module is a parse error envelope.
+  const missing = await post(fetch, "/compile", { profile: MODULES_CHILD_LML, files: {} });
+  assert.equal(missing.status, 400);
+  const missingError = await errorOf(missing);
+  assert.equal(missingError.code, "KALEIDL_PARSE_ERROR");
+  assert.match(missingError.message, /base\.lml/);
+
+  // format: "yaml" with files is a 400 invalid request on every
+  // profile-bearing route.
+  for (const route of ["/label", "/lint", "/validate", "/sarif", "/label-report", "/compile"]) {
+    const res = await post(fetch, route, {
+      profile: MODULES_CHILD_LML,
+      format: "yaml",
+      files,
+      document: MODULES_TREE,
+    });
+    assert.equal(res.status, 400, route);
+    expectCors(res);
+    const error = await errorOf(res);
+    assert.equal(error.code, "KALEIDL_INVALID_REQUEST", route);
+  }
+});
+
 test("a body at exactly the 1 MiB cap is accepted (not 413)", { skip: SKIP }, async () => {
   const fetch = await wasmApp();
   const pad = MAX_BODY_BYTES - JSON.stringify({ profile: "", document: { type: "document" } }).length;
@@ -694,6 +1022,25 @@ test("the Worker entry bundles without Node built-ins and answers through fetch"
     const body: any = await label.json();
     assert.equal(body.labels.scope.assignment, "1");
     assert.equal(body.labels.scope.reference, "Clause 1");
+
+    const conventionsRes = await worker.default.fetch(new Request("https://api.kaleidl.org/conventions"));
+    assert.equal(conventionsRes.status, 200);
+    assert.equal((await conventionsRes.json()).conventions.length, 7);
+
+    const lintDoc = await post(worker.fetch, "/lint-document", { document: DOCUMENT_LINT_TREE });
+    assert.equal(lintDoc.status, 200);
+    assert.deepEqual((await lintDoc.json()).findings, DOCUMENT_LINT_EXPECTED);
+
+    const report = await post(worker.fetch, "/label-report", {
+      profile: ANCHORS_YAML,
+      document: LABEL_REPORT_TREE,
+    });
+    assert.equal(report.status, 200);
+    assert.deepEqual(await report.json(), LABEL_REPORT_EXPECTED);
+
+    const compiled = await post(worker.default.fetch, "/compile", { profile: MODULES_CHILD_LML, files: { "base.lml": MODULES_BASE_LML } });
+    assert.equal(compiled.status, 200);
+    assert.equal(isCompiledSource(await compiled.text()), true);
 
     const sarif = await post(worker.default.fetch, "/sarif", { profile: FINDINGS_YAML });
     assert.equal(sarif.status, 200);

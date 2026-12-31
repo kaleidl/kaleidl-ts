@@ -469,7 +469,30 @@ const relabeled = session.relabel([1, 0], editedSubtree);
 // filesystem, so the host registers the artifacts it fetched — the plural
 // selectors then resolve in the core instead of falling back.
 core.loadCldrData(manifestText, { "plural-rules.json": pluralRulesText });
+
+// Document lint (kaleidl/kaleidl-rs#148): the same findings, in the same
+// order, as the pure lintDocument — no profile needed.
+const findings = core.lintDocument(tree);
+
+// Error-tolerant labeling (kaleidl/kaleidl-rs#148): the conformance
+// label-report.json shape — labels and anchors of the elements that
+// rendered, plus per-element errors in document/plan order. The profile
+// may be source (compiled first) or already compiled.
+const report = core.labelReport(profileText, tree, vocabulary);
+// report = { labels: { id: { assignment, reference } }, anchors, errors }
+
+// In-memory LML modules (kaleidl/kaleidl-rs#154): an LML entry source
+// whose `import "path"` directives resolve against the files map
+// (keys relative to basePath, "." for the entry's directory).
+const modulesCompiled = core.compileProfileWithImports(
+  childLmlText,
+  { "base.lml": baseLmlText },
+  ".",
+);
 ```
+
+Each wrapper throws a `"this kaleidl-wasm package predates …"` error when
+the loaded package predates its export.
 
 The same compiled form exists in the pure engine:
 `profileToCompiled(profile)` / `loadProfileCompiled(source)` write and
@@ -515,16 +538,27 @@ serving `https://api.kaleidl.org` (kaleidl/kaleidl-ts#127):
 | Route | What |
 | --- | --- |
 | `GET /health` | `{ "status": "ok", "version": "<package version>" }` |
-| `POST /label` | `{ "profile", "format"?, "document", "labels"? }` → `{ "labels": { id: { assignment, reference, hierarchical } }, "manifest" }` |
-| `POST /lint` | `{ "profile", "format"? }` → `{ "findings": [...] }` |
-| `POST /validate` | `{ "profile", "format"? }` → `{ "valid", "instances"?, "error"? }` |
-| `POST /sarif` | `{ "profile", "format"? }` → SARIF 2.1.0 (`application/sarif+json`) |
+| `POST /label` | `{ "profile", "format"?, "files"?, "document", "labels"? }` → `{ "labels": { id: { assignment, reference, hierarchical } }, "manifest" }` |
+| `POST /lint` | `{ "profile", "format"?, "files"? }` → `{ "findings": [...] }` |
+| `POST /lint-document` | `{ "document" }` → `{ "findings": [ { "code", "severity", "element", "message" } ] }` |
+| `POST /label-report` | `{ "profile", "format"?, "files"?, "document", "labels"? }` → `{ "labels", "anchors", "errors" }` |
+| `POST /compile` | `{ "profile", "format"?, "files"? }` → the `kaleidl-profile-compiled/1` envelope |
+| `POST /validate` | `{ "profile", "format"?, "files"? }` → `{ "valid", "instances"?, "error"? }` |
+| `POST /sarif` | `{ "profile", "format"?, "files"? }` → SARIF 2.1.0 (`application/sarif+json`) |
+| `GET /conventions`, `GET /conventions/<id>` | the built-in convention profile catalogue (summaries, or one full record) |
+| `GET /flavors`, `GET /flavors/<id>` | the built-in Metanorma flavor profile catalogue (summaries, or one full record) |
 | `GET /openapi.json` | the OpenAPI 3.1 description (`worker/openapi.json`) |
+
+`files` is an optional map of relative LML module paths to source text on
+every profile-bearing route (the profile is then an LML entry source
+compiled with `compileProfileWithImports`, base path `"."`; `format:
+"yaml"` with `files` is a 400 `KALEIDL_INVALID_REQUEST`).
 
 Every response carries `Access-Control-Allow-Origin: *`; `OPTIONS`
 preflights answer 204; bodies are capped at 1 MiB. Failures use the
 envelope `{ "error": { "code": "KALEIDL_*", "message": "..." } }` (400
-invalid/parse, 413 oversized, 404/405 unknown route/method). See
+invalid/parse, 413 oversized, 404/405 unknown route/method or unknown
+catalogue id). See
 [`worker/README.md`](worker/README.md) for local development
 (`npx wrangler dev`), the wasm build the Worker imports, deployment
 (`npx wrangler deploy`), and tests (`bash worker/test.sh`).
