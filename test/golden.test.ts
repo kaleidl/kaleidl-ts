@@ -122,6 +122,10 @@ const REGISTERED: Record<string, VectorPaths> = {
     profile: "profiles/modules/child.lml",
     document: "documents/modules-tree.json",
   },
+  "clause-prefixed-tree-labels.json": {
+    profile: "profiles/iso_iec_clause_prefixed_label_style.yaml",
+    document: "documents/clause-prefixed-tree.json",
+  },
 };
 
 function firstFile(candidates: string[]): string | undefined {
