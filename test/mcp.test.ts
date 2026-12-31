@@ -1,11 +1,11 @@
 /**
- * The MCP server (kaleidl/kaleidl-ts#126): `kaleidl mcp` speaks
- * newline-delimited JSON-RPC 2.0 on stdio. These tests spawn the CLI
- * subcommand through child_process, write JSON-RPC lines and assert the
- * responses — initialize, notifications, ping, tools/list (all six
- * tools, schemas and annotations), tools/call success and error paths
- * for each tool, plus the protocol errors (unknown method, invalid
- * request, invalid params, parse error).
+ * The MCP server (kaleidl/kaleidl-ts#126, kaleidl/kaleidl-ts#145):
+ * `kaleidl mcp` speaks newline-delimited JSON-RPC 2.0 on stdio. These
+ * tests spawn the CLI subcommand through child_process, write JSON-RPC
+ * lines and assert the responses — initialize, notifications, ping,
+ * tools/list (all twelve tools, schemas and annotations), tools/call
+ * success and error paths for each tool, plus the protocol errors
+ * (unknown method, invalid request, invalid params, parse error).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -27,6 +27,14 @@ const VOCAB_YAML = path.join(VECTORS, "profiles", "vocab-label-style.yaml");
 const VOCAB_TREE = path.join(VECTORS, "documents", "vocab-tree.json");
 const VOCAB_FRENCH = path.join(VECTORS, "documents", "labels-fr.json");
 const VOCAB_FRENCH_LABELS = path.join(VECTORS, "expected", "vocab-tree-labels-fr.json");
+const DOCUMENT_LINT_TREE = path.join(VECTORS, "documents", "document-lint-tree.json");
+const DOCUMENT_LINT_FINDINGS = path.join(VECTORS, "expected", "document-lint.json");
+const ANCHORS_LML = path.join(VECTORS, "profiles", "anchors_label_style.lml");
+const ANCHORS_YAML = path.join(VECTORS, "profiles", "anchors_label_style.yaml");
+const LABEL_REPORT_TREE = path.join(VECTORS, "documents", "label-report-tree.json");
+const LABEL_REPORT_EXPECTED = path.join(VECTORS, "expected", "label-report.json");
+const CONVENTIONS_FILE = path.join(ROOT, "data", "conventions.json");
+const FLAVORS_FILE = path.join(ROOT, "data", "flavors.json");
 
 function readText(file: string): string {
   return fs.readFileSync(file, "utf-8");
@@ -264,11 +272,11 @@ test("initialize, ping and notifications over stdio", async (t) => {
   assert.equal(client.stderrText(), "");
 });
 
-test("tools/list advertises the six tools with schemas and annotations", async (t) => {
+test("tools/list advertises the twelve tools with schemas and annotations", async (t) => {
   const client = startMcp(t);
   const response = await client.call(request(1, "tools/list"));
   const tools = response.result.tools as any[];
-  assert.equal(tools.length, 6);
+  assert.equal(tools.length, 12);
   assert.deepEqual(
     tools.map((tool) => tool.name),
     [
@@ -278,6 +286,12 @@ test("tools/list advertises the six tools with schemas and annotations", async (
       "format_lml",
       "list_sequences",
       "explain_label",
+      "lint_document",
+      "label_report",
+      "list_conventions",
+      "get_convention",
+      "list_flavors",
+      "get_flavor",
     ],
   );
   for (const tool of tools) {
@@ -315,6 +329,28 @@ test("tools/list advertises the six tools with schemas and annotations", async (
   assert.equal(byName.explain_label.inputSchema.properties.element_id.type, "string");
 
   assert.deepEqual(byName.list_sequences.inputSchema.properties, {});
+
+  assert.deepEqual(byName.lint_document.inputSchema.required, ["document"]);
+  assert.deepEqual(byName.lint_document.inputSchema.properties.document.type, [
+    "object",
+    "string",
+  ]);
+  assert.deepEqual(Object.keys(byName.lint_document.inputSchema.properties), ["document"]);
+
+  assert.deepEqual(byName.label_report.inputSchema.required, ["profile", "document"]);
+  assert.deepEqual(
+    Object.keys(byName.label_report.inputSchema.properties).sort(),
+    ["document", "format", "labels", "profile"],
+  );
+  assert.deepEqual(byName.label_report.inputSchema.properties.format.enum, ["lml", "yaml"]);
+
+  assert.deepEqual(byName.list_conventions.inputSchema.properties, {});
+  assert.deepEqual(byName.list_flavors.inputSchema.properties, {});
+  for (const name of ["get_convention", "get_flavor"]) {
+    assert.deepEqual(byName[name].inputSchema.required, ["id"]);
+    assert.equal(byName[name].inputSchema.properties.id.type, "string");
+    assert.equal(byName[name].inputSchema.properties.id.minLength, 1);
+  }
 
   assert.equal(await client.close(), 0);
 });
@@ -593,6 +629,208 @@ test("explain_label returns the manifest record or a tool error", async (t) => {
     toolCall(9, "explain_label", { profile, document, element_id: "scope", extra: 1 }),
   );
   assert.equal(extra.error.code, -32602);
+  assert.equal(await client.close(), 0);
+});
+
+test("lint_document returns the document lint findings", async (t) => {
+  const client = startMcp(t);
+  const tree = readJson(DOCUMENT_LINT_TREE);
+  const expected = readJson(DOCUMENT_LINT_FINDINGS);
+
+  const fromObject = await client.call(toolCall(1, "lint_document", { document: tree }));
+  assert.deepEqual(payload(fromObject), { findings: expected });
+
+  const fromString = await client.call(
+    toolCall(2, "lint_document", { document: readText(DOCUMENT_LINT_TREE) }),
+  );
+  assert.deepEqual(payload(fromString), { findings: expected });
+
+  const findings = payload(fromObject).findings as any[];
+  for (const finding of findings) {
+    assert.deepEqual(Object.keys(finding), ["code", "severity", "element", "message"]);
+  }
+
+  // A clean tree has no findings.
+  const golden = await client.call(
+    toolCall(3, "lint_document", { document: readJson(GOLDEN_TREE) }),
+  );
+  assert.deepEqual(payload(golden), { findings: [] });
+
+  // Bad documents are tool errors; a missing document is invalid params.
+  const badDocument = await client.call(
+    toolCall(4, "lint_document", { document: "{not json" }),
+  );
+  assert.match(toolErrorText(badDocument), /^KALEIDL_PARSE_ERROR: document is not valid JSON/);
+  const notAnObject = await client.call(toolCall(5, "lint_document", { document: "[]" }));
+  assert.match(toolErrorText(notAnObject), /^KALEIDL_PARSE_ERROR: a document is a JSON object/);
+  const noType = await client.call(
+    toolCall(6, "lint_document", { document: { root: { id: "d" } } }),
+  );
+  assert.match(
+    toolErrorText(noType),
+    /^KALEIDL_PARSE_ERROR: a document element is a JSON object with a type/,
+  );
+  const missing = await client.call(toolCall(7, "lint_document", {}));
+  assert.equal(missing.error.code, -32602);
+  const extra = await client.call(
+    toolCall(8, "lint_document", { document: tree, extra: true }),
+  );
+  assert.equal(extra.error.code, -32602);
+  assert.equal(await client.close(), 0);
+});
+
+test("label_report returns the error-tolerant report and resolves host labels", async (t) => {
+  const client = startMcp(t);
+  const lml = readText(ANCHORS_LML);
+  const yaml = readText(ANCHORS_YAML);
+  const tree = readJson(LABEL_REPORT_TREE);
+  const expected = readJson(LABEL_REPORT_EXPECTED);
+
+  const fromLml = await client.call(toolCall(1, "label_report", { profile: lml, document: tree }));
+  assert.deepEqual(payload(fromLml), expected);
+  assert.deepEqual(Object.keys(payload(fromLml)), ["labels", "anchors", "errors"]);
+  assert.deepEqual(Object.keys(payload(fromLml).labels), ["c1", "n1", "r_good", "c2"]);
+  assert.deepEqual(Object.keys(payload(fromLml).anchors), ["c1", "n1", "r_good", "c2"]);
+
+  const fromYaml = await client.call(
+    toolCall(2, "label_report", {
+      profile: yaml,
+      format: "yaml",
+      document: JSON.stringify(tree),
+    }),
+  );
+  assert.deepEqual(payload(fromYaml), expected);
+
+  // The optional host vocabulary resolves {token} placeholders.
+  const french = await client.call(
+    toolCall(3, "label_report", {
+      profile: readText(VOCAB_LML),
+      document: readJson(VOCAB_TREE),
+      labels: readJson(VOCAB_FRENCH),
+    }),
+  );
+  assert.deepEqual(payload(french), {
+    labels: readJson(VOCAB_FRENCH_LABELS),
+    anchors: {},
+    errors: [],
+  });
+
+  // A bad profile or an unparsable document is a tool error.
+  const badProfile = await client.call(
+    toolCall(4, "label_report", { profile: "nonsense {{", document: tree }),
+  );
+  assert.match(toolErrorText(badProfile), /^KALEIDL_PARSE_ERROR: Parse failed/);
+  const badDocument = await client.call(
+    toolCall(5, "label_report", { profile: lml, document: "{not json" }),
+  );
+  assert.match(toolErrorText(badDocument), /^KALEIDL_PARSE_ERROR: document is not valid JSON/);
+
+  const missing = await client.call(toolCall(6, "label_report", { profile: lml }));
+  assert.equal(missing.error.code, -32602);
+  const extra = await client.call(
+    toolCall(7, "label_report", { profile: lml, document: tree, extra: 1 }),
+  );
+  assert.equal(extra.error.code, -32602);
+  assert.equal(await client.close(), 0);
+});
+
+test("list_conventions and get_convention expose the convention library", async (t) => {
+  const client = startMcp(t);
+  const catalogue = readJson(CONVENTIONS_FILE) as {
+    schema: string;
+    conventions: Array<{
+      id: string;
+      title: string;
+      description: string;
+      lml: string;
+      yaml: string;
+    }>;
+  };
+
+  const listed = payload(await client.call(toolCall(1, "list_conventions", {})));
+  assert.deepEqual(
+    listed.conventions,
+    catalogue.conventions.map(({ id, title, description }) => ({ id, title, description })),
+  );
+  assert.deepEqual(
+    listed.conventions.map((entry: any) => entry.id),
+    ["ietf-rfc", "ieee-sa", "legal", "patents", "academic", "book", "markdown-docs"],
+  );
+  for (const entry of listed.conventions) {
+    assert.deepEqual(Object.keys(entry), ["id", "title", "description"]);
+  }
+
+  const legal = payload(await client.call(toolCall(2, "get_convention", { id: "legal" })));
+  const raw = catalogue.conventions.find((entry) => entry.id === "legal")!;
+  assert.deepEqual(legal, {
+    id: raw.id,
+    title: raw.title,
+    description: raw.description,
+    lml: raw.lml,
+    yaml: raw.yaml,
+  });
+  assert.deepEqual(Object.keys(legal), ["id", "title", "description", "lml", "yaml"]);
+
+  // An unknown id is a tool error; missing, empty or non-string ids and
+  // unknown arguments are invalid params.
+  const unknown = await client.call(toolCall(3, "get_convention", { id: "nope" }));
+  assert.match(
+    toolErrorText(unknown),
+    /^KALEIDL_UNKNOWN_CONVENTION: no convention with id "nope"$/,
+  );
+  const invalid = [{}, { id: "" }, { id: 42 }, { id: "legal", extra: true }];
+  for (const [index, args] of invalid.entries()) {
+    const response = await client.call(toolCall(4 + index, "get_convention", args));
+    assert.equal(response.error.code, -32602, JSON.stringify(args));
+  }
+  assert.equal(await client.close(), 0);
+});
+
+test("list_flavors and get_flavor expose the Metanorma flavor corpus", async (t) => {
+  const client = startMcp(t);
+  const catalogue = readJson(FLAVORS_FILE) as {
+    schema: string;
+    flavors: Array<{
+      id: string;
+      title: string;
+      description: string;
+      lml: string;
+      yaml: string;
+      upstream: unknown;
+      home: string;
+    }>;
+  };
+
+  const listed = payload(await client.call(toolCall(1, "list_flavors", {})));
+  assert.equal(listed.flavors.length, 36);
+  assert.deepEqual(
+    listed.flavors,
+    catalogue.flavors.map(({ id, title, description }) => ({ id, title, description })),
+  );
+  assert.equal(listed.flavors[0].id, "bipm");
+  assert.equal(listed.flavors[35].id, "wmo");
+  for (const entry of listed.flavors) {
+    assert.deepEqual(Object.keys(entry), ["id", "title", "description"]);
+  }
+
+  const iso = payload(await client.call(toolCall(2, "get_flavor", { id: "iso" })));
+  const raw = catalogue.flavors.find((entry) => entry.id === "iso")!;
+  assert.deepEqual(iso, {
+    id: raw.id,
+    title: raw.title,
+    description: raw.description,
+    lml: raw.lml,
+    yaml: raw.yaml,
+  });
+  assert.deepEqual(Object.keys(iso), ["id", "title", "description", "lml", "yaml"]);
+
+  const unknown = await client.call(toolCall(3, "get_flavor", { id: "nope" }));
+  assert.match(toolErrorText(unknown), /^KALEIDL_UNKNOWN_FLAVOR: no flavor with id "nope"$/);
+  const invalid = [{}, { id: "" }, { id: 42 }, { id: "iso", extra: true }];
+  for (const [index, args] of invalid.entries()) {
+    const response = await client.call(toolCall(4 + index, "get_flavor", args));
+    assert.equal(response.error.code, -32602, JSON.stringify(args));
+  }
   assert.equal(await client.close(), 0);
 });
 

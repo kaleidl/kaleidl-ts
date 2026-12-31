@@ -1,9 +1,9 @@
 /**
  * The `kaleidl` command line (kaleidl/kaleidl-ts#109): the user-facing
  * subcommands mirroring kaleidl-ruby's `kaleidl` CLI, dispatched over the
- * package's public APIs — label, diff, verify, compile, to-lml, validate,
- * lint, lint-document, init (convention and flavor profiles), profile
- * list, mcp, lsp and version.
+ * package's public APIs — label, label-report, diff, verify, compile,
+ * to-lml, validate, lint, lint-document, init (convention and flavor
+ * profiles), profile list, mcp, lsp and version.
  *
  * A profile path ending in `.yaml` or `.yml` parses as YAML, anything
  * else as LML (modules resolve relative to the profile file); `--compiled`
@@ -26,22 +26,26 @@ import { artifactsPath } from "rhoella-cldr";
 import {
   COMPILED_PROFILE_SCHEMA,
   Engine,
+  convention,
+  conventions,
   documentLintDiagnostics,
+  flavor,
+  flavors,
   lint,
   lintDiagnostics,
   lintDocument,
   loadProfileCompiled,
   profileToCompiled,
   profileToLml,
+  type Convention,
   type Finding,
+  type Flavor,
   type Label,
   type Profile,
   type Result,
 } from "./index.js";
 import { nodeLoaders, type NodeLoaders } from "./node-loaders.js";
 import { buildElement, documentRoot, walkIds } from "./document.js";
-import { CONVENTIONS_DATA } from "./conventions-data.js";
-import { FLAVORS_DATA } from "./flavors-data.js";
 import { createMcpServer } from "./mcp.js";
 import { serveLspStdio } from "./lsp-server.js";
 
@@ -71,6 +75,19 @@ commands:
       each label's provenance: hierarchical path, sequence_value,
       position, labeller_id and anchor; --compiled reads a compiled
       profile
+  label-report [--catalog FILE] [--compiled] [--format json|text] PROFILE DOCUMENT
+      label the document error-tolerantly: a per-element rendering
+      failure is recorded instead of aborting the run, and the elements
+      that rendered keep their labels and anchors; with --format json
+      (default) prints the conformance report as pretty JSON —
+      { "labels": { id: { assignment, reference } },
+        "anchors": { id: anchor },
+        "errors": [ { element, code, message } ] }
+      (labels/anchors in document order, errors in document/plan order);
+      with --format text prints one labeled element per line
+      (id<TAB>assignment<TAB>reference<TAB>anchor, anchor empty when
+      none), then one error per line (code<TAB>element<TAB>message,
+      element empty when null); exits 0 even when errors is non-empty
   diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT
       label the document under both profiles and print every differing
       label field (assignment, reference, hierarchical) and anchor per
@@ -123,9 +140,11 @@ commands:
       --json / --sarif are shorthands for those formats
   mcp
       run the MCP (Model Context Protocol) server on stdio:
-      newline-delimited JSON-RPC 2.0 on stdin/stdout with six read-only
+      newline-delimited JSON-RPC 2.0 on stdin/stdout with twelve read-only
       tools — validate_profile, lint_profile, label_document,
-      format_lml, list_sequences and explain_label (see docs/mcp.md)
+      format_lml, list_sequences, explain_label, lint_document,
+      label_report, list_conventions, get_convention, list_flavors and
+      get_flavor (see docs/mcp.md)
   lsp [--stdio]
       the LML language server over stdin/stdout (Content-Length framed
       JSON-RPC): diagnostics, completion, hover, document symbols,
@@ -157,6 +176,8 @@ function usageFailure(usageLine: string): Failure {
 
 const LABEL_USAGE =
   "usage: kaleidl label [--catalog FILE] [--format json|text|manifest] [--compiled] PROFILE DOCUMENT";
+const LABEL_REPORT_USAGE =
+  "usage: kaleidl label-report [--catalog FILE] [--compiled] [--format json|text] PROFILE DOCUMENT";
 const VERIFY_USAGE =
   "usage: kaleidl verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT";
 const COMPILE_USAGE = "usage: kaleidl compile PROFILE [OUT]";
@@ -288,6 +309,61 @@ async function labelCommand(argv: string[], io: CliIo): Promise<number> {
       out[id] = { assignment: label.value, reference: label.reference };
     }
     io.out(`${JSON.stringify(out)}\n`);
+  }
+  return 0;
+}
+
+/** `kaleidl label-report`: error-tolerant labeling (kaleidl/kaleidl-ts#147,
+ * kaleidl/kaleidl-rs#136). A per-element rendering failure is recorded in
+ * `errors` and that element omitted, while every element that rendered
+ * keeps its label. The JSON report is the conformance shape
+ * (`vectors/expected/label-report.json`): `{ labels, anchors, errors }`
+ * with labels/anchors in document order and errors in document/plan
+ * order. The command exits 0 even when `errors` is non-empty — the report
+ * is the result. */
+async function labelReportCommand(argv: string[], io: CliIo): Promise<number> {
+  const { values, positionals } = parseCommand(
+    argv,
+    {
+      catalog: { type: "string" },
+      format: { type: "string" },
+      compiled: { type: "boolean" },
+    },
+    LABEL_REPORT_USAGE,
+  );
+  const [profilePath, documentPath] = positionals;
+  if (!profilePath || !documentPath) throw usageFailure(LABEL_REPORT_USAGE);
+  const formatOption = stringOption(values, "format", LABEL_REPORT_USAGE);
+  const format = formatOption ?? "json";
+  if (!["json", "text"].includes(format)) {
+    throw new Failure(
+      `option --format: invalid value ${JSON.stringify(format)} (expected json, text)`,
+      2,
+    );
+  }
+  const catalogPath = stringOption(values, "catalog", LABEL_REPORT_USAGE);
+  const profile = await loadProfileArg(profilePath, Boolean(values.compiled));
+  const element = buildElement(documentRoot(readJson(documentPath)));
+  const catalog =
+    catalogPath === undefined ? {} : (readJson(catalogPath) as Record<string, string>);
+  const report = new Engine(profile, catalog).labelReport(element);
+  const labels = report.result.labelsByElementId();
+  const anchors = report.result.anchorsByElementId();
+  if (format === "text") {
+    for (const [id, label] of Object.entries(labels)) {
+      io.out(`${id}\t${label.value}\t${label.reference}\t${anchors[id] ?? ""}\n`);
+    }
+    for (const error of report.errors) {
+      io.out(`${error.code}\t${error.element ?? ""}\t${error.message}\n`);
+    }
+  } else {
+    const out: Record<string, { assignment: string; reference: string }> = {};
+    for (const [id, label] of Object.entries(labels)) {
+      out[id] = { assignment: label.value, reference: label.reference };
+    }
+    io.out(
+      `${JSON.stringify({ labels: out, anchors, errors: report.errors }, null, 2)}\n`,
+    );
   }
   return 0;
 }
@@ -530,32 +606,6 @@ async function toLmlCommand(argv: string[], io: CliIo): Promise<number> {
   return 0;
 }
 
-/** A built-in profile source (LML SSOT and its YAML realization). */
-interface ProfileSource {
-  id: string;
-  title: string;
-  description: string;
-  lml: string;
-  yaml: string;
-}
-
-interface Convention extends ProfileSource {}
-
-interface Flavor extends ProfileSource {
-  upstream: { repo: string; path: string; commit: string; date: string };
-  home: string;
-}
-
-/** The built-in convention profile catalogue (kaleidl/kaleidl-testsuite#121),
- * in catalogue order. */
-const CONVENTIONS: Convention[] = (
-  CONVENTIONS_DATA as { conventions: Convention[] }
-).conventions;
-
-/** The Metanorma flavor profile catalogue (kaleidl/kaleidl-testsuite#133),
- * in catalogue order. */
-const FLAVORS: Flavor[] = (FLAVORS_DATA as { flavors: Flavor[] }).flavors;
-
 /** `kaleidl init <convention>` / `kaleidl init --flavor <id>`: write a
  * built-in profile source (LML by default, the YAML realization with
  * `--format yaml`) to `--out FILE` or stdout. */
@@ -578,30 +628,30 @@ async function initCommand(argv: string[], io: CliIo): Promise<number> {
       2,
     );
   }
-  let entry: ProfileSource;
+  let entry: Convention | Flavor;
   if (flavorId !== undefined) {
     if (positionals.length > 0) {
       throw new Failure("init takes either a convention argument or --flavor, not both", 2);
     }
-    const flavor = FLAVORS.find((candidate) => candidate.id === flavorId);
-    if (flavor === undefined) {
+    const found = flavor(flavorId);
+    if (found === undefined) {
       throw new Failure(
-        `unknown flavor ${JSON.stringify(flavorId)} (valid flavors: ${FLAVORS.map((candidate) => candidate.id).join(", ")})`,
+        `unknown flavor ${JSON.stringify(flavorId)} (valid flavors: ${flavors().map((candidate) => candidate.id).join(", ")})`,
         2,
       );
     }
-    entry = flavor;
+    entry = found;
   } else {
     const conventionId = positionals[0];
     if (conventionId === undefined || positionals.length > 1) throw usageFailure(INIT_USAGE);
-    const convention = CONVENTIONS.find((candidate) => candidate.id === conventionId);
-    if (convention === undefined) {
+    const found = convention(conventionId);
+    if (found === undefined) {
       throw new Failure(
-        `unknown convention ${JSON.stringify(conventionId)} (valid conventions: ${CONVENTIONS.map((candidate) => candidate.id).join(", ")})`,
+        `unknown convention ${JSON.stringify(conventionId)} (valid conventions: ${conventions().map((candidate) => candidate.id).join(", ")})`,
         2,
       );
     }
-    entry = convention;
+    entry = found;
   }
   const source = format === "yaml" ? entry.yaml : entry.lml;
   const outPath = stringOption(values, "out", INIT_USAGE);
@@ -649,7 +699,7 @@ async function profileListCommand(argv: string[], io: CliIo): Promise<number> {
   if (values.conventions && values.flavors) {
     throw new Failure("--conventions and --flavors are mutually exclusive", 2);
   }
-  const catalogue = values.flavors ? FLAVORS : CONVENTIONS;
+  const catalogue = values.flavors ? flavors() : conventions();
   if (values.json) {
     const entries = catalogue.map(({ id, title, description }) => ({
       id,
@@ -979,6 +1029,8 @@ export async function runCli(argv: string[], io: CliIo = defaultIo): Promise<num
     switch (command) {
       case "label":
         return await labelCommand(rest, io);
+      case "label-report":
+        return await labelReportCommand(rest, io);
       case "diff":
         return await diffCommand(rest, io);
       case "verify":

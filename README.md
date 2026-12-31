@@ -111,6 +111,37 @@ malformed or unresolved `{ref:}` references, YAML aliases or custom tags,
 and repeated mapping keys. Failures throw `ParseError` for shape
 rejections or `ResolutionError` for an undefined reference.
 
+## Convention and flavor profile catalogues
+
+The package ships two built-in profile catalogues, embedded verbatim
+from `kaleidl-testsuite` (`data/conventions.json` and
+`data/flavors.json`, generated into `src/conventions-data.ts` and
+`src/flavors-data.ts`):
+
+- the convention profile library (`kaleidl-conventions/1`, seven
+  profiles: `ietf-rfc`, `ieee-sa`, `legal`, `patents`, `academic`,
+  `book` and `markdown-docs`) — `conventions()` returns a frozen array of
+  frozen `Convention` records (`{ id, title, description, lml, yaml }`)
+  in catalogue order, and `convention(id)` looks one up (`undefined`
+  when unknown);
+- the Metanorma flavor profile corpus (`kaleidl-flavors/1`, 36 profiles
+  in stable id order, `bipm` through `wmo`) — `flavors()` and
+  `flavor(id)` likewise, as `Flavor` records with the same five fields.
+
+```ts
+import { convention, conventions, flavor, flavors } from "kaleidl";
+
+conventions().map((entry) => entry.id); // the seven conventions, catalogue order
+convention("ietf-rfc")?.lml;            // the profile's LML source
+flavors().length;                       // 36
+flavor("iso")?.yaml;                    // the profile's YAML realization
+```
+
+`CONVENTIONS_SCHEMA` and `FLAVORS_SCHEMA` carry the catalogue schema
+tags; the embedded schema tags are validated at load. The records and
+arrays are frozen, so callers cannot mutate the embedded catalogue. The
+CLI's `profile list` and `init` commands read the same accessors.
+
 ## Command line
 
 The package ships a `kaleidl` bin (`src/cli.ts` → `dist/cli.js`),
@@ -118,6 +149,7 @@ mirroring the Ruby gem's CLI:
 
 ```sh
 kaleidl label [--catalog FILE] [--format json|text|manifest] [--compiled] PROFILE DOCUMENT
+kaleidl label-report [--catalog FILE] [--compiled] [--format json|text] PROFILE DOCUMENT
 kaleidl diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT
 kaleidl verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT
 kaleidl compile PROFILE [OUT]
@@ -138,7 +170,20 @@ else as LML (modules resolve relative to the profile file); `--compiled`
 reads the compiled form instead. A document is JSON in the testsuite
 vectors' shape (`{ "root": … }` or the bare element). `label` prints
 the labels keyed by element id (`--format json`), `id<TAB>value<TAB>reference`
-lines (`text`) or the manifest (`manifest`, with `anchor`); `diff`
+lines (`text`) or the manifest (`manifest`, with `anchor`);
+`label-report` labels the document error-tolerantly: a per-element
+rendering failure is recorded in `errors` and that element is omitted
+while the rest are still labeled. `--format json` (default) prints the
+conformance report
+`{ labels: { id: { assignment, reference } }, anchors: { id: anchor },
+errors: [{ element, code, message }] }` as pretty JSON with a trailing
+newline (`labels`/`anchors` in document order, `errors` in document/plan
+order) — the exact shape of the testsuite's `label-report.json`;
+`--format text` prints one labeled element per line
+(`id<TAB>assignment<TAB>reference<TAB>anchor`, anchor empty when none),
+then one error per line (`code<TAB>element<TAB>message`, element empty
+when null). It exits 0 even when `errors` is non-empty; usage errors
+exit 2 and profile/document load failures exit 1 like `label`; `diff`
 labels the document under both profiles and prints every differing
 `assignment`, `reference`, `hierarchical` and `anchor` field per element
 id (`element<TAB>field<TAB>old<TAB>new`, or a `{ "changes": [...] }`
@@ -155,8 +200,9 @@ a JSON array, or SARIF.
 `profile list` prints a profile catalogue: the convention profiles from
 the `kaleidl-conventions/1` catalogue by default (or with
 `--conventions`), or the Metanorma flavor profiles from the
-`kaleidl-flavors/1` catalogue with `--flavors`. Both catalogues are
-synced from `kaleidl-testsuite` (`data/conventions.json` and
+`kaleidl-flavors/1` catalogue with `--flavors` (the same catalogues the
+library exposes through `conventions()` / `flavors()`). Both catalogues
+are synced from `kaleidl-testsuite` (`data/conventions.json` and
 `data/flavors.json`; the latter is generated into
 `src/flavors-data.ts` by `scripts/sync-flavors.mjs`, whose `--check`
 gates `npm run build`). The listing is one
@@ -223,7 +269,7 @@ claude mcp add kaleidl -- npx -y kaleidl mcp
 ```
 
 It answers `initialize`, `notifications/initialized`, `ping`,
-`tools/list` and `tools/call`, and advertises six read-only tools
+`tools/list` and `tools/call`, and advertises twelve read-only tools
 (`annotations: { readOnlyHint: true }`):
 
 - `validate_profile` — load a profile from its source text and report
@@ -237,7 +283,23 @@ It answers `initialize`, `notifications/initialized`, `ping`,
 - `list_sequences` — the 34 built-in sequences with value previews;
 - `explain_label` — one element's manifest record (`assignment`,
   `reference`, `hierarchical`, `sequence_value`, `position`,
-  `labeller_id`), or a tool error when the element has no label.
+  `labeller_id`, `anchor`), or a tool error when the element has no
+  label;
+- `lint_document` — the profile-free document lint findings
+  (`{ findings: [{ code, severity, element, message }] }`, the shape of
+  `kaleidl lint-document --format json`);
+- `label_report` — the error-tolerant label report `{ labels, anchors,
+  errors }` (`Engine#labelReport`, the shape of `kaleidl label-report`):
+  per-element failures are reported in `errors` and the elements that
+  rendered keep their labels;
+- `list_conventions` / `get_convention` — the seven-convention profile
+  library (`{ conventions: [{ id, title, description }] }`; `{ id,
+  title, description, lml, yaml }`; an unknown id is a
+  `KALEIDL_UNKNOWN_CONVENTION` tool error);
+- `list_flavors` / `get_flavor` — the 36 Metanorma flavor profiles
+  (`{ flavors: [{ id, title, description }] }`; `{ id, title,
+  description, lml, yaml }`; an unknown id is a `KALEIDL_UNKNOWN_FLAVOR`
+  tool error).
 
 Profile input is the profile source text (`format: "lml"` by default,
 `"yaml"` for a YAML realization); a document is the testsuite JSON
