@@ -21,6 +21,26 @@
   configuration and per-tool examples; `test/mcp.test.ts` drives the
   CLI subcommand over child_process.
 
+- Integrations: `kaleidl/remark`, a GitHub Action and a pre-commit hook
+  (kaleidl/kaleidl-ts#125): `kaleidl/remark` (`src/remark.ts`, ESM-only
+  like `kaleidl/sarif`) exports `remarkKaleidl(options)` — a
+  remark/unified transformer `(tree) => tree` with no remark/unified
+  dependency, numbering headings (`headingTypes`: depth 1 `clause`,
+  2–6 `subclause`), tables (`numberTables`) and `data.kaleidlType`
+  blocks from an LML or YAML profile source; explicit ids
+  (`data.hProperties.id` / `data.kaleidlId`) or text slugs with `-2`,
+  `-3` collision suffixes (`table-<n>` for tables); the host `labels`
+  vocabulary; `data.kaleidl = { assignment, reference }` on every
+  labeled node; assignment-prefixed headings (`prefixHeadings`) and
+  `#id` link rewriting to the reference label (`rewriteLinks`). The
+  composite action `actions/verify` runs `kaleidl verify`, lints the
+  profile to SARIF (`lint`, `sarif-file`) and optionally uploads it with
+  `github/codeql-action/upload-sarif@v4` (`upload-sarif`); the
+  `kaleidl-verify` pre-commit hook (`.pre-commit-hooks.yaml`) runs
+  `npx --yes kaleidl verify` with `pass_filenames: false` and
+  `require_serial: true`. Docs: `docs/remark.md`,
+  `actions/verify/README.md`, `docs/pre-commit.md` and README sections.
+
 ## [0.1.28] - 2026-12-30
 
 ### Added

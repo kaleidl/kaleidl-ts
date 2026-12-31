@@ -20,10 +20,12 @@ engine that powers the [Kaleidl playground](https://www.kaleidl.org/playground).
 npm install kaleidl
 ```
 
-Three entry points: `kaleidl` (the platform-free core — use it in the
-browser), `kaleidl/node` (file loaders, Node only) and `kaleidl/sarif`
+Four entry points: `kaleidl` (the platform-free core — use it in the
+browser), `kaleidl/node` (file loaders, Node only), `kaleidl/sarif`
 (the Precono SARIF projection, ESM — see
-[Diagnostics, channels and SARIF](#diagnostics-channels-and-sarif)).
+[Diagnostics, channels and SARIF](#diagnostics-channels-and-sarif)) and
+`kaleidl/remark` (the remark/unified Markdown numbering plugin, ESM —
+see [Markdown numbering with remark](#markdown-numbering-with-remark)).
 
 ## Usage
 
@@ -206,6 +208,79 @@ lintSarif(findings);                       // the same log from findings
 diagnosticsSarif(lintDiagnostics(findings));
 diagnosticsSarif([diagnosticFor(new ParseError("bad profile"))]);
 ```
+
+## Markdown numbering with remark
+
+`kaleidl/remark` (ESM-only) is a remark/unified plugin that numbers a
+Markdown/MDX document from a profile — headings (`clause` / `subclause`
+by depth), tables and any block carrying `data.kaleidlType` (figures,
+formulas, listings, …). It needs no remark/unified dependency (plain
+mdast transformer), prefixes each labeled heading with its assignment
+label, attaches `data.kaleidl = { assignment, reference }` to every
+labeled node, and rewrites `#id` links to the target's reference label:
+
+```js
+// astro.config.mjs (or any unified host's remarkPlugins)
+import { defineConfig } from "astro/config";
+import { readFileSync } from "node:fs";
+import { remarkKaleidl } from "kaleidl/remark";
+
+export default defineConfig({
+  markdown: {
+    remarkPlugins: [
+      [
+        remarkKaleidl,
+        { profile: readFileSync("iso_iec_label_style.lml", "utf-8") },
+      ],
+    ],
+  },
+});
+```
+
+Options: `profile` (LML or YAML source), `labels` (host vocabulary),
+`headingTypes` (depth 1..6 → element type; defaults `clause` /
+`subclause`), `prefixHeadings`, `rewriteLinks` and `numberTables` (all
+default `true`). Element ids come from `data.hProperties.id` /
+`data.kaleidlId`, a slug of the heading text (collisions get `-2`, `-3`,
+…), or `table-<n>` for tables. See [docs/remark.md](docs/remark.md).
+
+## GitHub Action
+
+`actions/verify` is a composite action that runs `kaleidl verify` on a
+profile and document, lints the profile to SARIF 2.1.0 and optionally
+uploads the log with `github/codeql-action/upload-sarif@v4`:
+
+```yaml
+- uses: kaleidl/kaleidl-ts/actions/verify@main
+  with:
+    profile: iso_iec_label_style.lml
+    document: document.json
+    labels: labels.json
+    lint: "true"
+    upload-sarif: "true"
+    kaleidl-version: "0.1.28"
+```
+
+See [actions/verify/README.md](actions/verify/README.md) for the inputs,
+the example workflow and the permissions SARIF upload needs.
+
+## Pre-commit hook
+
+`.pre-commit-hooks.yaml` publishes the `kaleidl-verify` hook
+(`entry: npx --yes kaleidl verify`, `pass_filenames: false`,
+`require_serial: true`); pass the profile and document as `args`:
+
+```yaml
+repos:
+  - repo: https://github.com/kaleidl/kaleidl-ts
+    rev: v0.1.28  # pin a released tag or a commit SHA
+    hooks:
+      - id: kaleidl-verify
+        args: ["iso_iec_label_style.lml", "document.json"]
+```
+
+See [docs/pre-commit.md](docs/pre-commit.md) for the labels map form and
+version pinning.
 
 ## The wasm core
 

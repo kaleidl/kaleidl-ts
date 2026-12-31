@@ -14,6 +14,7 @@ import {
   writeInstance,
 } from "../src/index.js";
 import { loadLml } from "../src/node.js";
+import { remarkKaleidl } from "../src/remark.js";
 
 const BUILTIN = Object.keys(BUILTIN_SEQUENCE_SPECS)[0];
 
@@ -102,4 +103,39 @@ test("validateProfileEntries refuses an unresolved reference", () => {
     (err: unknown) =>
       err instanceof ResolutionError && /references undefined instance "nowhere"/.test(err.message),
   );
+});
+
+test("the remark export numbers a heading from a YAML profile source", () => {
+  const transformer = remarkKaleidl({
+    profile: [
+      "schema: mn112/1",
+      "instances:",
+      "- name: DocumentContext",
+      "  type: LabelContext",
+      "  properties: { name: document }",
+      "- name: ClauseTemplate",
+      "  type: LabelTemplate",
+      "  properties: { pattern: '{clause} %n' }",
+      "- name: ClauseLabeller",
+      "  type: Labeller",
+      "  properties:",
+      "    id: clause_labeller",
+      "    sequence: {ref: DecimalNumericSequence}",
+      "    context: {ref: DocumentContext}",
+      '    type: "clause"',
+      "    template: {ref: ClauseTemplate}",
+    ].join("\n"),
+  });
+  const tree = {
+    type: "root",
+    children: [
+      { type: "heading", depth: 1, children: [{ type: "text", value: "Scope" }] },
+    ],
+  };
+  const result = transformer(tree);
+  assert.equal(result.children?.[0].children?.[0].value, "Clause 1 Scope");
+  assert.deepEqual(result.children?.[0].data?.kaleidl, {
+    assignment: "Clause 1",
+    reference: "Clause 1",
+  });
 });
