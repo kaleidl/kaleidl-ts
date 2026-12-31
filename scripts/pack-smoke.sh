@@ -33,6 +33,15 @@ echo "== bin: kaleidl version / validate / to-lml =="
 ./node_modules/.bin/kaleidl version | grep -q '^kaleidl '
 ./node_modules/.bin/kaleidl validate profile.yaml | grep -q '^ok'
 ./node_modules/.bin/kaleidl to-lml profile.yaml | grep -q '^instance C < LabelContext'
+# The convention catalogue (kaleidl/kaleidl-ts#128): profile list and
+# init write sources that the packaged loaders accept.
+echo "== bin: kaleidl profile list / init =="
+./node_modules/.bin/kaleidl profile list | grep -q '^ietf-rfc'
+./node_modules/.bin/kaleidl profile list --json | grep -q '"markdown-docs"'
+./node_modules/.bin/kaleidl init ietf-rfc --out convention.lml
+./node_modules/.bin/kaleidl validate convention.lml | grep -q '^ok'
+./node_modules/.bin/kaleidl init ietf-rfc --format yaml > convention.yaml
+./node_modules/.bin/kaleidl validate convention.yaml | grep -q '^ok'
 # The packaged MCP stdio server (kaleidl/kaleidl-ts#126): ping, then
 # validate the LML profile through the packaged grammar resolution.
 echo "== bin: kaleidl mcp =="

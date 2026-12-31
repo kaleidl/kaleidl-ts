@@ -122,6 +122,8 @@ kaleidl diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT
 kaleidl verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT
 kaleidl compile PROFILE [OUT]
 kaleidl to-lml PROFILE
+kaleidl init CONVENTION [--format lml|yaml] [--out FILE]
+kaleidl profile list [--json]
 kaleidl validate [--json] PROFILE...
 kaleidl lint [--format text|json|sarif] PROFILE...
 kaleidl lint-document [--format text|json|sarif] DOCUMENT
@@ -148,6 +150,22 @@ on any `error` finding; `lint-document` runs the profile-free document
 lint (missing and duplicate element ids, self targets, dangling
 targets) and prints `code<TAB>severity<TAB>element<TAB>message` lines,
 a JSON array, or SARIF.
+
+`profile list` prints the built-in convention profiles from the
+`kaleidl-conventions/1` catalogue (synced from `kaleidl-testsuite`):
+one `id<TAB>title<TAB>description` line per convention, or a JSON array
+of `{id, title, description}` entries with `--json`. The seven
+conventions are `ietf-rfc`, `ieee-sa`, `legal`, `patents`, `academic`,
+`book` and `markdown-docs`. `init CONVENTION` writes that convention's
+profile source to stdout — LML by default, the YAML realization with
+`--format yaml` — or to `--out FILE`:
+
+```sh
+kaleidl init ietf-rfc --out ietf-rfc.lml
+kaleidl init legal --format yaml --out legal.yaml
+```
+
+An unknown convention exits 2 with the valid ids.
 
 ## Anchors, document lint and error-tolerant labeling
 
