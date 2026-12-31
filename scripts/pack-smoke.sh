@@ -9,13 +9,18 @@ cd "$(dirname "$0")/.."
 # the log), then pack with the prepack build skipped — the tarball is
 # exactly what this tree just produced.
 npm run build
-tgz=$(npm pack --ignore-scripts --silent | tail -n 1)
+# Keep the npm pack status: piping straight into tail would mask a
+# failing pack behind the pipeline's last command under `set -e`.
+pack_out=$(npm pack --ignore-scripts --silent)
+tgz=$(printf '%s\n' "$pack_out" | tail -n 1)
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 cp "$tgz" scripts/smoke-cjs.cjs scripts/smoke-esm.mjs "$scratch/"
 cd "$scratch"
 npm init --yes >/dev/null
-npm install --no-audit --no-fund --silent "./$tgz"
+# Not --silent: a failed scratch install (registry/network hiccup) must
+# print its error in the CI log instead of exiting 1 with no output.
+npm install --no-audit --no-fund "./$tgz"
 echo "== plain require() (CJS) =="
 node smoke-cjs.cjs
 echo "== plain import() (ESM) =="
