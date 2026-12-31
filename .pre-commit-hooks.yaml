@@ -1,0 +1,7 @@
+- id: kaleidl-verify
+  name: kaleidl-verify
+  description: Verify document labels against a Kaleidl profile
+  language: system
+  entry: npx --yes kaleidl verify
+  pass_filenames: false
+  require_serial: true

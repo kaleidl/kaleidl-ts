@@ -1,0 +1,91 @@
+name: "Kaleidl verify"
+description: >-
+  Verify a document's labels against a Kaleidl profile, lint the profile
+  to a SARIF 2.1.0 log, and optionally upload it to GitHub code scanning.
+
+inputs:
+  profile:
+    description: "Path to the Kaleidl profile (LML or YAML)"
+    required: true
+  document:
+    description: >-
+      Path to the document JSON (testsuite vector shape: a "root" element
+      or the bare element with type, id, label/kaleidl-assignment and
+      children)
+    required: true
+  labels:
+    description: >-
+      Optional path to a {id: label} JSON map passed to
+      `verify --labels FILE`
+    required: false
+    default: ""
+  lint:
+    description: >-
+      Run `lint --format sarif` on the profile (the step fails on any
+      "error" finding; the SARIF log is still written)
+    required: false
+    default: "true"
+  sarif-file:
+    description: "Path the lint SARIF log is written to"
+    required: false
+    default: "kaleidl.sarif"
+  upload-sarif:
+    description: >-
+      Upload the SARIF log with github/codeql-action/upload-sarif@v4
+      (needs security-events: write)
+    required: false
+    default: "false"
+  kaleidl-version:
+    description: >-
+      The kaleidl version (or dist-tag) passed to npx — pin a released
+      version in CI
+    required: false
+    default: "latest"
+  args:
+    description: >-
+      Extra arguments for `verify`, whitespace-separated (e.g.
+      "--format json --catalog labels-fr.json")
+    required: false
+    default: ""
+
+runs:
+  using: "composite"
+  steps:
+    - name: Verify labels
+      shell: bash
+      env:
+        KALEIDL_PROFILE: ${{ inputs.profile }}
+        KALEIDL_DOCUMENT: ${{ inputs.document }}
+        KALEIDL_LABELS: ${{ inputs.labels }}
+        KALEIDL_ARGS: ${{ inputs.args }}
+        KALEIDL_VERSION: ${{ inputs.kaleidl-version }}
+      run: |
+        set -euo pipefail
+        args=()
+        if [ -n "${KALEIDL_LABELS:-}" ]; then
+          args+=(--labels "$KALEIDL_LABELS")
+        fi
+        if [ -n "${KALEIDL_ARGS:-}" ]; then
+          read -r -a extra <<< "$KALEIDL_ARGS"
+          args+=("${extra[@]}")
+        fi
+        npx --yes "kaleidl@${KALEIDL_VERSION}" verify "${args[@]}" "$KALEIDL_PROFILE" "$KALEIDL_DOCUMENT"
+
+    - name: Lint profile (SARIF)
+      if: ${{ inputs.lint == 'true' }}
+      shell: bash
+      env:
+        KALEIDL_PROFILE: ${{ inputs.profile }}
+        KALEIDL_SARIF: ${{ inputs.sarif-file }}
+        KALEIDL_VERSION: ${{ inputs.kaleidl-version }}
+      run: |
+        set -euo pipefail
+        npx --yes "kaleidl@${KALEIDL_VERSION}" lint --format sarif "$KALEIDL_PROFILE" > "$KALEIDL_SARIF"
+
+    - name: Upload SARIF
+      # always() so the log is uploaded even when lint fails on error
+      # findings — those findings are what code scanning should show.
+      if: ${{ always() && inputs.upload-sarif == 'true' }}
+      uses: github/codeql-action/upload-sarif@v4
+      with:
+        sarif_file: ${{ inputs.sarif-file }}
