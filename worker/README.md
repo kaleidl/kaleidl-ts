@@ -6,8 +6,8 @@ loading and labeling run in the wasm core (the kaleidl-rs conformance
 core, built to `wasm/`); lint, validation and SARIF run in kaleidl's
 plain-JavaScript modules (`src/lint.ts`, `src/sarif.ts`). It also serves
 the hosted MCP endpoint at `POST /mcp` (MCP Streamable HTTP, stateless
-JSON-RPC 2.0, sharing the twelve-tool registry of `kaleidl mcp`;
-kaleidl/kaleidl-ts#154). Deployment to
+JSON-RPC 2.0, sharing the twelve-tool registry, resource catalogue and
+worked prompts of `kaleidl mcp`; kaleidl/kaleidl-ts#154, #162). Deployment to
 `api.kaleidl.org` is a separate DNS/wrangler step (see [Deploy](#deploy)) —
 `api.kaleidl.org` is owner-gated on DNS and not live until that step.
 No secrets are needed.
@@ -74,21 +74,36 @@ No secrets are needed.
 
 `POST /mcp` is the hosted Model Context Protocol endpoint
 (kaleidl/kaleidl-ts#154): stateless Streamable HTTP, JSON-RPC 2.0, over
-the exact same twelve read-only tools as the stdio server (`kaleidl mcp`,
-`src/mcp-tools.ts`). See [`docs/mcp.md`](../docs/mcp.md) for the tools
-and their arguments.
+the exact same twelve read-only tools, resource catalogue and prompt
+library as the stdio server (`kaleidl mcp`, `src/mcp-tools.ts`). See
+[`docs/mcp.md`](../docs/mcp.md) for the tools, resources, prompts and
+their arguments.
 
 - **Requests**: legacy era (`initialize`, `ping`, `tools/list`,
-  `tools/call`) — `initialize` negotiates a protocol revision and returns
-  `protocolVersion`, `capabilities: { tools: { listChanged: false } }`,
+  `tools/call`, `resources/list`, `resources/read`,
+  `resources/templates/list`, `prompts/list`, `prompts/get`) —
+  `initialize` negotiates a protocol revision and returns
+  `protocolVersion`, `capabilities: { tools: { listChanged: false },
+  resources: { listChanged: false }, prompts: { listChanged: false } }`,
   `serverInfo: { name: "kaleidl", version }` and `instructions`; `ping`
-  answers `{}`; `tools/list` returns the twelve `MCP_TOOLS` definitions;
-  `tools/call` returns the tool result (a tool failure is `isError: true`
-  with a `CODE: message` text item). Modern `2026-07-28` era
-  (`server/discover`, `ping`, `tools/list`, `tools/call`) — each request
+  answers `{}`; `tools/list` returns the twelve `MCP_TOOLS` definitions
+  (each with `title`, `inputSchema`, a JSON Schema 2020-12
+  `outputSchema` and annotations); `tools/call` returns the tool result
+  — a success carries `structuredContent` (matching the tool's
+  `outputSchema`) alongside the text content item, a tool failure is
+  `isError: true` with a `CODE: message` text item and no
+  `structuredContent`; `resources/list`, `resources/templates/list`
+  and `resources/read` serve the static catalogues
+  (`kaleidl://sequences`, `kaleidl://conventions`, `kaleidl://flavors`
+  and the `{id}` profile sources); `prompts/list` and `prompts/get`
+  serve the three worked prompts (`label-document`,
+  `validate-profile`, `choose-profile`). Modern `2026-07-28` era
+  (`server/discover` plus the same methods) — each request
   carries per-request `_meta` and answers results with
   `resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`;
-  `server/discover` and `tools/list` add `ttlMs` and `cacheScope`.
+  `server/discover`, `tools/list`, `resources/list`,
+  `resources/templates/list`, `resources/read` and `prompts/list` add
+  `ttlMs` and `cacheScope`.
 - **Notifications**: `notifications/initialized` — and any message
   without an `id` — is accepted with `202 Accepted` and an empty body.
 - **Protocol versions**: dual-era. Legacy `2025-11-25`, `2025-06-18` and
@@ -104,7 +119,8 @@ and their arguments.
   `params.name` / `params.uri`, Base64 sentinel decoded). Missing or
   mismatched → `400` JSON-RPC `HeaderMismatch` (`-32020`); unsupported
   version → `400` `UnsupportedProtocolVersion` (`-32022`); missing
-  required `_meta` field → `400` `-32602`; unknown method → `404`
+  required `_meta` field → `400` `-32602`; invalid params (including an
+  unknown resource or prompt) → `400` `-32602`; unknown method → `404`
   `-32601`.
 - **Legacy `MCP-Protocol-Version` header**: validated when present; an
   unsupported value is a `400` `KALEIDL_INVALID_REQUEST` envelope.
@@ -265,8 +281,11 @@ else the repo's `wasm/`, else the sibling `kaleidl-rs/wasm/pkg`; with
 none present they skip and the routing, OpenAPI and error-envelope
 tests still run. Also covered: the MCP endpoint (`POST /mcp` — the
 `initialize` negotiation, `notifications/initialized` → `202`, `ping`,
-`tools/list` matching `MCP_TOOLS`, `tools/call label_document` over the
-wasm core, `isError: true` tool errors, the `-32700`/`-32600`/`-32601`/
+`tools/list` matching `MCP_TOOLS`, `tools/call` structured output
+(`structuredContent`) validated against each tool's `outputSchema` in
+both eras, `resources/list`, `resources/templates/list`,
+`resources/read`, `prompts/list` and `prompts/get`, `tools/call
+label_document` over the wasm core, `isError: true` tool errors, the `-32700`/`-32600`/`-32601`/
 `-32602` protocol errors, `MCP-Protocol-Version` validation, `GET`/
 `DELETE` `405` and CORS), and a bundled-Worker `POST /mcp` call.
 

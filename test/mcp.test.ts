@@ -1,11 +1,14 @@
 /**
- * The MCP server (kaleidl/kaleidl-ts#126, kaleidl/kaleidl-ts#145):
- * `kaleidl mcp` speaks newline-delimited JSON-RPC 2.0 on stdio. These
- * tests spawn the CLI subcommand through child_process, write JSON-RPC
- * lines and assert the responses — initialize, notifications, ping,
- * tools/list (all twelve tools, schemas and annotations), tools/call
- * success and error paths for each tool, plus the protocol errors
- * (unknown method, invalid request, invalid params, parse error).
+ * The MCP server (kaleidl/kaleidl-ts#126, kaleidl/kaleidl-ts#145,
+ * kaleidl/kaleidl-ts#162): `kaleidl mcp` speaks newline-delimited
+ * JSON-RPC 2.0 on stdio. These tests spawn the CLI subcommand through
+ * child_process, write JSON-RPC lines and assert the responses —
+ * initialize, notifications, ping, tools/list (all twelve tools,
+ * schemas, output schemas and annotations), tools/call success and error
+ * paths for each tool (structuredContent validated against the tool's
+ * outputSchema), the resources and prompts (list/read/templates/get),
+ * plus the protocol errors (unknown method, invalid request, invalid
+ * params, parse error).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -14,8 +17,16 @@ import * as path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
 import { loadProfile, profileToLml } from "../src/index.js";
 import {
+  JSON_SCHEMA_DIALECT,
   MCP_CACHE_SCOPE,
   MCP_DISCOVER_TTL_MS,
+  MCP_PROMPTS,
+  MCP_PROMPTS_LIST_TTL_MS,
+  MCP_RESOURCE_MIME_TYPE,
+  MCP_RESOURCES,
+  MCP_RESOURCES_LIST_TTL_MS,
+  MCP_RESOURCES_READ_TTL_MS,
+  MCP_RESOURCE_TEMPLATES,
   MCP_TOOLS,
   MCP_TOOLS_LIST_TTL_MS,
   META_CLIENT_CAPABILITIES,
@@ -24,6 +35,7 @@ import {
   MODERN_PROTOCOL_VERSION,
   UNSUPPORTED_PROTOCOL_VERSION,
 } from "../src/mcp-tools.js";
+import { validateJsonSchema, validateJsonSchemaDefinition } from "./support/json-schema.js";
 
 const ROOT = path.resolve(import.meta.dirname ?? ".", "..");
 const CLI = path.join(ROOT, "src", "cli.ts");
@@ -187,17 +199,63 @@ const toolCall = (id: number | string, name: string, args?: unknown) => ({
   params: { name, ...(args === undefined ? {} : { arguments: args }) },
 });
 
-/** The JSON payload of a successful (non-error) tool result. */
+/** The capability set stdio advertises in `initialize` and
+ * `server/discover`. */
+const STDIO_CAPABILITIES = {
+  tools: {},
+  resources: { listChanged: false },
+  prompts: { listChanged: false },
+};
+
+/** The annotations of every Kaleidl tool: read-only, idempotent and
+ * closed-world. */
+const TOOL_ANNOTATIONS = {
+  readOnlyHint: true,
+  idempotentHint: true,
+  openWorldHint: false,
+};
+
+const toolByName = (name: string) => {
+  const tool = MCP_TOOLS.find((candidate) => candidate.name === name);
+  assert.ok(tool, `MCP_TOOLS advertises ${name}`);
+  return tool!;
+};
+
+/** The JSON payload of a successful (non-error) tool result; the
+ * `structuredContent` must equal the parsed text item. */
 function payload(response: any): any {
   assert.equal(response.result.isError, undefined, JSON.stringify(response));
   assert.equal(response.result.content.length, 1);
   assert.equal(response.result.content[0].type, "text");
-  return JSON.parse(response.result.content[0].text);
+  const parsed = JSON.parse(response.result.content[0].text);
+  assert.deepEqual(response.result.structuredContent, parsed);
+  return parsed;
 }
 
-/** The text of an `isError: true` tool result. */
+/** Asserts the response's `structuredContent` validates against the
+ * named tool's `outputSchema` and returns it. */
+function assertStructured(response: any, toolName: string): any {
+  const tool = toolByName(toolName);
+  const parsed = payload(response);
+  assert.equal(typeof tool.outputSchema, "object");
+  assert.equal((tool.outputSchema as Record<string, unknown>).type, "object");
+  assert.deepEqual(
+    validateJsonSchema(tool.outputSchema, response.result.structuredContent),
+    [],
+    `${toolName} structuredContent conforms to its outputSchema`,
+  );
+  return parsed;
+}
+
+/** The text of an `isError: true` tool result (which carries no
+ * `structuredContent`). */
 function toolErrorText(response: any): string {
   assert.equal(response.result.isError, true, JSON.stringify(response));
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(response.result, "structuredContent"),
+    false,
+    "a tool error carries no structuredContent",
+  );
   assert.equal(response.result.content.length, 1);
   assert.equal(response.result.content[0].type, "text");
   return response.result.content[0].text;
@@ -247,7 +305,7 @@ test("initialize, ping and notifications over stdio", async (t) => {
   assert.equal(init.jsonrpc, "2.0");
   assert.equal(init.id, 1);
   assert.equal(init.result.protocolVersion, "2025-06-18");
-  assert.deepEqual(init.result.capabilities, { tools: {} });
+  assert.deepEqual(init.result.capabilities, STDIO_CAPABILITIES);
   assert.deepEqual(init.result.serverInfo, { name: "kaleidl", version: pkg.version });
 
   // A supported older revision is echoed; an unknown one falls back.
@@ -308,10 +366,26 @@ test("tools/list advertises the twelve tools with schemas and annotations", asyn
   for (const tool of tools) {
     assert.equal(typeof tool.description, "string");
     assert.ok(tool.description.length > 0, `${tool.name} has a description`);
+    assert.equal(typeof tool.title, "string");
+    assert.ok(tool.title.length > 0, `${tool.name} has a title`);
     assert.equal(tool.inputSchema.type, "object");
     assert.equal(tool.inputSchema.additionalProperties, false);
-    assert.deepEqual(tool.annotations, { readOnlyHint: true });
+    assert.equal(tool.outputSchema.$schema, JSON_SCHEMA_DIALECT);
+    assert.equal(tool.outputSchema.type, "object");
+    assert.deepEqual(tool.annotations, TOOL_ANNOTATIONS);
+    // The schema is well-formed for the keyword subset the tests validate
+    // and rejects a value that is not of the tool's output shape.
+    assert.deepEqual(validateJsonSchemaDefinition(tool.outputSchema), []);
+    assert.ok(
+      validateJsonSchema(tool.outputSchema, { unexpected: true }).length > 0,
+      `${tool.name} outputSchema rejects a non-conforming value`,
+    );
   }
+  assert.equal(
+    new Set(tools.map((tool) => tool.title)).size,
+    tools.length,
+    "every tool has a distinct title",
+  );
   const byName = Object.fromEntries(tools.map((tool) => [tool.name, tool]));
 
   assert.deepEqual(byName.validate_profile.inputSchema.required, ["profile"]);
@@ -848,7 +922,7 @@ test("list_flavors and get_flavor expose the Metanorma flavor corpus", async (t)
 test("protocol errors: unknown method, invalid request, invalid params, parse error", async (t) => {
   const client = startMcp(t);
 
-  const unknownMethod = await client.call(request(1, "resources/list"));
+  const unknownMethod = await client.call(request(1, "logging/setLevel", { level: "info" }));
   assert.equal(unknownMethod.jsonrpc, "2.0");
   assert.equal(unknownMethod.id, 1);
   assert.equal(unknownMethod.error.code, -32601);
@@ -951,7 +1025,7 @@ test("2026-07-28 server/discover returns versions, capabilities, serverInfo and 
   const result = discovered.result;
   assert.equal(result.resultType, "complete");
   assert.deepEqual(result.supportedVersions, ALL_VERSIONS);
-  assert.deepEqual(result.capabilities, { tools: {} });
+  assert.deepEqual(result.capabilities, STDIO_CAPABILITIES);
   assert.equal(typeof result.instructions, "string");
   assert.ok(result.instructions.length > 0);
   assert.deepEqual(result._meta, { [META_SERVER_INFO]: serverInfo });
@@ -1069,11 +1143,12 @@ test("2026-07-28 ping, tools/list and tools/call carry resultType and serverInfo
   assert.equal(convention.result.content[0].type, "text");
   assert.equal(JSON.parse(convention.result.content[0].text).id, "ietf-rfc");
   const legacyConvention = await client.call(toolCall(6, "get_convention", { id: "ietf-rfc" }));
-  assert.deepEqual(Object.keys(legacyConvention.result), ["content"]);
+  assert.deepEqual(Object.keys(legacyConvention.result), ["content", "structuredContent"]);
   assert.equal(
     legacyConvention.result.content[0].text,
     convention.result.content[0].text,
   );
+  assert.deepEqual(legacyConvention.result.structuredContent, convention.result.structuredContent);
 
   // A labeling tool works unchanged in the modern era.
   const labelled = await client.call(
@@ -1093,6 +1168,11 @@ test("2026-07-28 ping, tools/list and tools/call carry resultType and serverInfo
   assert.equal(failed.result.resultType, "complete");
   assert.equal(failed.result.isError, true);
   assert.match(failed.result.content[0].text, /^KALEIDL_UNKNOWN_CONVENTION: /);
+  assert.equal(
+    Object.prototype.hasOwnProperty.call(failed.result, "structuredContent"),
+    false,
+    "a modern tool error carries no structuredContent",
+  );
   assert.deepEqual(failed.result._meta, { [META_SERVER_INFO]: serverInfo });
 
   // Argument errors are JSON-RPC invalid params (-32602) in the modern era too.
@@ -1111,9 +1191,9 @@ test("2026-07-28 ping, tools/list and tools/call carry resultType and serverInfo
 
   // Methods outside the 2026 surface are unknown in the modern era —
   // including the legacy initialize handshake.
-  const resourcesList = await client.call(modernRequest(12, "resources/list"));
-  assert.equal(resourcesList.error.code, -32601);
-  assert.match(resourcesList.error.message, /Method not found/);
+  const unknownModern = await client.call(modernRequest(12, "logging/setLevel", { level: "info" }));
+  assert.equal(unknownModern.error.code, -32601);
+  assert.match(unknownModern.error.message, /Method not found/);
   const initializeModern = await client.call(
     modernRequest(13, "initialize", { protocolVersion: MODERN_PROTOCOL_VERSION }),
   );
@@ -1135,7 +1215,7 @@ test("dual-era: legacy initialize keeps working and negotiates 2025-11-25", asyn
     }),
   );
   assert.equal(init.result.protocolVersion, "2025-11-25");
-  assert.deepEqual(init.result.capabilities, { tools: {} });
+  assert.deepEqual(init.result.capabilities, STDIO_CAPABILITIES);
   assert.equal(init.result.resultType, undefined);
   assert.equal(init.result._meta, undefined);
 
@@ -1145,7 +1225,7 @@ test("dual-era: legacy initialize keeps working and negotiates 2025-11-25", asyn
   const listed = await client.call(request(3, "tools/list"));
   assert.deepEqual(Object.keys(listed.result), ["tools"]);
   const called = await client.call(toolCall(4, "list_sequences", {}));
-  assert.deepEqual(Object.keys(called.result), ["content"]);
+  assert.deepEqual(Object.keys(called.result), ["content", "structuredContent"]);
 
   // The same process serves a 2026-era request without any initialize.
   const discovered = await client.call(modernRequest(5, "server/discover"));
@@ -1155,3 +1235,383 @@ test("dual-era: legacy initialize keeps working and negotiates 2025-11-25", asyn
   assert.equal(await client.close(), 0);
 });
 
+
+// ---------------------------------------------------------------------------
+// Structured tool output, resources and prompts (kaleidl/kaleidl-ts#162)
+// ---------------------------------------------------------------------------
+
+test("every tool returns structuredContent conforming to its outputSchema", async (t) => {
+  const client = startMcp(t);
+  const lml = readText(PROFILE_LML);
+  const yaml = readText(PROFILE_YAML);
+  const tree = readText(GOLDEN_TREE);
+  const expectedInstances = Object.keys(loadProfile(yaml).instances).length;
+
+  // Success path for all twelve tools: structuredContent equals the parsed
+  // text item and validates against the tool's outputSchema.
+  assert.deepEqual(
+    assertStructured(await client.call(toolCall(1, "validate_profile", { profile: lml })), "validate_profile"),
+    { valid: true, instances: expectedInstances, errors: [] },
+  );
+  const invalidProfile = assertStructured(
+    await client.call(toolCall(2, "validate_profile", { profile: "schema: nope\ninstances: []\n", format: "yaml" })),
+    "validate_profile",
+  );
+  assert.equal(invalidProfile.valid, false);
+  assert.equal(invalidProfile.errors[0].code, "KALEIDL_PARSE_ERROR");
+
+  const linted = await client.call(toolCall(3, "lint_profile", { profile: SMELLY_YAML, format: "yaml" }));
+  assert.ok(assertStructured(linted, "lint_profile").findings.length > 0);
+
+  assert.deepEqual(
+    assertStructured(await client.call(toolCall(4, "label_document", { profile: lml, document: tree })), "label_document"),
+    readJson(GOLDEN_LABELS),
+  );
+
+  assert.equal(
+    typeof assertStructured(
+      await client.call(toolCall(5, "format_lml", { profile: yaml, format: "yaml" })),
+      "format_lml",
+    ).lml,
+    "string",
+  );
+
+  assert.equal(
+    assertStructured(await client.call(toolCall(6, "list_sequences", {})), "list_sequences").sequences.length,
+    34,
+  );
+
+  assert.equal(
+    assertStructured(
+      await client.call(toolCall(7, "explain_label", { profile: lml, document: tree, element_id: "scope" })),
+      "explain_label",
+    ).assignment,
+    "1",
+  );
+
+  assert.ok(
+    assertStructured(
+      await client.call(toolCall(8, "lint_document", { document: readJson(DOCUMENT_LINT_TREE) })),
+      "lint_document",
+    ).findings.length > 0,
+  );
+
+  assert.ok(
+    assertStructured(
+      await client.call(toolCall(9, "label_report", { profile: readText(ANCHORS_LML), document: readJson(LABEL_REPORT_TREE) })),
+      "label_report",
+    ).errors.length > 0,
+  );
+
+  assert.equal(
+    assertStructured(await client.call(toolCall(10, "list_conventions", {})), "list_conventions").conventions.length,
+    7,
+  );
+
+  assert.equal(
+    assertStructured(await client.call(toolCall(11, "get_convention", { id: "ietf-rfc" })), "get_convention").id,
+    "ietf-rfc",
+  );
+
+  assert.equal(
+    assertStructured(await client.call(toolCall(12, "list_flavors", {})), "list_flavors").flavors.length,
+    36,
+  );
+
+  assert.equal(
+    assertStructured(await client.call(toolCall(13, "get_flavor", { id: "iso" })), "get_flavor").id,
+    "iso",
+  );
+
+  // Error paths: `isError: true`, the `CODE: message` text item, and no
+  // structuredContent (the error text does not conform to outputSchema).
+  const errorCases: Array<[string, unknown]> = [
+    ["lint_profile", { profile: "nonsense {{" }],
+    ["label_document", { profile: lml, document: "{not json" }],
+    ["format_lml", { profile: "nonsense {{" }],
+    ["explain_label", { profile: lml, document: tree, element_id: "nope" }],
+    ["lint_document", { document: "{not json" }],
+    ["label_report", { profile: lml, document: "{not json" }],
+    ["get_convention", { id: "nope" }],
+    ["get_flavor", { id: "nope" }],
+  ];
+  for (const [index, [name, args]] of errorCases.entries()) {
+    const response = await client.call(toolCall(20 + index, name, args));
+    assert.match(toolErrorText(response), /^KALEIDL_[A-Z_]+: /, name);
+  }
+
+  assert.equal(await client.close(), 0);
+});
+
+test("resources/list, resources/templates/list and resources/read expose the catalogues", async (t) => {
+  const client = startMcp(t);
+
+  const listed = await client.call(request(1, "resources/list"));
+  assert.deepEqual(listed.result, { resources: MCP_RESOURCES });
+  assert.deepEqual(
+    listed.result.resources.map((resource: any) => resource.uri),
+    ["kaleidl://sequences", "kaleidl://conventions", "kaleidl://flavors"],
+  );
+  for (const resource of listed.result.resources) {
+    assert.equal(resource.mimeType, MCP_RESOURCE_MIME_TYPE);
+    assert.equal(typeof resource.name, "string");
+    assert.ok(resource.name.length > 0);
+    assert.ok(resource.title.length > 0);
+    assert.ok(resource.description.length > 0);
+  }
+
+  const templates = await client.call(request(2, "resources/templates/list"));
+  assert.deepEqual(templates.result, { resourceTemplates: MCP_RESOURCE_TEMPLATES });
+  assert.deepEqual(
+    templates.result.resourceTemplates.map((template: any) => template.uriTemplate),
+    ["kaleidl://conventions/{id}", "kaleidl://flavors/{id}"],
+  );
+  for (const template of templates.result.resourceTemplates) {
+    assert.equal(template.mimeType, "application/json");
+    assert.ok(template.title.length > 0);
+    assert.ok(template.description.length > 0);
+  }
+
+  const read = async (id: number, uri: string): Promise<any> => {
+    const response = await client.call(request(id, "resources/read", { uri }));
+    assert.equal(response.result.contents.length, 1);
+    const [content] = response.result.contents;
+    assert.equal(content.uri, uri);
+    assert.equal(content.mimeType, "application/json");
+    assert.equal(typeof content.text, "string");
+    assert.equal(content.blob, undefined);
+    return JSON.parse(content.text);
+  };
+
+  // kaleidl://sequences matches list_sequences.
+  const sequences = await read(3, "kaleidl://sequences");
+  assert.equal(sequences.sequences.length, 34);
+  assert.deepEqual(sequences, payload(await client.call(toolCall(4, "list_sequences", {}))));
+
+  // kaleidl://conventions matches list_conventions and lists the seven ids.
+  const conventions = await read(5, "kaleidl://conventions");
+  assert.equal(conventions.conventions.length, 7);
+  assert.deepEqual(
+    conventions.conventions.map((entry: any) => entry.id),
+    ["ietf-rfc", "ieee-sa", "legal", "patents", "academic", "book", "markdown-docs"],
+  );
+  assert.deepEqual(conventions, payload(await client.call(toolCall(6, "list_conventions", {}))));
+
+  // kaleidl://conventions/{id} matches get_convention.
+  const ietf = await read(7, "kaleidl://conventions/ietf-rfc");
+  assert.deepEqual(ietf, payload(await client.call(toolCall(8, "get_convention", { id: "ietf-rfc" }))));
+  assert.deepEqual(Object.keys(ietf), ["id", "title", "description", "lml", "yaml"]);
+
+  // kaleidl://flavors matches list_flavors and lists the 36 ids.
+  const flavorCatalogue = await read(9, "kaleidl://flavors");
+  assert.equal(flavorCatalogue.flavors.length, 36);
+  assert.equal(flavorCatalogue.flavors[0].id, "bipm");
+  assert.equal(flavorCatalogue.flavors[35].id, "wmo");
+  assert.deepEqual(flavorCatalogue, payload(await client.call(toolCall(10, "list_flavors", {}))));
+
+  // kaleidl://flavors/{id} matches get_flavor.
+  const iso = await read(11, "kaleidl://flavors/iso");
+  assert.deepEqual(iso, payload(await client.call(toolCall(12, "get_flavor", { id: "iso" }))));
+  assert.deepEqual(Object.keys(iso), ["id", "title", "description", "lml", "yaml"]);
+
+  // Unknown resources are JSON-RPC -32602 with the requested URI in data.
+  const unknownUris = [
+    "kaleidl://nope",
+    "kaleidl://conventions/nope",
+    "kaleidl://conventions/ietf-rfc/extra",
+    "kaleidl://conventions/",
+    "kaleidl://flavors/nope",
+    "kaleidl://flavors/",
+    "file:///tmp/x",
+    "",
+  ];
+  for (const [index, uri] of unknownUris.entries()) {
+    const response = await client.call(request(20 + index, "resources/read", { uri }));
+    assert.equal(response.error.code, -32602, uri);
+    assert.equal(response.error.message, "Resource not found");
+    assert.deepEqual(response.error.data, { uri });
+  }
+
+  // A missing or non-string uri is invalid params (-32602).
+  const missingUri = await client.call(request(40, "resources/read", {}));
+  assert.equal(missingUri.error.code, -32602);
+  const nonStringUri = await client.call(request(41, "resources/read", { uri: 42 }));
+  assert.equal(nonStringUri.error.code, -32602);
+  const noParams = await client.call(request(42, "resources/read"));
+  assert.equal(noParams.error.code, -32602);
+
+  assert.equal(client.unread(), 0);
+  assert.equal(await client.close(), 0);
+  assert.equal(client.stderrText(), "");
+});
+
+test("prompts/list and prompts/get serve the three worked prompts", async (t) => {
+  const client = startMcp(t);
+
+  const listed = await client.call(request(1, "prompts/list"));
+  assert.deepEqual(listed.result, { prompts: MCP_PROMPTS });
+  assert.deepEqual(
+    listed.result.prompts.map((prompt: any) => prompt.name),
+    ["label-document", "validate-profile", "choose-profile"],
+  );
+  const byName = Object.fromEntries(
+    listed.result.prompts.map((prompt: any) => [prompt.name, prompt]),
+  );
+  for (const prompt of listed.result.prompts) {
+    assert.ok(prompt.title.length > 0);
+    assert.ok(prompt.description.length > 0);
+    assert.ok(prompt.arguments.length > 0);
+    for (const argument of prompt.arguments) {
+      assert.equal(argument.required, true);
+      assert.ok(argument.description.length > 0);
+    }
+  }
+  assert.deepEqual(
+    byName["label-document"].arguments.map((argument: any) => argument.name),
+    ["profile", "document"],
+  );
+  assert.deepEqual(
+    byName["validate-profile"].arguments.map((argument: any) => argument.name),
+    ["profile"],
+  );
+  assert.deepEqual(
+    byName["choose-profile"].arguments.map((argument: any) => argument.name),
+    ["use_case"],
+  );
+
+  const label = await client.call(
+    request(2, "prompts/get", {
+      name: "label-document",
+      arguments: { profile: "PROFILE-TEXT", document: '{"type":"document"}' },
+    }),
+  );
+  assert.equal(label.result.description, byName["label-document"].description);
+  assert.equal(label.result.messages.length, 1);
+  assert.equal(label.result.messages[0].role, "user");
+  assert.equal(label.result.messages[0].content.type, "text");
+  assert.match(label.result.messages[0].content.text, /label_document/);
+  assert.match(label.result.messages[0].content.text, /explain_label/);
+  assert.match(label.result.messages[0].content.text, /PROFILE-TEXT/);
+  assert.ok(label.result.messages[0].content.text.includes('{"type":"document"}'));
+
+  const validate = await client.call(
+    request(3, "prompts/get", {
+      name: "validate-profile",
+      arguments: { profile: "PROFILE-TEXT" },
+    }),
+  );
+  assert.equal(validate.result.description, byName["validate-profile"].description);
+  assert.equal(validate.result.messages[0].role, "user");
+  assert.match(validate.result.messages[0].content.text, /validate_profile/);
+  assert.match(validate.result.messages[0].content.text, /PROFILE-TEXT/);
+
+  const choose = await client.call(
+    request(4, "prompts/get", {
+      name: "choose-profile",
+      arguments: { use_case: "ISO standards numbering" },
+    }),
+  );
+  assert.equal(choose.result.description, byName["choose-profile"].description);
+  assert.match(choose.result.messages[0].content.text, /list_conventions/);
+  assert.match(choose.result.messages[0].content.text, /list_flavors/);
+  assert.match(choose.result.messages[0].content.text, /ISO standards numbering/);
+
+  // Unknown prompt, missing required argument, non-string argument,
+  // undeclared argument and malformed requests are invalid params (-32602).
+  const invalidCases: Array<[unknown, RegExp]> = [
+    [{ name: "nope" }, /unknown prompt/],
+    [{ name: "label-document", arguments: { profile: "x" } }, /missing required argument "document"/],
+    [{ name: "validate-profile" }, /missing required argument "profile"/],
+    [{ name: "validate-profile", arguments: { profile: 42 } }, /must be a string/],
+    [{ name: "validate-profile", arguments: { profile: "x", extra: "y" } }, /unknown argument "extra"/],
+    [{ name: "validate-profile", arguments: "nope" }, /"arguments" must be an object/],
+    [{ arguments: {} }, /"name" must be a string/],
+  ];
+  for (const [index, [params, pattern]] of invalidCases.entries()) {
+    const response = await client.call(request(10 + index, "prompts/get", params));
+    assert.equal(response.error.code, -32602, JSON.stringify(params));
+    assert.match(response.error.message, pattern);
+  }
+  const noParams = await client.call(request(20, "prompts/get"));
+  assert.equal(noParams.error.code, -32602);
+
+  assert.equal(client.unread(), 0);
+  assert.equal(await client.close(), 0);
+  assert.equal(client.stderrText(), "");
+});
+
+test("2026-07-28 resources and prompts carry resultType, serverInfo, ttlMs and cacheScope", async (t) => {
+  const client = startMcp(t);
+  const pkg = readJson(path.join(ROOT, "package.json")) as { version: string };
+  const serverInfo = { name: "kaleidl", version: pkg.version };
+
+  const resources = await client.call(modernRequest(1, "resources/list"));
+  assert.equal(resources.result.resultType, "complete");
+  assert.deepEqual(resources.result.resources, MCP_RESOURCES);
+  assert.equal(resources.result.ttlMs, MCP_RESOURCES_LIST_TTL_MS);
+  assert.equal(resources.result.cacheScope, MCP_CACHE_SCOPE);
+  assert.deepEqual(resources.result._meta, { [META_SERVER_INFO]: serverInfo });
+  assert.deepEqual(Object.keys(resources.result).sort(), [
+    "_meta",
+    "cacheScope",
+    "resources",
+    "resultType",
+    "ttlMs",
+  ]);
+
+  const templates = await client.call(modernRequest(2, "resources/templates/list"));
+  assert.equal(templates.result.resultType, "complete");
+  assert.deepEqual(templates.result.resourceTemplates, MCP_RESOURCE_TEMPLATES);
+  assert.equal(templates.result.ttlMs, MCP_RESOURCES_LIST_TTL_MS);
+  assert.equal(templates.result.cacheScope, MCP_CACHE_SCOPE);
+  assert.deepEqual(templates.result._meta, { [META_SERVER_INFO]: serverInfo });
+
+  const read = await client.call(
+    modernRequest(3, "resources/read", { uri: "kaleidl://conventions/ietf-rfc" }),
+  );
+  assert.equal(read.result.resultType, "complete");
+  assert.equal(read.result.ttlMs, MCP_RESOURCES_READ_TTL_MS);
+  assert.equal(read.result.cacheScope, MCP_CACHE_SCOPE);
+  assert.deepEqual(read.result._meta, { [META_SERVER_INFO]: serverInfo });
+  assert.equal(read.result.contents.length, 1);
+  assert.equal(JSON.parse(read.result.contents[0].text).id, "ietf-rfc");
+  assert.equal(read.result.contents[0].uri, "kaleidl://conventions/ietf-rfc");
+  assert.equal(read.result.contents[0].mimeType, "application/json");
+
+  const prompts = await client.call(modernRequest(4, "prompts/list"));
+  assert.equal(prompts.result.resultType, "complete");
+  assert.deepEqual(prompts.result.prompts, MCP_PROMPTS);
+  assert.equal(prompts.result.ttlMs, MCP_PROMPTS_LIST_TTL_MS);
+  assert.equal(prompts.result.cacheScope, MCP_CACHE_SCOPE);
+  assert.deepEqual(prompts.result._meta, { [META_SERVER_INFO]: serverInfo });
+
+  const prompt = await client.call(
+    modernRequest(5, "prompts/get", {
+      name: "choose-profile",
+      arguments: { use_case: "IETF RFC" },
+    }),
+  );
+  assert.equal(prompt.result.resultType, "complete");
+  assert.equal(prompt.result.ttlMs, undefined);
+  assert.equal(prompt.result.cacheScope, undefined);
+  assert.equal(prompt.result.messages[0].role, "user");
+  assert.match(prompt.result.messages[0].content.text, /IETF RFC/);
+  assert.deepEqual(prompt.result._meta, { [META_SERVER_INFO]: serverInfo });
+
+  // Modern era failures are -32602 too: missing prompt argument and
+  // unknown resource.
+  const badPrompt = await client.call(
+    modernRequest(6, "prompts/get", { name: "validate-profile" }),
+  );
+  assert.equal(badPrompt.error.code, -32602);
+  const badResource = await client.call(
+    modernRequest(7, "resources/read", { uri: "kaleidl://conventions/nope" }),
+  );
+  assert.equal(badResource.error.code, -32602);
+  assert.equal(badResource.error.message, "Resource not found");
+  assert.deepEqual(badResource.error.data, { uri: "kaleidl://conventions/nope" });
+
+  assert.equal(client.unread(), 0);
+  assert.equal(await client.close(), 0);
+  assert.equal(client.stderrText(), "");
+});
