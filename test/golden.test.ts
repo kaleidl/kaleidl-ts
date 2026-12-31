@@ -1,10 +1,20 @@
+/**
+ * Golden vectors: every expected labels map under `vectors/expected/`
+ * is discovered dynamically (kaleidl/kaleidl-ts#139), with its
+ * profile, document and optional catalog resolved by the conformance
+ * kit's path rules (kaleidl-testsuite `tools/conformance.py`
+ * `_heuristic_metadata`), plus the conformance kit's explicit
+ * registry entries for the vectors the heuristic cannot resolve.
+ * The explicit edge tests follow the loop.
+ */
 import { test } from "node:test";
 import assert from "node:assert";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { Engine, loadProfile, Element } from "../src/index.js";
-// Wires the rhoella-cldr plural tables for the CLDR vector below.
-import "../src/node.js";
+// Wires the rhoella-cldr plural tables for the CLDR vector below and
+// dispatches profile loading on the file extension (YAML or LML).
+import { loadProfile as loadProfileFile } from "../src/node.js";
 
 const VECTORS = path.resolve(import.meta.dirname ?? ".", "..", "vectors");
 
@@ -19,70 +29,210 @@ function build(node: any): Element {
   });
 }
 
-const VECTOR_SETS = [
-  { profile: "iso_iec_label_style.yaml", document: "golden-tree.json", expected: "golden-tree-labels.json" },
-  { profile: "iso_iec_label_style.yaml", document: "multi-annex-tree.json", expected: "multi-annex-tree-labels.json" },
-  { profile: "iso_iec_label_style.yaml", document: "list-levels-tree.json", expected: "list-levels-tree-labels.json" },
-  { profile: "iso_iec_label_style.yaml", document: "directives-rules-tree.json", expected: "directives-rules-tree-labels.json" },
-  { profile: "iso_iec_label_style.yaml", document: "explicit-number-tree.json", expected: "explicit-number-tree-labels.json" },
-  { profile: "vocab-label-style.yaml", document: "vocab-tree.json", expected: "vocab-tree-labels.json" },
-  {
-    profile: "vocab-label-style.yaml",
-    document: "vocab-tree.json",
-    expected: "vocab-tree-labels-fr.json",
-    labels: "labels-fr.json",
+interface VectorPaths {
+  /** Profile source, relative to `vectors/`. */
+  profile: string;
+  /** Document tree, relative to `vectors/`. */
+  document: string;
+  /** Host catalog, relative to `vectors/` (optional). */
+  labels?: string;
+}
+
+interface VectorSet extends VectorPaths {
+  /** Expected labels map, relative to `vectors/expected`. */
+  expected: string;
+}
+
+/** The paths the heuristic resolves; undefined when a rule finds none. */
+type VectorCandidate = { profile?: string; document?: string; labels?: string };
+
+/** `vectors/expected/<dir>/<base>-labels[-<lang>].json`. */
+const LABELS_NAME = /^(?<base>.+)-labels(?:-(?<lang>[A-Za-z0-9]+))?$/;
+
+/**
+ * The conformance kit's registry entries for the vectors the heuristic
+ * cannot resolve (kaleidl-testsuite `tools/conformance.py` `_registry`:
+ * GOLDEN + EXTRA_VECTORS). A registered map takes precedence over the
+ * path rules below.
+ */
+const REGISTERED: Record<string, VectorPaths> = {
+  "golden-tree-labels.json": {
+    profile: "profiles/iso_iec_label_style.yaml",
+    document: "documents/golden-tree.json",
   },
-  { profile: "mn112a-label-style.yaml", document: "mn112a-tree.json", expected: "mn112a-tree-labels.json" },
-  {
-    profile: "mn112a-label-style.yaml",
-    document: "mn112a-tree.json",
-    expected: "mn112a-tree-labels-fr.json",
-    labels: "labels-fr.json",
+  "multi-annex-tree-labels.json": {
+    profile: "profiles/iso_iec_label_style.yaml",
+    document: "documents/multi-annex-tree.json",
   },
-  { profile: "mn112-sequences.yaml", document: "sequences-tree.json", expected: "sequences-tree-labels.json" },
-  { profile: "sequence_zoo_label_style.yaml", document: "zoo-tree.json", expected: "zoo-tree-labels.json" },
-  { profile: "gb_2020_label_style.yaml", document: "gb-tree.json", expected: "gb-tree-labels.json" },
-  { profile: "gb_2020_label_style.yaml", document: "gb-terms-tree.json", expected: "gb-terms-tree-labels.json" },
-  { profile: "jis_2019_label_style.yaml", document: "jis-tree.json", expected: "jis-tree-labels.json" },
-  { profile: "numerals_2_label_style.yaml", document: "numerals-2-tree.json", expected: "numerals-2-tree-labels.json" },
-  { profile: "chinese_ledger_financial_label_style.yaml", document: "ledger-financial-tree.json", expected: "ledger-financial-tree-labels.json" },
-  {
-    profile: "i18n_sota_label_style.yaml",
-    document: "i18n-sota-tree.json",
-    expected: "i18n-sota-tree-labels.json",
-    labels: "i18n-sota-labels.json",
+  "list-levels-tree-labels.json": {
+    profile: "profiles/iso_iec_label_style.yaml",
+    document: "documents/list-levels-tree.json",
   },
-  {
-    profile: "cldr_plurals_label_style.yaml",
-    document: "cldr-plurals-tree.json",
-    expected: "cldr-plurals-tree-labels.json",
-    labels: "cldr-plurals-labels.json",
+  "directives-rules-tree-labels.json": {
+    profile: "profiles/iso_iec_label_style.yaml",
+    document: "documents/directives-rules-tree.json",
   },
-  { profile: "mixed_join_label_style.yaml", document: "mixed-join-tree.json", expected: "mixed-join-tree-labels.json" },
-  { profile: "parent_separator_label_style.yaml", document: "parent-separator-tree.json", expected: "parent-separator-tree-labels.json" },
-  { profile: "anchors_label_style.yaml", document: "anchors-tree.json", expected: "anchors-tree-labels.json" },
-  { profile: "ietf_rfc_label_style.yaml", document: "conventions/ietf-rfc-tree.json", expected: "conventions/ietf-rfc-labels.json" },
-  { profile: "ieee_sa_label_style.yaml", document: "conventions/ieee-sa-tree.json", expected: "conventions/ieee-sa-labels.json" },
-  { profile: "legal_label_style.yaml", document: "conventions/legal-tree.json", expected: "conventions/legal-labels.json" },
-  { profile: "patents_label_style.yaml", document: "conventions/patents-tree.json", expected: "conventions/patents-labels.json" },
-  { profile: "academic_label_style.yaml", document: "conventions/academic-tree.json", expected: "conventions/academic-labels.json" },
-  { profile: "book_label_style.yaml", document: "conventions/book-tree.json", expected: "conventions/book-labels.json" },
-  { profile: "markdown_docs_label_style.yaml", document: "conventions/markdown-docs-tree.json", expected: "conventions/markdown-docs-labels.json" },
-];
+  "explicit-number-tree-labels.json": {
+    profile: "profiles/iso_iec_label_style.yaml",
+    document: "documents/explicit-number-tree.json",
+  },
+  "vocab-tree-labels.json": {
+    profile: "profiles/vocab-label-style.yaml",
+    document: "documents/vocab-tree.json",
+  },
+  "vocab-tree-labels-fr.json": {
+    profile: "profiles/vocab-label-style.yaml",
+    document: "documents/vocab-tree.json",
+    labels: "documents/labels-fr.json",
+  },
+  "mn112a-tree-labels.json": {
+    profile: "profiles/mn112a-label-style.yaml",
+    document: "documents/mn112a-tree.json",
+  },
+  "mn112a-tree-labels-fr.json": {
+    profile: "profiles/mn112a-label-style.yaml",
+    document: "documents/mn112a-tree.json",
+    labels: "documents/labels-fr.json",
+  },
+  "sequences-tree-labels.json": {
+    profile: "profiles/mn112-sequences.yaml",
+    document: "documents/sequences-tree.json",
+  },
+  "zoo-tree-labels.json": {
+    profile: "profiles/sequence_zoo_label_style.yaml",
+    document: "documents/zoo-tree.json",
+  },
+  "gb-tree-labels.json": {
+    profile: "profiles/gb_2020_label_style.yaml",
+    document: "documents/gb-tree.json",
+  },
+  "gb-terms-tree-labels.json": {
+    profile: "profiles/gb_2020_label_style.yaml",
+    document: "documents/gb-terms-tree.json",
+  },
+  "jis-tree-labels.json": {
+    profile: "profiles/jis_2019_label_style.yaml",
+    document: "documents/jis-tree.json",
+  },
+  "ledger-financial-tree-labels.json": {
+    profile: "profiles/chinese_ledger_financial_label_style.yaml",
+    document: "documents/ledger-financial-tree.json",
+  },
+  "modules-tree-labels.json": {
+    profile: "profiles/modules/child.lml",
+    document: "documents/modules-tree.json",
+  },
+};
+
+function firstFile(candidates: string[]): string | undefined {
+  return candidates.find((candidate) => {
+    try {
+      return fs.statSync(path.join(VECTORS, candidate)).isFile();
+    } catch {
+      return false;
+    }
+  });
+}
+
+/**
+ * The conformance kit's path rules (`_heuristic_metadata`): an expected
+ * `<dir>/<base>-labels[-<lang>].json` mirrors
+ * `documents/<dir>/<base>-tree.json` (or `<base>.json`) and
+ * `profiles/[<dir>/]<stem>_label_style.{yaml,lml}` with hyphens turned
+ * into underscores; `-labels-<lang>` names `documents/[<dir>/]labels-<lang>.json`,
+ * and a catalog run names `documents/[<dir>/]<doc-stem>-labels.json`.
+ */
+function heuristicMetadata(
+  relParent: string,
+  base: string,
+  lang: string | undefined,
+): VectorCandidate {
+  const docStem = base.endsWith("-tree") ? base.slice(0, -"-tree".length) : base;
+  const prefix = relParent === "" ? "" : `${relParent}/`;
+  const document = firstFile([
+    `documents/${prefix}${base}-tree.json`,
+    `documents/${prefix}${base}.json`,
+    `documents/${base}-tree.json`,
+    `documents/${base}.json`,
+  ]);
+  const labels = lang
+    ? firstFile([
+        `documents/${prefix}labels-${lang}.json`,
+        `documents/labels-${lang}.json`,
+      ])
+    : firstFile([
+        `documents/${prefix}${docStem}-labels.json`,
+        `documents/${docStem}-labels.json`,
+        `documents/${prefix}${base}-labels.json`,
+        `documents/${base}-labels.json`,
+      ]);
+  const stem = docStem.replaceAll("-", "_");
+  const profile = firstFile([
+    `profiles/${prefix}${stem}_label_style.yaml`,
+    `profiles/${stem}_label_style.yaml`,
+    `profiles/${prefix}${stem}.yaml`,
+    `profiles/${stem}.yaml`,
+    `profiles/${prefix}${stem}_label_style.lml`,
+    `profiles/${stem}_label_style.lml`,
+    `profiles/${prefix}${stem}.lml`,
+    `profiles/${stem}.lml`,
+  ]);
+  return { profile, document, labels };
+}
+
+function expectedLabelsFiles(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...expectedLabelsFiles(full));
+    else if (entry.isFile() && entry.name.endsWith(".json")) files.push(full);
+  }
+  return files;
+}
+
+function discoverVectorSets(): VectorSet[] {
+  const expectedRoot = path.join(VECTORS, "expected");
+  return expectedLabelsFiles(expectedRoot)
+    .map((file) => path.relative(expectedRoot, file).split(path.sep).join("/"))
+    // The conformance kit's glob: `expected/**/*-labels*.json`.
+    .filter((rel) => path.basename(rel).includes("-labels"))
+    .sort()
+    .map((expected) => {
+      const registered = REGISTERED[expected];
+      if (registered !== undefined) return { expected, ...registered };
+      const match = LABELS_NAME.exec(path.basename(expected, ".json"));
+      if (match === null) {
+        throw new Error(`cannot parse the expected map name vectors/expected/${expected}`);
+      }
+      const dir = path.posix.dirname(expected);
+      const resolved = heuristicMetadata(
+        dir === "." ? "" : dir,
+        match.groups!.base,
+        match.groups!.lang,
+      );
+      const { profile, document, labels } = resolved;
+      if (profile === undefined || document === undefined) {
+        throw new Error(
+          `cannot resolve a profile and document for vectors/expected/${expected}`,
+        );
+      }
+      return { expected, profile, document, labels };
+    });
+}
+
+const VECTOR_SETS = discoverVectorSets();
 
 for (const set of VECTOR_SETS) {
-  test(`vector set: ${set.expected}`, () => {
-    const profile = loadProfile(
-      fs.readFileSync(path.join(VECTORS, "profiles", set.profile), "utf-8"),
-    );
+  test(`vector set: ${set.expected}`, async () => {
+    const profile = await loadProfileFile(path.join(VECTORS, set.profile));
     const tree = build(
       JSON.parse(
-        fs.readFileSync(path.join(VECTORS, "documents", set.document), "utf-8"),
+        fs.readFileSync(path.join(VECTORS, set.document), "utf-8"),
       ).root,
     );
     const labels = set.labels
       ? JSON.parse(
-          fs.readFileSync(path.join(VECTORS, "documents", set.labels), "utf-8"),
+          fs.readFileSync(path.join(VECTORS, set.labels), "utf-8"),
         )
       : undefined;
     const got: Record<string, any> = {};
