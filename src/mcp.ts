@@ -169,8 +169,8 @@ export const MCP_TOOLS: McpTool[] = [
     name: "explain_label",
     description:
       "Explain the label a profile gives one element: its manifest record — " +
-      "assignment, reference, hierarchical path, sequence value, position " +
-      "and labeller id.",
+      "assignment, reference, hierarchical path, sequence value, position, " +
+      "labeller id and anchor.",
     inputSchema: {
       type: "object",
       properties: {

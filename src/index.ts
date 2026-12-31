@@ -25,7 +25,7 @@
 import * as yaml from "js-yaml";
 import type { Classification, Diagnostic, Fix, Level, LogEvent } from "precono";
 import { BUILTINS_DATA } from "./builtins-data.js";
-import type { Finding } from "./lint.js";
+import type { DocumentFinding, Finding } from "./lint.js";
 
 export interface Instance {
   name: string;
@@ -219,6 +219,10 @@ export interface Label {
   labellerId?: string | null;
   /** The id of the labeled content element (the gem's content_element). */
   contentElement?: string | null;
+  /** The element's anchor: the labeller's `anchor` pattern rendered and
+   *  made unique across the document (kaleidl/kaleidl-rs#136); null when
+   *  the labeller declares no anchor or it renders empty. */
+  anchor?: string | null;
 }
 
 /**
@@ -226,7 +230,7 @@ export interface Label {
  * full provenance as the wire-shaped object the core's `manifest` bin
  * prints — `assignment` (the label's `value`), `reference`,
  * `hierarchical` (the ancestor-chain path), `sequence_value`,
- * `position` and `labeller_id`, null when absent.
+ * `position`, `labeller_id` and `anchor`, null when absent.
  */
 export interface ManifestEntry {
   assignment: string;
@@ -235,6 +239,7 @@ export interface ManifestEntry {
   sequence_value: string | null;
   position: number | null;
   labeller_id: string | null;
+  anchor: string | null;
 }
 
 // A label's manifest record; the key order is the core's.
@@ -246,7 +251,30 @@ export function labelManifest(label: Label): ManifestEntry {
     sequence_value: label.sequenceValue ?? null,
     position: label.position ?? null,
     labeller_id: label.labellerId ?? null,
+    anchor: label.anchor ?? null,
   };
+}
+
+/**
+ * One element's rendering failure in an error-tolerant labeling run
+ * (kaleidl/kaleidl-rs#136): `element` is the element's id (null when it
+ * has none), `code` the `KALEIDL_*` error code and `message` the error's
+ * message.
+ */
+export interface LabelError {
+  element: string | null;
+  code: string;
+  message: string;
+}
+
+/**
+ * The output of [Engine.labelReport] (kaleidl/kaleidl-rs#136): the
+ * labels of every element that rendered (`result`) and the per-element
+ * failures (`errors`), in document order.
+ */
+export interface LabelReport {
+  result: Result;
+  errors: LabelError[];
 }
 
 // Error taxonomy mirroring Kaleidl::Error and its subclasses
@@ -1300,6 +1328,21 @@ export class Result {
     return out;
   }
 
+  // Anchors keyed by the content element id, in document order
+  // (kaleidl/kaleidl-rs#136): elements without an id and elements the
+  // run gave no anchor are omitted; a repeated id keeps its first
+  // position and takes the last anchor it renders (a label without an
+  // anchor leaves an earlier anchor standing).
+  anchorsByElementId(): Record<string, string> {
+    const out: Record<string, string> = {};
+    for (const entry of this.entries) {
+      if (!entry.element || !entry.element.id) continue;
+      const anchor = entry.label.anchor;
+      if (anchor != null) out[entry.element.id] = anchor;
+    }
+    return out;
+  }
+
   // The label manifest (kaleidl/kaleidl-rs#85): every labeled
   // element's full ManifestEntry keyed by element id, in document
   // order — the provenance behind each label, not only its two
@@ -1346,6 +1389,11 @@ interface Entry {
   hierarchical: string | null;
   local: string | null;
   global: string | null;
+  /// The anchor the labeller's `anchor` pattern rendered to
+  /// (kaleidl/kaleidl-rs#136), before document-wide uniqueness
+  /// suffixing; null when the labeller declares no anchor or it
+  /// rendered empty.
+  anchor: string | null;
   /// The hierarchical separator the entry's path was joined with.
   separator: string;
 }
@@ -1408,6 +1456,15 @@ function selectTemplate(templates: Instance[], total: number): Instance | null {
   return templates.find((t) => !t.properties?.condition) ?? templates[0] ?? null;
 }
 
+/// A labeller's `anchor` pattern (kaleidl/kaleidl-rs#136): a single
+/// inline template pattern string, not a LabelTemplate reference; null
+/// when the labeller declares none.
+function anchorPattern(labeller: Instance): string | null {
+  const value = labeller.properties?.anchor;
+  if (value == null) return null;
+  return typeof value === "string" ? value : String(value);
+}
+
 function joinHierarchical(
   parentHier: string | null,
   raw: string | null,
@@ -1416,6 +1473,24 @@ function joinHierarchical(
   if (parentHier && raw === null) return parentHier;
   if (parentHier === null) return raw;
   return `${parentHier}${separator}${raw}`;
+}
+
+/// The document-unique anchor for a rendered anchor string
+/// (kaleidl/kaleidl-rs#136): the first occurrence keeps the base form,
+/// a later occurrence takes the first unused `base-2`, `base-3`, ...
+/// (the set of assigned anchors includes the suffixed forms). An empty
+/// (or absent) rendering assigns no anchor.
+function uniqueAnchor(base: string | null, assigned: Set<string>): string | null {
+  if (base === null || base === "") return null;
+  if (!assigned.has(base)) {
+    assigned.add(base);
+    return base;
+  }
+  let suffix = 2;
+  while (assigned.has(`${base}-${suffix}`)) suffix += 1;
+  const unique = `${base}-${suffix}`;
+  assigned.add(unique);
+  return unique;
 }
 
 /// Expands the `%target…` markers of one labeling run against the
@@ -1558,6 +1633,138 @@ export class Engine {
     this.walk(tree, [], []);
     this.renderPlan();
     return this;
+  }
+
+  /**
+   * Error-tolerant labeling (kaleidl/kaleidl-rs#136): the same plan as
+   * [label], but a failure while rendering one element is recorded in
+   * `errors` and that element omitted from the result instead of
+   * aborting the run. A planning (walk/plan) failure yields an empty
+   * result and the single planning error. An element whose template
+   * depends on a failed element's target fails per element the same way.
+   * With no errors the result is identical to `label`.
+   */
+  labelReport(tree: Element): LabelReport {
+    this.plan = [];
+    this.paths = [];
+    this.snapshot = snapshotOf(tree);
+    this.totals = new Map();
+    this.counts = new Map();
+    this.labels = new Map();
+    this._result = new Result();
+    try {
+      this.walk(tree, [], []);
+    } catch (error) {
+      this.plan = [];
+      this.paths = [];
+      this._result = new Result();
+      this.labels = new Map();
+      return {
+        result: this._result,
+        errors: [
+          { element: null, code: errorCode(error), message: errorMessage(error) },
+        ],
+      };
+    }
+    const failed = new Set<number>();
+    const errors: [number, LabelError][] = [];
+    const failureOf = (index: number, error: unknown): LabelError => ({
+      element: this.plan[index].element.id || null,
+      code: errorCode(error),
+      message: errorMessage(error),
+    });
+    for (let i = 0; i < this.plan.length; i++) {
+      try {
+        this.renderEntry(i);
+      } catch (error) {
+        failed.add(i);
+        errors.push([i, failureOf(i, error)]);
+        const entry = this.plan[i];
+        entry.local = null;
+        entry.global = null;
+        entry.anchor = null;
+      }
+    }
+    // Target markers (`%target…`, kaleidl/kaleidl-rs#103) resolve
+    // against the entries that rendered: a failure is recorded per
+    // entry and the entry dropped, iterated to a fixed point so an
+    // element depending on a failed element fails the same way
+    // (kaleidl/kaleidl-rs#136).
+    const local = this.plan.map((entry) => entry.local);
+    const global = this.plan.map((entry) => entry.global);
+    const anchor = this.plan.map((entry) => entry.anchor);
+    const hierarchical = this.plan.map((entry) => entry.hierarchical);
+    const indexOf = new Map<Entry, number>();
+    this.plan.forEach((entry, index) => indexOf.set(entry, index));
+    const carrier = this.plan.map((entry) =>
+      entry.carrierEntry ? indexOf.get(entry.carrierEntry) ?? null : null,
+    );
+    const hasMarkers = this.plan.some(
+      (entry, index) =>
+        !failed.has(index) &&
+        ((local[index] !== null && hasTargetMarker(local[index]!)) ||
+          (global[index] !== null && hasTargetMarker(global[index]!)) ||
+          (anchor[index] !== null && hasTargetMarker(anchor[index]!))),
+    );
+    if (hasMarkers) {
+      const outcomes: ([string | null, string | null, string | null] | null)[] =
+        new Array(this.plan.length).fill(null);
+      for (;;) {
+        const byId = new Map<string, number>();
+        this.plan.forEach((candidate, index) => {
+          if (!failed.has(index) && candidate.element.id) {
+            byId.set(candidate.element.id, index);
+          }
+        });
+        const resolver = new TargetResolver(byId, local, global, hierarchical, carrier);
+        const fresh: [number, unknown][] = [];
+        const successes: [
+          number,
+          [string | null, string | null, string | null],
+        ][] = [];
+        for (let index = 0; index < this.plan.length; index++) {
+          if (failed.has(index)) continue;
+          try {
+            const localText =
+              local[index] !== null && hasTargetMarker(local[index]!)
+                ? resolver.expand(local[index]!)
+                : local[index];
+            const globalText =
+              global[index] !== null && hasTargetMarker(global[index]!)
+                ? resolver.expand(global[index]!)
+                : global[index];
+            const anchorText =
+              anchor[index] !== null && hasTargetMarker(anchor[index]!)
+                ? resolver.expand(anchor[index]!)
+                : anchor[index];
+            successes.push([index, [localText, globalText, anchorText]]);
+          } catch (error) {
+            failed.add(index);
+            outcomes[index] = null;
+            fresh.push([index, error]);
+          }
+        }
+        for (const [index, outcome] of successes) outcomes[index] = outcome;
+        if (fresh.length === 0) break;
+        for (const [index, error] of fresh) errors.push([index, failureOf(index, error)]);
+      }
+      for (let index = 0; index < this.plan.length; index++) {
+        const entry = this.plan[index];
+        const outcome = failed.has(index) ? null : outcomes[index];
+        if (outcome === null) {
+          entry.local = null;
+          entry.global = null;
+          entry.anchor = null;
+        } else {
+          entry.local = outcome[0];
+          entry.global = outcome[1];
+          entry.anchor = outcome[2];
+        }
+      }
+    }
+    this.rebuildResult(failed);
+    errors.sort((a, b) => a[0] - b[0]);
+    return { result: this._result, errors: errors.map(([, error]) => error) };
   }
 
   /// Renders every plan entry, substitutes the `%target…` markers and
@@ -1900,6 +2107,7 @@ export class Engine {
       hierarchical: joinHierarchical(parentHier, raw, hierarchicalSeparator),
       local: null,
       global: null,
+      anchor: null,
       separator: hierarchicalSeparator,
     };
     if (scopeAssociation && scopeAssociation.element === element) {
@@ -2054,6 +2262,18 @@ export class Engine {
       bindings.self = entry.local;
       entry.global = render(globalTemplate.properties.pattern, bindings);
     }
+    // The anchor (kaleidl/kaleidl-rs#136): rendered after the local
+    // label, with the same bindings plus `self` = the element's local
+    // label; an empty rendering assigns no anchor (not an error).
+    const anchor = anchorPattern(labeller);
+    if (anchor !== null) {
+      bindings.pattern = anchor;
+      bindings.self = entry.local;
+      const rendered = render(anchor, bindings);
+      entry.anchor = rendered === "" ? null : rendered;
+    } else {
+      entry.anchor = null;
+    }
   }
 
   /// Substitutes the `%target…` markers (kaleidl/kaleidl-rs#103) from
@@ -2067,7 +2287,8 @@ export class Engine {
     const hasMarkers = this.plan.some(
       (entry) =>
         (entry.local !== null && hasTargetMarker(entry.local)) ||
-        (entry.global !== null && hasTargetMarker(entry.global)),
+        (entry.global !== null && hasTargetMarker(entry.global)) ||
+        (entry.anchor !== null && hasTargetMarker(entry.anchor)),
     );
     if (!hasMarkers) return;
     const byId = new Map<string, number>();
@@ -2083,10 +2304,11 @@ export class Engine {
       entry.carrierEntry ? indexOf.get(entry.carrierEntry) ?? null : null,
     );
     const resolver = new TargetResolver(byId, local, global, hierarchical, carrier);
-    const resolved: [string | null, string | null][] = [];
+    const resolved: [string | null, string | null, string | null][] = [];
     for (let index = 0; index < this.plan.length; index++) {
       const entryLocal = local[index];
       const entryGlobal = global[index];
+      const entryAnchor = this.plan[index].anchor;
       const localText =
         entryLocal !== null && hasTargetMarker(entryLocal)
           ? resolver.expand(entryLocal)
@@ -2095,21 +2317,30 @@ export class Engine {
         entryGlobal !== null && hasTargetMarker(entryGlobal)
           ? resolver.expand(entryGlobal)
           : entryGlobal;
-      resolved.push([localText, globalText]);
+      const anchorText =
+        entryAnchor !== null && hasTargetMarker(entryAnchor)
+          ? resolver.expand(entryAnchor)
+          : entryAnchor;
+      resolved.push([localText, globalText, anchorText]);
     }
     for (let index = 0; index < this.plan.length; index++) {
       this.plan[index].local = resolved[index][0];
       this.plan[index].global = resolved[index][1];
+      this.plan[index].anchor = resolved[index][2];
     }
   }
 
   /// Rebuilds the run's outputs — the document-order result and the
-  /// id-keyed map — from the rendered plan entries.
-  private rebuildResult(): void {
+  /// id-keyed map — from the rendered plan entries. Entries in `skip`
+  /// (the elements that failed rendering in a label report) are left
+  /// out.
+  private rebuildResult(skip?: Set<number>): void {
     this._result = new Result();
     this.labels = new Map();
-    for (const entry of this.plan) {
-      if (entry.local === null || entry.global === null) continue;
+    const assigned = new Set<string>();
+    this.plan.forEach((entry, index) => {
+      if (skip?.has(index)) return;
+      if (entry.local === null || entry.global === null) return;
       // The full Label surface (Engine#build_label): the rendered
       // forms plus the values the walk captured — the hierarchical
       // path, the sequence value, the context position and the
@@ -2123,12 +2354,13 @@ export class Engine {
         position: entry.position ?? undefined,
         labellerId: ref(entry.labeller, "id") || null,
         contentElement: entry.element.id || null,
+        anchor: uniqueAnchor(entry.anchor, assigned),
       };
       this._result.add(label, entry.element);
       if (entry.element.id) {
         this.labels.set(entry.element.id, label);
       }
-    }
+    });
   }
 
   private templates(labeller: Instance, key: string): Instance[] {
@@ -2139,7 +2371,7 @@ export class Engine {
 }
 
 export { profileToLml, writeInstance } from "./lml-writer.js";
-export { lint, type Finding } from "./lint.js";
+export { lint, lintDocument, type Finding, type DocumentFinding } from "./lint.js";
 export { WasmCore, WasmSession, type WasmPkg, type WasmSessionPkg } from "./wasm-core.js";
 
 // ---------------------------------------------------------------------------
@@ -2314,8 +2546,32 @@ export const PRECONO_PROFILE: PreconoProfileFragment = deepFreeze({
       "A profile sequence shadows a built-in MN 112 sequence.",
       "warning",
     ),
+    KALEIDL_MISSING_ELEMENT_ID: preconoCode(
+      "A content element has no id.",
+      "warning",
+    ),
+    KALEIDL_DUPLICATE_ELEMENT_ID: preconoCode(
+      "More than one content element shares the same id.",
+      "error",
+    ),
+    KALEIDL_SELF_TARGET: preconoCode(
+      "A content element targets itself.",
+      "error",
+    ),
+    KALEIDL_DANGLING_TARGET: preconoCode(
+      "A content element targets an unknown element id.",
+      "error",
+    ),
   },
   extensions: {
+    "kaleidl.element": {
+      type: "string",
+      description:
+        "Content element id involved in the diagnostic, e.g. a document " +
+        "lint finding's element.",
+      applies_to: ["Diagnostic"],
+      classification: "public",
+    },
     "kaleidl.instance": {
       type: "string",
       description:
@@ -2398,12 +2654,20 @@ function makeDiagnostic(
  * `kaleidl`, and the error's message.
  */
 export function diagnosticFor(error: unknown): Diagnostic {
-  let code = "KALEIDL_ERROR";
-  if (error instanceof ParseError) code = "KALEIDL_PARSE_ERROR";
-  else if (error instanceof ResolutionError) code = "KALEIDL_RESOLUTION_ERROR";
-  else if (error instanceof SequenceExhaustedError) code = "KALEIDL_SEQUENCE_EXHAUSTED";
-  const message = error instanceof Error ? error.message : String(error);
-  return makeDiagnostic(code, "error", message);
+  return makeDiagnostic(errorCode(error), "error", errorMessage(error));
+}
+
+/** The `KALEIDL_*` code an error maps to (the [diagnosticFor] mapping,
+ * also carried by a label report's `LabelError`). */
+function errorCode(error: unknown): string {
+  if (error instanceof ParseError) return "KALEIDL_PARSE_ERROR";
+  if (error instanceof ResolutionError) return "KALEIDL_RESOLUTION_ERROR";
+  if (error instanceof SequenceExhaustedError) return "KALEIDL_SEQUENCE_EXHAUSTED";
+  return "KALEIDL_ERROR";
+}
+
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
 }
 
 /**
@@ -2457,6 +2721,49 @@ export function diagnosticForFinding(finding: Finding): Diagnostic {
 /** The Precono `Diagnostic` for every finding of a `lint` run. */
 export function lintDiagnostics(findings: Finding[]): Diagnostic[] {
   return findings.map(diagnosticForFinding);
+}
+
+/** The document lint check code to the `KALEIDL_*` profile code. */
+const DOCUMENT_LINT_CODES: Record<string, string> = {
+  missing_element_id: "KALEIDL_MISSING_ELEMENT_ID",
+  duplicate_element_id: "KALEIDL_DUPLICATE_ELEMENT_ID",
+  self_target: "KALEIDL_SELF_TARGET",
+  dangling_target: "KALEIDL_DANGLING_TARGET",
+};
+
+/** The Precono `Diagnostic` for a document lint finding
+ * (kaleidl/kaleidl-rs#136): its check code mapped to the `KALEIDL_*`
+ * profile code, the finding's severity and message, and its element
+ * id carried as the `kaleidl.element` metadata extension. */
+export function diagnosticForDocumentFinding(finding: DocumentFinding): Diagnostic {
+  const code = DOCUMENT_LINT_CODES[finding.code] ?? "KALEIDL_ERROR";
+  const metadata =
+    finding.element == null ? undefined : { "kaleidl.element": finding.element };
+  return makeDiagnostic(
+    code,
+    finding.severity === "error" ? "error" : "warning",
+    finding.message,
+    metadata,
+  );
+}
+
+/** The Precono `Diagnostic` for every finding of a `lintDocument` run. */
+export function documentLintDiagnostics(findings: DocumentFinding[]): Diagnostic[] {
+  return findings.map(diagnosticForDocumentFinding);
+}
+
+/** The Precono `Diagnostic` for one [LabelError] of a label report
+ * (kaleidl/kaleidl-rs#136): its code, severity `error`, message, and the
+ * element id as the `kaleidl.element` metadata extension when present. */
+export function labelErrorDiagnostic(error: LabelError): Diagnostic {
+  const metadata =
+    error.element == null ? undefined : { "kaleidl.element": error.element };
+  return makeDiagnostic(error.code, "error", error.message, metadata);
+}
+
+/** The Precono `Diagnostic` for every error of a label report. */
+export function labelErrorDiagnostics(errors: LabelError[]): Diagnostic[] {
+  return errors.map(labelErrorDiagnostic);
 }
 
 /** The host-installed sink for channel telemetry. */

@@ -49,9 +49,14 @@ import {
   channelHandler,
   channelLogger,
   diagnosticFor,
+  diagnosticForDocumentFinding,
   diagnosticForFinding,
+  documentLintDiagnostics,
+  labelErrorDiagnostic,
+  labelErrorDiagnostics,
   lint,
   lintDiagnostics,
+  lintDocument,
   loadProfile,
   log,
   logProfileLoaded,
@@ -75,6 +80,10 @@ const CODES = [
   "KALEIDL_LABELLER_WITHOUT_TEMPLATE",
   "KALEIDL_DUPLICATE_LABELLER_ID",
   "KALEIDL_SEQUENCE_SHADOWS_BUILTIN",
+  "KALEIDL_MISSING_ELEMENT_ID",
+  "KALEIDL_DUPLICATE_ELEMENT_ID",
+  "KALEIDL_SELF_TARGET",
+  "KALEIDL_DANGLING_TARGET",
 ];
 
 const SMELLY = `
@@ -175,6 +184,7 @@ test("the profile fragment validates and declares the codes and the channel", ()
   assert.ok(CLASSIFICATIONS.includes(channel.classification!));
   for (const [key, expected] of [
     ["kaleidl.instance", "public"],
+    ["kaleidl.element", "public"],
     ["kaleidl.path", "internal"],
   ] as const) {
     const extension = profile.extensions[key];
@@ -188,6 +198,24 @@ test("the profile fragment validates and declares the codes and the channel", ()
   assert.deepEqual(Object.keys(registry.codes()), CODES);
   assert.deepEqual(registry.channels(), profile.channels);
   assert.ok(registry.extensions()["kaleidl.instance"]);
+  assert.ok(registry.extensions()["kaleidl.element"]);
+
+  // The document lint codes and the kaleidl.element extension
+  // (kaleidl/kaleidl-rs#136).
+  for (const [code, severity] of [
+    ["KALEIDL_MISSING_ELEMENT_ID", "warning"],
+    ["KALEIDL_DUPLICATE_ELEMENT_ID", "error"],
+    ["KALEIDL_SELF_TARGET", "error"],
+    ["KALEIDL_DANGLING_TARGET", "error"],
+  ] as const) {
+    assert.equal(profile.codes[code].default_severity, severity, code);
+  }
+  assert.deepEqual(profile.extensions["kaleidl.element"], {
+    type: "string",
+    description: profile.extensions["kaleidl.element"].description,
+    applies_to: ["Diagnostic"],
+    classification: "public",
+  });
 });
 
 test("the exposed profile is a copy the host cannot corrupt", () => {
@@ -635,4 +663,89 @@ test("the SARIF projection validates the fixes and accepts a clean profile", () 
   assert.deepEqual(runs[0].results, []);
   assert.deepEqual(runs[0].tool.driver.rules, []);
   assert.deepEqual(diagnosticsSarif([]), toSarif({ schema_version: PRECONO_SCHEMA_VERSION, diagnostics: [] }));
+});
+
+test("document lint findings map to their declared codes and kaleidl.element", () => {
+  const tree = new Element({
+    type: "document",
+    id: "doc",
+    children: [
+      new Element({ type: "clause" }),
+      new Element({ type: "clause", id: "a", target: "a" }),
+      new Element({ type: "clause", id: "a" }),
+      new Element({ type: "clause", id: "b", target: "nowhere" }),
+    ],
+  });
+  const findings = lintDocument(tree);
+  const diagnostics = documentLintDiagnostics(findings);
+  assert.equal(diagnostics.length, findings.length);
+  assert.deepEqual(diagnostics, findings.map(diagnosticForDocumentFinding));
+  assert.deepEqual(
+    diagnostics.map((diagnostic) => diagnostic.code),
+    [
+      "KALEIDL_MISSING_ELEMENT_ID",
+      "KALEIDL_SELF_TARGET",
+      "KALEIDL_DUPLICATE_ELEMENT_ID",
+      "KALEIDL_DANGLING_TARGET",
+    ],
+  );
+  assert.deepEqual(
+    diagnostics.map((diagnostic) => diagnostic.severity),
+    ["warning", "error", "error", "error"],
+  );
+  for (let i = 0; i < findings.length; i += 1) {
+    const finding = findings[i];
+    const diagnostic = diagnostics[i];
+    assert.equal(diagnostic.source, "kaleidl");
+    assert.equal(diagnostic.message, finding.message);
+    assert.equal(diagnostic.classification, "public");
+    assert.equal(
+      diagnostic.metadata?.["kaleidl.element"] ?? null,
+      finding.element,
+      finding.code,
+    );
+    assert.equal(diagnostic.fix, undefined);
+    assertValidDiagnostic(diagnostic);
+  }
+  // A clean document produces no diagnostics and an empty SARIF result list.
+  assert.deepEqual(documentLintDiagnostics(lintDocument(new Element({ type: "doc", id: "d" }))), []);
+  const sarif = diagnosticsSarif(diagnostics);
+  const runs = sarif.runs as Array<Record<string, any>>;
+  assert.deepEqual(
+    runs[0].results.map((result: Record<string, any>) => result.ruleId),
+    diagnostics.map((diagnostic) => diagnostic.code),
+  );
+  assert.equal(runs[0].results[0].level, "warning");
+  assert.equal(runs[0].results[1].level, "error");
+});
+
+test("label report errors map to diagnostics with the kaleidl.element extension", () => {
+  const errors = [
+    {
+      element: "bad",
+      code: "KALEIDL_RESOLUTION_ERROR",
+      message: 'template "%target" uses %target but the element has no target',
+    },
+    { element: null, code: "KALEIDL_SEQUENCE_EXHAUSTED", message: "exhausted" },
+  ];
+  const diagnostics = labelErrorDiagnostics(errors);
+  assert.deepEqual(diagnostics, errors.map(labelErrorDiagnostic));
+  assert.deepEqual(
+    diagnostics.map((diagnostic) => diagnostic.code),
+    ["KALEIDL_RESOLUTION_ERROR", "KALEIDL_SEQUENCE_EXHAUSTED"],
+  );
+  for (let i = 0; i < errors.length; i += 1) {
+    assert.equal(diagnostics[i].severity, "error");
+    assert.equal(diagnostics[i].source, "kaleidl");
+    assert.equal(diagnostics[i].message, errors[i].message);
+    assert.equal(diagnostics[i].classification, "public");
+    assert.equal(diagnostics[i].metadata?.["kaleidl.element"] ?? null, errors[i].element);
+    assertValidDiagnostic(diagnostics[i]);
+  }
+  const sarif = diagnosticsSarif(diagnostics);
+  const runs = sarif.runs as Array<Record<string, any>>;
+  assert.deepEqual(
+    runs[0].results.map((result: Record<string, any>) => result.ruleId),
+    ["KALEIDL_RESOLUTION_ERROR", "KALEIDL_SEQUENCE_EXHAUSTED"],
+  );
 });

@@ -132,9 +132,12 @@ test("Result.manifest carries every label record in document order", () => {
       "sequence_value",
       "position",
       "labeller_id",
+      "anchor",
     ]);
     assert.strictEqual(entry.assignment, expected[id].assignment, id);
     assert.strictEqual(entry.reference, expected[id].reference, id);
+    // The golden profile declares no anchor on any labeller.
+    assert.strictEqual(entry.anchor, null, id);
   }
   // The provenance behind three golden-tree labels.
   assert.deepStrictEqual(manifest.scope, {
@@ -144,6 +147,7 @@ test("Result.manifest carries every label record in document order", () => {
     sequence_value: "1",
     position: 1,
     labeller_id: "clause_labeller",
+    anchor: null,
   });
   assert.strictEqual(manifest.general.hierarchical, "1.1");
   assert.strictEqual(manifest.fig_arch.labeller_id, "figure_labeller");

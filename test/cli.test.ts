@@ -128,7 +128,12 @@ test("label prints the labels as json (default), text and manifest", async () =>
 
   const manifest = await run(["label", "--format", "manifest", PROFILE_YAML, GOLDEN_TREE]);
   assert.equal(manifest.status, 0);
-  assert.deepEqual(JSON.parse(manifest.out), readJson(GOLDEN_MANIFEST));
+  // The vendored golden manifest predates the `anchor` member
+  // (kaleidl/kaleidl-rs#136); every entry now carries `anchor: null`
+  // for this profile, which declares no anchors.
+  const expectedManifest = readJson(GOLDEN_MANIFEST) as Record<string, Record<string, unknown>>;
+  for (const entry of Object.values(expectedManifest)) entry.anchor = null;
+  assert.deepEqual(JSON.parse(manifest.out), expectedManifest);
 });
 
 test("label resolves a host catalog and reads a compiled profile", async () => {
@@ -393,4 +398,302 @@ test("the bin entry runs over stdio (version and an LML label)", () => {
   const failed = spawnCli(["lint", PROFILE_LML]);
   assert.equal(failed.status, 0, failed.stderr);
   assert.equal(failed.stdout, `${PROFILE_LML}\tok\t0 findings\n`);
+});
+
+const DIFF_OLD_YAML = `schema: mn112/1
+instances:
+- name: Style
+  type: LabelStyle
+  properties:
+    name: "old"
+    contexts: [ref: DocContext]
+    labellers: ["id:clause_labeller", "id:legacy_labeller"]
+- name: DocContext
+  type: LabelContext
+  properties: { name: document }
+- name: ClauseTemplate
+  type: LabelTemplate
+  properties: { pattern: "%n" }
+- name: LegacyTemplate
+  type: LabelTemplate
+  properties: { pattern: "L" }
+- name: clause_labeller
+  type: Labeller
+  properties:
+    id: clause_labeller
+    context: {ref: DocContext}
+    type: clause
+    sequence: {ref: DecimalNumericSequence}
+    template: [ref: ClauseTemplate]
+- name: legacy_labeller
+  type: Labeller
+  properties:
+    id: legacy_labeller
+    context: {ref: DocContext}
+    type: legacy
+    template: [ref: LegacyTemplate]
+    anchor: "legacy"
+`;
+
+const DIFF_NEW_YAML = `schema: mn112/1
+instances:
+- name: Style
+  type: LabelStyle
+  properties:
+    name: "new"
+    contexts: [ref: DocContext]
+    labellers: ["id:clause_labeller", "id:extra_labeller"]
+- name: DocContext
+  type: LabelContext
+  properties: { name: document }
+- name: ClauseTemplate
+  type: LabelTemplate
+  properties: { pattern: "%n" }
+- name: ClauseGlobalTemplate
+  type: LabelTemplate
+  properties: { pattern: "Clause %n" }
+- name: ExtraTemplate
+  type: LabelTemplate
+  properties: { pattern: "X" }
+- name: clause_labeller
+  type: Labeller
+  properties:
+    id: clause_labeller
+    context: {ref: DocContext}
+    type: clause
+    sequence: {ref: DecimalNumericSequence}
+    template: [ref: ClauseTemplate]
+    global_template: [ref: ClauseGlobalTemplate]
+    anchor: "clause-%h"
+- name: extra_labeller
+  type: Labeller
+  properties:
+    id: extra_labeller
+    context: {ref: DocContext}
+    type: extra
+    template: [ref: ExtraTemplate]
+    anchor: "extra"
+`;
+
+const DIFF_TREE = {
+  root: {
+    type: "document",
+    id: "doc",
+    context: "DocContext",
+    children: [
+      { type: "clause", id: "c1" },
+      { type: "extra", id: "e1" },
+      { type: "legacy", id: "l1" },
+    ],
+  },
+};
+
+test("diff compares labels and anchors across two profiles", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaleidl-cli-diff-"));
+  try {
+    const oldProfile = path.join(dir, "old.yaml");
+    const newProfile = path.join(dir, "new.yaml");
+    const doc = path.join(dir, "tree.json");
+    fs.writeFileSync(oldProfile, DIFF_OLD_YAML);
+    fs.writeFileSync(newProfile, DIFF_NEW_YAML);
+    fs.writeFileSync(doc, JSON.stringify(DIFF_TREE));
+
+    const changes = [
+      { element: "c1", field: "reference", old: "1", new: "Clause 1" },
+      { element: "c1", field: "anchor", old: null, new: "clause-1" },
+      { element: "e1", field: "assignment", old: null, new: "X" },
+      { element: "e1", field: "reference", old: null, new: "X" },
+      { element: "e1", field: "anchor", old: null, new: "extra" },
+      { element: "l1", field: "assignment", old: "L", new: null },
+      { element: "l1", field: "reference", old: "L", new: null },
+      { element: "l1", field: "anchor", old: "legacy", new: null },
+    ];
+    const json = await run(["diff", "--format", "json", oldProfile, newProfile, doc]);
+    assert.equal(json.status, 0);
+    assert.equal(json.err, "");
+    assert.deepEqual(JSON.parse(json.out), { changes });
+    assert.deepEqual(
+      await run(["diff", oldProfile, newProfile, doc]),
+      {
+        status: 0,
+        out: changes
+          .map(
+            (change) =>
+              `${change.element}\t${change.field}\t${change.old ?? ""}\t${change.new ?? ""}\n`,
+          )
+          .join(""),
+        err: "",
+      },
+      "text is the default format",
+    );
+
+    // The same profile on both sides changes nothing.
+    const same = await run(["diff", "--format", "json", newProfile, newProfile, doc]);
+    assert.equal(same.status, 0);
+    assert.deepEqual(JSON.parse(same.out), { changes: [] });
+    const sameText = await run(["diff", newProfile, newProfile, doc]);
+    assert.equal(sameText.status, 0);
+    assert.equal(sameText.out, "");
+
+    // Usage errors exit 2.
+    const missing = await run(["diff", oldProfile, newProfile]);
+    assert.equal(missing.status, 2);
+    assert.match(missing.err, /usage: kaleidl diff/);
+    const badFormat = await run(["diff", "--format", "xml", oldProfile, newProfile, doc]);
+    assert.equal(badFormat.status, 2);
+    assert.match(badFormat.err, /invalid value "xml"/);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("label --format manifest includes the anchor member", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaleidl-cli-anchor-"));
+  try {
+    const profile = path.join(dir, "new.yaml");
+    const doc = path.join(dir, "tree.json");
+    fs.writeFileSync(profile, DIFF_NEW_YAML);
+    fs.writeFileSync(doc, JSON.stringify(DIFF_TREE));
+    const manifest = await run(["label", "--format", "manifest", profile, doc]);
+    assert.equal(manifest.status, 0);
+    const entries = JSON.parse(manifest.out) as Record<string, Record<string, unknown>>;
+    assert.strictEqual(entries.c1.anchor, "clause-1");
+    assert.strictEqual(entries.e1.anchor, "extra");
+    assert.deepEqual(Object.keys(entries.c1), [
+      "assignment",
+      "reference",
+      "hierarchical",
+      "sequence_value",
+      "position",
+      "labeller_id",
+      "anchor",
+    ]);
+    // The default JSON output stays the assignment/reference map.
+    const json = await run(["label", profile, doc]);
+    assert.equal(json.status, 0);
+    assert.deepEqual(JSON.parse(json.out), {
+      c1: { assignment: "1", reference: "Clause 1" },
+      e1: { assignment: "X", reference: "X" },
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const LINT_DOCUMENT_TREE = {
+  root: {
+    type: "document",
+    id: "doc",
+    children: [
+      { type: "clause" },
+      { type: "clause", id: "a", target: "a" },
+      { type: "clause", id: "a" },
+      { type: "clause", id: "b", target: "nowhere" },
+    ],
+  },
+};
+
+const LINT_DOCUMENT_FINDINGS = [
+  {
+    code: "missing_element_id",
+    severity: "warning",
+    element: null,
+    message: "Element of type 'clause' has no id.",
+  },
+  {
+    code: "self_target",
+    severity: "error",
+    element: "a",
+    message: "Element 'a' targets itself.",
+  },
+  {
+    code: "duplicate_element_id",
+    severity: "error",
+    element: "a",
+    message: "Element id 'a' is used by more than one element.",
+  },
+  {
+    code: "dangling_target",
+    severity: "error",
+    element: "b",
+    message: "Element 'b' targets unknown element id 'nowhere'.",
+  },
+];
+
+test("lint-document prints findings as text, json and SARIF and exits 0", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaleidl-cli-lint-doc-"));
+  try {
+    const doc = path.join(dir, "tree.json");
+    fs.writeFileSync(doc, JSON.stringify(LINT_DOCUMENT_TREE));
+
+    const text = await run(["lint-document", doc]);
+    assert.equal(text.status, 0);
+    assert.equal(text.err, "");
+    assert.equal(
+      text.out,
+      LINT_DOCUMENT_FINDINGS.map(
+        (finding) =>
+          `${finding.code}\t${finding.severity}\t${finding.element ?? ""}\t${finding.message}\n`,
+      ).join(""),
+    );
+
+    const json = await run(["lint-document", "--format", "json", doc]);
+    assert.equal(json.status, 0);
+    assert.deepEqual(JSON.parse(json.out), LINT_DOCUMENT_FINDINGS);
+    assert.deepEqual(await run(["lint-document", "--json", doc]), json);
+
+    const sarifRun = await run(["lint-document", "--format", "sarif", doc]);
+    assert.equal(sarifRun.status, 0);
+    const sarif = JSON.parse(sarifRun.out) as {
+      version: string;
+      runs: Array<{
+        tool: { driver: { rules: Array<{ id: string }> } };
+        results: Array<Record<string, any>>;
+      }>;
+    };
+    assert.equal(sarif.version, "2.1.0");
+    assert.equal(sarif.runs.length, 1);
+    const ruleIds = [
+      "KALEIDL_MISSING_ELEMENT_ID",
+      "KALEIDL_SELF_TARGET",
+      "KALEIDL_DUPLICATE_ELEMENT_ID",
+      "KALEIDL_DANGLING_TARGET",
+    ];
+    assert.deepEqual(
+      sarif.runs[0].results.map((result) => result.ruleId),
+      ruleIds,
+    );
+    assert.deepEqual(
+      sarif.runs[0].tool.driver.rules.map((rule) => rule.id),
+      ruleIds,
+    );
+    assert.equal(sarif.runs[0].results[0].level, "warning");
+    assert.equal(sarif.runs[0].results[1].level, "error");
+    assert.deepEqual(await run(["lint-document", "--sarif", doc]), sarifRun);
+
+    // A clean document prints nothing in text and an empty JSON array.
+    const clean = path.join(dir, "clean.json");
+    fs.writeFileSync(
+      clean,
+      JSON.stringify({ root: { type: "document", id: "doc", children: [] } }),
+    );
+    const cleanText = await run(["lint-document", clean]);
+    assert.equal(cleanText.status, 0);
+    assert.equal(cleanText.out, "");
+    const cleanJson = await run(["lint-document", "--format", "json", clean]);
+    assert.equal(cleanJson.status, 0);
+    assert.deepEqual(JSON.parse(cleanJson.out), []);
+
+    // Usage errors exit 2.
+    const missing = await run(["lint-document"]);
+    assert.equal(missing.status, 2);
+    assert.match(missing.err, /usage: kaleidl lint-document/);
+    const badFormat = await run(["lint-document", "--format", "xml", doc]);
+    assert.equal(badFormat.status, 2);
+    assert.match(badFormat.err, /invalid value "xml"/);
+    const conflict = await run(["lint-document", "--format", "json", "--sarif", doc]);
+    assert.equal(conflict.status, 2);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
 });

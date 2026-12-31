@@ -78,6 +78,26 @@ function loadExpected(name: string): Record<string, any> {
   return JSON.parse(fs.readFileSync(path.join(VECTORS, "expected", name), "utf-8"));
 }
 
+/** The wrapper's Result manifest in the core's own shape: a core
+ * predating anchors (kaleidl/kaleidl-rs#136) carries no `anchor` member
+ * in its manifest entries, so it is dropped before comparing against
+ * the core's output; a core with anchors compares unchanged. */
+function inCoreManifestShape(
+  manifest: Record<string, any>,
+  coreManifest: Record<string, any>,
+): Record<string, any> {
+  const hasAnchor = Object.values(coreManifest).some(
+    (entry: any) => entry != null && "anchor" in entry,
+  );
+  if (hasAnchor) return manifest;
+  const out: Record<string, any> = {};
+  for (const [id, entry] of Object.entries(manifest)) {
+    const { anchor: _anchor, ...rest } = entry as Record<string, any>;
+    out[id] = rest;
+  }
+  return out;
+}
+
 test("the wasm core labels the golden tree like the pure engine", { skip: SKIP }, async () => {
   const core = await loadCore();
   assert.match(core.version, /^\d+\.\d+\.\d+/);
@@ -106,6 +126,7 @@ test("the wasm core carries the full label record and the same manifest bytes", 
     sequence_value: "1",
     position: 1,
     labeller_id: "clause_labeller",
+    anchor: null,
   });
   assert.deepStrictEqual(manifest.fig_a1_a, {
     assignment: "Figure A.1 a)",
@@ -114,11 +135,18 @@ test("the wasm core carries the full label record and the same manifest bytes", 
     sequence_value: "a",
     position: 1,
     labeller_id: "subfigure_labeller",
+    anchor: null,
   });
-  // The Result the wrapper builds prints the same bytes the core prints.
+  // The Result the wrapper builds prints the same bytes the core prints
+  // (in the pinned core's manifest shape, before anchors when the core
+  // predates them).
   const json = result.manifestJson();
   assert.ok(json.endsWith("\n"));
-  assert.strictEqual(json, core.manifestJson(profile, tree));
+  const coreJson = core.manifestJson(profile, tree);
+  const coreManifest = JSON.parse(coreJson) as Record<string, any>;
+  const inCoreShape = inCoreManifestShape(result.manifest(), coreManifest);
+  assert.deepStrictEqual(inCoreShape, coreManifest);
+  assert.strictEqual(JSON.stringify(inCoreShape, null, 2) + "\n", coreJson);
   // The full Label surface of the wrapper equals the pure engine's walk
   // (the pure engine reads the LML through the sealed parser artifact).
   const pure = new Engine(await loadLmlFile(path.join(VECTORS, "profiles", "iso_iec_label_style.lml")))
@@ -151,7 +179,11 @@ test("a wasm session relabels a subtree to the full labeling", { skip: SKIP }, a
   });
   const relabeled = session.relabel([annexIndex], edited);
   assert.deepStrictEqual([...relabeled].map((label) => ({ ...label })), full());
-  assert.deepStrictEqual(relabeled.manifest(), core.manifest(profile, session.document));
+  const coreManifest = core.manifest(profile, session.document);
+  assert.deepStrictEqual(
+    inCoreManifestShape(relabeled.manifest(), coreManifest),
+    coreManifest,
+  );
 
   // A second relabel on the same session stays equal too.
   const twice = new Element({

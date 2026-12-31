@@ -531,7 +531,7 @@ test("explain_label returns the manifest record or a tool error", async (t) => {
   const scope = await client.call(
     toolCall(1, "explain_label", { profile, document, element_id: "scope" }),
   );
-  assert.deepEqual(payload(scope), manifest.scope);
+  assert.deepEqual(payload(scope), { ...manifest.scope, anchor: null });
   assert.deepEqual(Object.keys(payload(scope)), [
     "assignment",
     "reference",
@@ -539,12 +539,13 @@ test("explain_label returns the manifest record or a tool error", async (t) => {
     "sequence_value",
     "position",
     "labeller_id",
+    "anchor",
   ]);
 
   const annex = await client.call(
     toolCall(2, "explain_label", { profile, document, element_id: "annex_a" }),
   );
-  assert.deepEqual(payload(annex), manifest.annex_a);
+  assert.deepEqual(payload(annex), { ...manifest.annex_a, anchor: null });
 
   // A document JSON string and a host vocabulary work here too.
   const french = await client.call(
@@ -563,6 +564,7 @@ test("explain_label returns the manifest record or a tool error", async (t) => {
     sequence_value: "1",
     position: 1,
     labeller_id: "clause_labeller",
+    anchor: null,
   });
 
   // An element in the document the profile does not label, and an id

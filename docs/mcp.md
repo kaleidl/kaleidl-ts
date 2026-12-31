@@ -362,8 +362,8 @@ Payload (abridged):
 ### `explain_label`
 
 Explain the label the profile gives one element: its manifest record —
-`assignment`, `reference`, `hierarchical`, `sequence_value`, `position`
-and `labeller_id` (the same record as
+`assignment`, `reference`, `hierarchical`, `sequence_value`, `position`,
+`labeller_id` and `anchor` (the same record as
 `kaleidl label --format manifest`).
 
 ```json
@@ -387,7 +387,8 @@ Payload:
   "hierarchical": "1",
   "sequence_value": "1",
   "position": 1,
-  "labeller_id": "clause_labeller"
+  "labeller_id": "clause_labeller",
+  "anchor": null
 }
 ```
 
