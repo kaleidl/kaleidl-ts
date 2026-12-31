@@ -91,6 +91,10 @@ export interface WorkerRuntime {
   lint(input: ProfileInput): { findings: Finding[] };
   validate(input: ProfileInput): ValidateResponse;
   sarif(input: ProfileInput): Record<string, unknown>;
+  /** Loads a profile source (LML, YAML realization or compiled envelope)
+   * in the wasm core and returns the hydrated profile table — the same
+   * parse the REST routes run; the MCP endpoint's LML loader. */
+  profile(input: ProfileInput): Profile;
 }
 
 /** A document tree deeper than this is refused rather than overflowing
@@ -289,6 +293,10 @@ export function createRuntime(core: WasmCore): WorkerRuntime {
     sarif(input: ProfileInput): Record<string, unknown> {
       const { profile } = parseProfile(input.profile, input.format, input.files);
       return lintSarif(profile);
+    },
+
+    profile(input: ProfileInput): Profile {
+      return parseProfile(input.profile, input.format, input.files).profile;
     },
   };
 }

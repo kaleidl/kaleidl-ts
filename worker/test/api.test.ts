@@ -18,6 +18,7 @@ import { pathToFileURL } from "node:url";
 import openapi from "../openapi.json" with { type: "json" };
 import packageJson from "../../package.json" with { type: "json" };
 import { convention, conventions, flavor, flavors, lint } from "../../src/index.js";
+import { MCP_TOOLS } from "../../src/mcp-tools.js";
 import { loadLmlWithBase } from "../../src/node.js";
 import {
   createFetch,
@@ -26,6 +27,11 @@ import {
   ROUTES,
   type FetchHandler,
 } from "../src/app.js";
+import {
+  MCP_HTTP_ASSUMED_PROTOCOL_VERSION,
+  MCP_HTTP_DEFAULT_PROTOCOL_VERSION,
+  MCP_HTTP_PROTOCOL_VERSIONS,
+} from "../src/mcp.js";
 import {
   createRuntime,
   detectFormat,
@@ -282,12 +288,13 @@ test("every $ref in worker/openapi.json resolves", () => {
 
 test("OPTIONS answers a CORS preflight with 204", async () => {
   const fetch = stubApp();
-  for (const route of ["/label", "/lint", "/health", "/nope"]) {
+  for (const route of ["/label", "/lint", "/health", "/mcp", "/nope"]) {
     const res = await fetch(new Request(`https://api.kaleidl.org${route}`, { method: "OPTIONS" }));
     assert.equal(res.status, 204, route);
     expectCors(res);
     assert.equal(await res.text(), "", route);
   }
+  assert.match(CORS_HEADERS["Access-Control-Allow-Headers"], /mcp-protocol-version/);
 });
 
 test("an unknown route answers 404 with the error envelope", async () => {
@@ -346,6 +353,9 @@ test("a known route with the wrong method answers 405 with Allow", async () => {
     ["POST", "/flavors", "GET"],
     ["DELETE", "/flavors/iso", "GET"],
     ["DELETE", "/openapi.json", "GET"],
+    ["GET", "/mcp", "POST"],
+    ["DELETE", "/mcp", "POST"],
+    ["PUT", "/mcp", "POST"],
   ];
   for (const [method, route, allow] of cases) {
     const res = await fetch(new Request(`https://api.kaleidl.org${route}`, { method }));
@@ -485,6 +495,224 @@ test("a body over 1 MiB answers 413 (Content-Length and streamed)", async () => 
   assert.equal(streamed.status, 413);
   expectCors(streamed);
   assert.equal((await errorOf(streamed)).code, "KALEIDL_PAYLOAD_TOO_LARGE");
+});
+
+// ---------------------------------------------------------------------------
+// The MCP Streamable HTTP endpoint (POST /mcp) — protocol tests, no wasm
+// ---------------------------------------------------------------------------
+
+function mcpPost(
+  fetch: FetchHandler,
+  body: unknown,
+  headers: Record<string, string> = {},
+): Promise<Response> {
+  return post(fetch, "/mcp", body, headers);
+}
+
+function jsonRpcRequest(id: number | string, method: string, params?: unknown) {
+  return { jsonrpc: "2.0", id, method, ...(params === undefined ? {} : { params }) };
+}
+
+function jsonRpcNotification(method: string, params?: unknown) {
+  return { jsonrpc: "2.0", method, ...(params === undefined ? {} : { params }) };
+}
+
+async function rpcBody(res: Response): Promise<any> {
+  assert.match(res.headers.get("content-type") ?? "", /^application\/json/);
+  expectCors(res);
+  return res.json();
+}
+
+test("POST /mcp negotiates the Streamable HTTP MCP revisions", () => {
+  assert.deepEqual([...MCP_HTTP_PROTOCOL_VERSIONS], ["2025-11-25", "2025-06-18", "2025-03-26"]);
+  assert.equal(MCP_HTTP_DEFAULT_PROTOCOL_VERSION, "2025-11-25");
+  assert.equal(MCP_HTTP_ASSUMED_PROTOCOL_VERSION, "2025-03-26");
+});
+
+test("POST /mcp initialize, notifications/initialized, ping and tools/list", async () => {
+  const fetch = stubApp();
+
+  const init = await mcpPost(
+    fetch,
+    jsonRpcRequest(1, "initialize", {
+      protocolVersion: "2025-06-18",
+      capabilities: {},
+      clientInfo: { name: "test", version: "1" },
+    }),
+    { accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18" },
+  );
+  assert.equal(init.status, 200);
+  assert.equal(init.headers.get("content-type"), "application/json");
+  const initBody = await rpcBody(init);
+  assert.equal(initBody.jsonrpc, "2.0");
+  assert.equal(initBody.id, 1);
+  assert.equal(initBody.result.protocolVersion, "2025-06-18");
+  assert.deepEqual(initBody.result.capabilities, { tools: { listChanged: false } });
+  assert.deepEqual(initBody.result.serverInfo, { name: "kaleidl", version: packageJson.version });
+  assert.equal(typeof initBody.result.instructions, "string");
+  assert.ok(initBody.result.instructions.length > 0);
+
+  // Each supported revision is echoed; an unsupported or unknown request
+  // answers the latest Streamable HTTP revision.
+  const negotiations: [string, string][] = [
+    ["2025-11-25", "2025-11-25"],
+    ["2025-06-18", "2025-06-18"],
+    ["2025-03-26", "2025-03-26"],
+    ["2024-11-05", "2025-11-25"], // HTTP+SSE era: not a Streamable HTTP revision
+    ["2026-07-28", "2025-11-25"], // per-request _meta protocol: not served
+    ["1999-01-01", "2025-11-25"],
+  ];
+  for (const [version, expected] of negotiations) {
+    const res = await mcpPost(fetch, jsonRpcRequest(2, "initialize", { protocolVersion: version }));
+    assert.equal(res.status, 200, version);
+    assert.equal((await rpcBody(res)).result.protocolVersion, expected, version);
+  }
+
+  // A notification (notifications/initialized, or any message without an
+  // id) is accepted with 202 and no body.
+  for (const notification of [
+    jsonRpcNotification("notifications/initialized"),
+    jsonRpcNotification("notifications/cancelled", { requestId: 1 }),
+    jsonRpcNotification("tools/call", { name: "label_document" }),
+  ]) {
+    const res = await mcpPost(fetch, notification);
+    assert.equal(res.status, 202);
+    expectCors(res);
+    assert.equal(await res.text(), "");
+  }
+
+  // ping; the MCP-Protocol-Version header is optional (assumed 2025-03-26)
+  // and accepted on every supported revision; an Mcp-Session-Id is ignored.
+  const ping = await mcpPost(fetch, jsonRpcRequest(3, "ping"));
+  assert.equal(ping.status, 200);
+  assert.deepEqual(await rpcBody(ping), { jsonrpc: "2.0", id: 3, result: {} });
+  for (const version of MCP_HTTP_PROTOCOL_VERSIONS) {
+    const res = await mcpPost(fetch, jsonRpcRequest(4, "ping"), {
+      "mcp-protocol-version": version,
+      "mcp-session-id": "client-supplied-session",
+    });
+    assert.equal(res.status, 200, version);
+    assert.deepEqual(await rpcBody(res), { jsonrpc: "2.0", id: 4, result: {} });
+  }
+
+  // tools/list advertises exactly the shared stdio registry.
+  const listed = await mcpPost(fetch, jsonRpcRequest(5, "tools/list"));
+  assert.equal(listed.status, 200);
+  const listBody = await rpcBody(listed);
+  assert.equal(listBody.result.tools.length, 12);
+  assert.deepEqual(listBody.result.tools, MCP_TOOLS);
+  assert.deepEqual(
+    listBody.result.tools.map((tool: any) => tool.name),
+    [
+      "validate_profile",
+      "lint_profile",
+      "label_document",
+      "format_lml",
+      "list_sequences",
+      "explain_label",
+      "lint_document",
+      "label_report",
+      "list_conventions",
+      "get_convention",
+      "list_flavors",
+      "get_flavor",
+    ],
+  );
+
+  // A tool that needs no profile loads runs without touching the runtime
+  // (the stub runtime throws if reached).
+  const conventionCall = await mcpPost(
+    fetch,
+    jsonRpcRequest(6, "tools/call", { name: "get_convention", arguments: { id: "ietf-rfc" } }),
+  );
+  assert.equal(conventionCall.status, 200);
+  const conventionBody = await rpcBody(conventionCall);
+  assert.equal(conventionBody.result.isError, undefined);
+  const entry = JSON.parse(conventionBody.result.content[0].text);
+  assert.equal(entry.id, "ietf-rfc");
+  assert.equal(typeof entry.lml, "string");
+});
+
+test("POST /mcp answers JSON-RPC protocol errors and validates MCP-Protocol-Version", async () => {
+  const fetch = stubApp();
+
+  // An unsupported MCP-Protocol-Version header is a 400 in the uniform
+  // worker error envelope.
+  for (const version of ["2024-11-05", "2026-07-28", "garbage", ""]) {
+    const res = await mcpPost(fetch, jsonRpcRequest(1, "ping"), { "mcp-protocol-version": version });
+    assert.equal(res.status, 400, JSON.stringify(version));
+    expectCors(res);
+    const error = await errorOf(res);
+    assert.equal(error.code, "KALEIDL_INVALID_REQUEST");
+    assert.match(error.message, /MCP-Protocol-Version/);
+  }
+
+  // Unknown method: JSON-RPC -32601, HTTP 200.
+  const unknown = await mcpPost(fetch, jsonRpcRequest(2, "resources/list"));
+  assert.equal(unknown.status, 200);
+  const unknownBody = await rpcBody(unknown);
+  assert.equal(unknownBody.id, 2);
+  assert.equal(unknownBody.error.code, -32601);
+  assert.match(unknownBody.error.message, /Method not found/);
+
+  // Invalid params: unknown tool, missing name, non-object arguments,
+  // undeclared argument — JSON-RPC -32602, HTTP 200.
+  const invalidParams: unknown[] = [
+    jsonRpcRequest(3, "tools/call", { name: "no_such_tool", arguments: {} }),
+    { jsonrpc: "2.0", id: 4, method: "tools/call", params: { arguments: {} } },
+    jsonRpcRequest(5, "tools/call", { name: "list_sequences", arguments: "nope" }),
+    { jsonrpc: "2.0", id: 6, method: "tools/call" },
+    jsonRpcRequest(7, "tools/call", { name: "list_sequences", arguments: { extra: true } }),
+    jsonRpcRequest(8, "tools/call", { name: "validate_profile", arguments: { profile: 42 } }),
+  ];
+  for (const message of invalidParams) {
+    const res = await mcpPost(fetch, message);
+    assert.equal(res.status, 200, JSON.stringify(message));
+    assert.equal((await rpcBody(res)).error.code, -32602, JSON.stringify(message));
+  }
+
+  // Invalid request (-32600): wrong envelope version, missing method, a
+  // non-object, and a batch array — HTTP 400 with a JSON-RPC error.
+  const invalidRequests: [unknown, unknown][] = [
+    [{ jsonrpc: "1.0", id: 9, method: "ping" }, 9],
+    [{ jsonrpc: "2.0", id: 10 }, 10],
+    [[jsonRpcRequest(11, "ping")], null],
+    [42, null],
+    ['"ping"', null], // a JSON string body, not a JSON-RPC object
+    [{ jsonrpc: "2.0", id: { bad: true }, method: "ping" }, null],
+  ];
+  for (const [message, id] of invalidRequests) {
+    const res = await mcpPost(fetch, message);
+    assert.equal(res.status, 400, JSON.stringify(message));
+    const body = await rpcBody(res);
+    assert.equal(body.jsonrpc, "2.0");
+    assert.equal(body.id, id);
+    assert.equal(body.error.code, -32600);
+    assert.match(body.error.message, /Invalid Request/);
+  }
+
+  // Parse error (-32700): HTTP 400, id null.
+  for (const raw of ["{not json", ""]) {
+    const res = await mcpPost(fetch, raw);
+    assert.equal(res.status, 400, JSON.stringify(raw));
+    const body = await rpcBody(res);
+    assert.equal(body.jsonrpc, "2.0");
+    assert.equal(body.id, null);
+    assert.equal(body.error.code, -32700);
+    assert.match(body.error.message, /^Parse error/);
+  }
+
+  // A body over 1 MiB answers 413 with the worker envelope.
+  const huge = JSON.stringify({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "ping",
+    params: { pad: "x".repeat(MAX_BODY_BYTES) },
+  });
+  const tooLarge = await mcpPost(fetch, huge);
+  assert.equal(tooLarge.status, 413);
+  expectCors(tooLarge);
+  assert.equal((await errorOf(tooLarge)).code, "KALEIDL_PAYLOAD_TOO_LARGE");
 });
 
 // ---------------------------------------------------------------------------
@@ -943,6 +1171,115 @@ test("a body at exactly the 1 MiB cap is accepted (not 413)", { skip: SKIP }, as
   assert.deepEqual(await res.json(), { labels: {}, manifest: {} });
 });
 
+const MCP_SMALL_PROFILE_YAML = `schema: mn112/1
+instances:
+- name: Style
+  type: LabelStyle
+  properties:
+    name: "Minimal"
+    contexts: [{ref: ClauseContext}]
+    labellers: [{ref: ClauseLabeller}]
+- name: ClauseContext
+  type: LabelContext
+  properties: { name: clause }
+- name: ClauseTemplate
+  type: LabelTemplate
+  properties: { pattern: "%n" }
+- name: ClauseGlobalTemplate
+  type: LabelTemplate
+  properties: { pattern: "{clause} %n" }
+- name: ClauseLabeller
+  type: Labeller
+  properties:
+    id: clause_labeller
+    context: {ref: ClauseContext}
+    type: clause
+    sequence: {ref: DecimalNumericSequence}
+    template: [{ref: ClauseTemplate}]
+    global_template: [{ref: ClauseGlobalTemplate}]
+`;
+
+const MCP_SMALL_DOCUMENT = {
+  root: {
+    type: "document",
+    id: "doc",
+    context: "ClauseContext",
+    children: [
+      { type: "clause", id: "c1" },
+      { type: "clause", id: "c2" },
+    ],
+  },
+};
+
+test("POST /mcp tools/call label_document labels a content tree and reports tool errors", { skip: SKIP }, async () => {
+  const fetch = await wasmApp();
+  const call = (id: number, name: string, args?: unknown) =>
+    mcpPost(
+      fetch,
+      jsonRpcRequest(id, "tools/call", { name, ...(args === undefined ? {} : { arguments: args }) }),
+    );
+
+  // A small YAML profile, YAML format.
+  const small = await call(1, "label_document", {
+    profile: MCP_SMALL_PROFILE_YAML,
+    format: "yaml",
+    document: MCP_SMALL_DOCUMENT,
+  });
+  assert.equal(small.status, 200);
+  const smallBody = await rpcBody(small);
+  assert.equal(smallBody.result.isError, undefined);
+  assert.deepEqual(JSON.parse(smallBody.result.content[0].text), {
+    c1: { assignment: "1", reference: "Clause 1" },
+    c2: { assignment: "2", reference: "Clause 2" },
+  });
+
+  // The golden LML profile hydrates through the worker runtime's wasm
+  // core (compile_profile + loadProfileCompiled) and labels the golden
+  // tree with the same handlers as the stdio server.
+  const golden = await call(2, "label_document", { profile: goldenLml, document: goldenTree });
+  assert.equal(golden.status, 200);
+  const goldenBody = await rpcBody(golden);
+  assert.equal(goldenBody.result.isError, undefined);
+  const labels = JSON.parse(goldenBody.result.content[0].text);
+  assert.equal(labels.scope.assignment, "1");
+  assert.equal(labels.scope.reference, "Clause 1");
+  for (const [id, expected] of Object.entries(goldenExpected as Record<string, any>)) {
+    assert.deepEqual(labels[id], {
+      assignment: expected.assignment,
+      reference: expected.reference,
+    });
+  }
+
+  // A profile that does not load is a tool error (isError: true) carrying
+  // the KALEIDL_* code in its text content, not a JSON-RPC error.
+  const badProfile = await call(3, "label_document", {
+    profile: "nonsense {{",
+    document: MCP_SMALL_DOCUMENT,
+  });
+  assert.equal(badProfile.status, 200);
+  const badBody = await rpcBody(badProfile);
+  assert.equal(badBody.error, undefined);
+  assert.equal(badBody.result.isError, true);
+  assert.equal(badBody.result.content.length, 1);
+  assert.match(badBody.result.content[0].text, /^KALEIDL_PARSE_ERROR: /);
+
+  // An unresolved profile reference is a tool error with its resolution
+  // code (the wasm core's classification carries through).
+  const unresolved = await call(4, "label_document", {
+    profile: UNRESOLVED_LML,
+    document: MCP_SMALL_DOCUMENT,
+  });
+  assert.equal(unresolved.status, 200);
+  const unresolvedBody = await rpcBody(unresolved);
+  assert.equal(unresolvedBody.result.isError, true);
+  assert.match(unresolvedBody.result.content[0].text, /^KALEIDL_RESOLUTION_ERROR: /);
+
+  // The shared handlers' argument validation: -32602.
+  const missing = await call(5, "label_document", { profile: goldenLml });
+  assert.equal(missing.status, 200);
+  assert.equal((await rpcBody(missing)).error.code, -32602);
+});
+
 test("the runtime initializes from a WebAssembly.Module (the CompiledWasm path)", { skip: SKIP }, async () => {
   const { pkg, module, bytes } = await loadBindings();
   const fromModule = createRuntime(await loadWorkerCore(bindingsOf(pkg), module));
@@ -1022,6 +1359,30 @@ test("the Worker entry bundles without Node built-ins and answers through fetch"
     const body: any = await label.json();
     assert.equal(body.labels.scope.assignment, "1");
     assert.equal(body.labels.scope.reference, "Clause 1");
+
+    const mcpInit = await post(worker.fetch, "/mcp", {
+      jsonrpc: "2.0",
+      id: 1,
+      method: "initialize",
+      params: {
+        protocolVersion: "2025-06-18",
+        capabilities: {},
+        clientInfo: { name: "bundle", version: "1" },
+      },
+    });
+    assert.equal(mcpInit.status, 200);
+    assert.equal((await mcpInit.json()).result.capabilities.tools.listChanged, false);
+
+    const mcpLabel = await post(worker.default.fetch, "/mcp", {
+      jsonrpc: "2.0",
+      id: 2,
+      method: "tools/call",
+      params: { name: "label_document", arguments: { profile: goldenLml, document: goldenTree } },
+    });
+    assert.equal(mcpLabel.status, 200);
+    const mcpPayload = JSON.parse((await mcpLabel.json()).result.content[0].text);
+    assert.equal(mcpPayload.scope.assignment, "1");
+    assert.equal(mcpPayload.scope.reference, "Clause 1");
 
     const conventionsRes = await worker.default.fetch(new Request("https://api.kaleidl.org/conventions"));
     assert.equal(conventionsRes.status, 200);
