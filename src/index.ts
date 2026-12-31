@@ -15,7 +15,8 @@
  * The additive surface mirrors the gem's public API
  * (docs/api-parity.md): the full Label fields captured during the walk
  * and the Runtime::Result they collect (result.labelsByElementId,
- * labelFor/localFor/globalFor), Profile's named instance tables
+ * labelFor/localFor/globalFor, manifest/manifestJson/manifestJsonLd),
+ * Profile's named instance tables
  * (labeller/labellerById/context/template/sequence and the four name
  * listings), the public sequence evaluator Sequences.value_for with
  * the default registry (valueFor/lookupSequence/DEFAULT_SEQUENCES),
@@ -255,6 +256,41 @@ export function labelManifest(label: Label): ManifestEntry {
     labeller_id: label.labellerId ?? null,
     anchor: label.anchor ?? null,
   };
+}
+
+/**
+ * One labeled element's JSON-LD record (kaleidl-label-manifest-jsonld/1,
+ * kaleidl/kaleidl-ts#155): a `ManifestEntry` carrying its `@type` and the
+ * element id it belongs to, in the fixed key order of the format.
+ */
+export interface LabelManifestJsonLdEntry {
+  "@type": "ElementLabel";
+  element: string;
+  assignment: string;
+  reference: string;
+  hierarchical: string | null;
+  sequence_value: string | null;
+  position: number | null;
+  labeller_id: string | null;
+  anchor: string | null;
+}
+
+/**
+ * The JSON-LD projection of the label manifest
+ * (kaleidl-label-manifest-jsonld/1, kaleidl/kaleidl-ts#155): the
+ * manifest's records as an `ElementLabel` list under the fixed envelope,
+ * key order included, for standards-as-data addressing (`anchor` doubles
+ * as a fragment identifier). Derived only — it adds no labeling
+ * semantics.
+ */
+export interface LabelManifestJsonLd {
+  "@context": {
+    "@vocab": "https://www.kaleidl.org/ns#";
+    labels: { "@container": "@list" };
+  };
+  "@type": "LabelManifest";
+  schema: "kaleidl-label-manifest-jsonld/1";
+  labels: LabelManifestJsonLdEntry[];
 }
 
 /**
@@ -1473,6 +1509,43 @@ export class Result {
   // text the core's `manifest` bin prints.
   manifestJson(): string {
     return JSON.stringify(this.manifest(), null, 2) + "\n";
+  }
+
+  // The label manifest as JSON-LD (kaleidl-label-manifest-jsonld/1,
+  // kaleidl/kaleidl-ts#155): one ElementLabel per manifest entry, in the
+  // manifest's order and under its rules (elements without an id are
+  // omitted; a repeated id keeps its first position and takes the last
+  // label). The key order is fixed for byte-for-byte parity.
+  manifestJsonLd(): LabelManifestJsonLd {
+    const labels: LabelManifestJsonLdEntry[] = [];
+    for (const [element, entry] of Object.entries(this.manifest())) {
+      labels.push({
+        "@type": "ElementLabel",
+        element,
+        assignment: entry.assignment,
+        reference: entry.reference,
+        hierarchical: entry.hierarchical,
+        sequence_value: entry.sequence_value,
+        position: entry.position,
+        labeller_id: entry.labeller_id,
+        anchor: entry.anchor,
+      });
+    }
+    return {
+      "@context": {
+        "@vocab": "https://www.kaleidl.org/ns#",
+        labels: { "@container": "@list" },
+      },
+      "@type": "LabelManifest",
+      schema: "kaleidl-label-manifest-jsonld/1",
+      labels,
+    };
+  }
+
+  // The JSON-LD manifest as pretty-printed JSON with a trailing newline,
+  // like manifestJson().
+  manifestJsonLdJson(): string {
+    return JSON.stringify(this.manifestJsonLd(), null, 2) + "\n";
   }
 }
 

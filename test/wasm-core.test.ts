@@ -47,6 +47,7 @@ function skipUnlessExport(name: string): false | string {
 const SKIP_LINT_DOCUMENT = skipUnlessExport("lint_document_json");
 const SKIP_LABEL_REPORT = skipUnlessExport("label_report_json");
 const SKIP_COMPILE_IMPORTS = skipUnlessExport("compile_profile_with_imports");
+const SKIP_MANIFEST_JSONLD = skipUnlessExport("manifest_jsonld");
 
 async function loadCore(): Promise<WasmCore> {
   const pkg = PKG_EXPORTS as any;
@@ -57,6 +58,8 @@ async function loadCore(): Promise<WasmCore> {
       init: pkg.default,
       manifest: pkg.manifest,
       manifest_compiled: pkg.manifest_compiled,
+      manifest_jsonld: pkg.manifest_jsonld,
+      manifest_jsonld_compiled: pkg.manifest_jsonld_compiled,
       compile_profile: pkg.compile_profile,
       compile_profile_with_imports: pkg.compile_profile_with_imports,
       lint_document_json: pkg.lint_document_json,
@@ -444,5 +447,53 @@ test("the wave-5 wrappers refuse a package that predates their export", async ()
   assert.throws(
     () => core.compileProfileWithImports("LabelStyle \"S\" {\n}\n", {}, "."),
     /this kaleidl-wasm package predates compile_profile_with_imports/,
+  );
+});
+
+// The JSON-LD label manifest (kaleidl-label-manifest-jsonld/1,
+// kaleidl/kaleidl-ts#155): the core's `manifest_jsonld` /
+// `manifest_jsonld_compiled` through `WasmCore#manifestJsonLd` /
+// `#manifestJsonLdCompiled`, matching the pure Result's envelope; a
+// package predating the exports throws the "predates …" error.
+test("the wasm core's JSON-LD manifest matches the pure engine's envelope", { skip: SKIP_MANIFEST_JSONLD }, async () => {
+  const core = await loadCore();
+  const tree = loadTree("golden-tree.json");
+  const profile = loadProfileText("iso_iec_label_style.lml");
+  const jsonld = core.manifestJsonLd(profile, tree);
+  const parsed = JSON.parse(jsonld);
+  assert.deepStrictEqual(Object.keys(parsed), ["@context", "@type", "schema", "labels"]);
+  assert.deepStrictEqual(parsed["@context"], {
+    "@vocab": "https://www.kaleidl.org/ns#",
+    labels: { "@container": "@list" },
+  });
+  assert.strictEqual(parsed["@type"], "LabelManifest");
+  assert.strictEqual(parsed.schema, "kaleidl-label-manifest-jsonld/1");
+  assert.ok(jsonld.endsWith("\n"));
+  assert.strictEqual(jsonld, JSON.stringify(parsed, null, 2) + "\n");
+  // The manifest of the Result the wrapper builds projects to the same
+  // envelope the core prints.
+  const result = core.label(profile, tree);
+  assert.deepStrictEqual(parsed, result.manifestJsonLd());
+  assert.strictEqual(jsonld, result.manifestJsonLdJson());
+  // The compiled form gives the same envelope.
+  const compiled = core.compileProfile(profile);
+  assert.strictEqual(core.manifestJsonLd(compiled, tree), jsonld);
+  assert.strictEqual(core.manifestJsonLdCompiled(compiled, tree), jsonld);
+});
+
+test("WasmCore.manifestJsonLd refuses a package that predates the exports", async () => {
+  const core = await WasmCore.load({
+    init: async () => undefined,
+    manifest: () => "{}",
+    version: () => "0.0.0",
+  });
+  const tree = new Element({ type: "document", id: "doc" });
+  assert.throws(
+    () => core.manifestJsonLd("{}", tree),
+    /this kaleidl-wasm package predates manifest_jsonld/,
+  );
+  assert.throws(
+    () => core.manifestJsonLdCompiled("{}", tree),
+    /this kaleidl-wasm package predates manifest_jsonld_compiled/,
   );
 });

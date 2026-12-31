@@ -27,8 +27,10 @@
  * conformance `label-report.json` shape, kaleidl/kaleidl-rs#148) and
  * compiles an LML entry source whose `import` directives resolve against
  * in-memory module files (`compileProfileWithImports`,
- * kaleidl/kaleidl-rs#154). Each wrapper throws a "predates …" error when
- * the loaded package predates the export.
+ * kaleidl/kaleidl-rs#154) and projects the manifest as JSON-LD
+ * (`manifestJsonLd` / `manifestJsonLdCompiled`, kaleidl/kaleidl-ts#155).
+ * Each wrapper throws a "predates …" error when the loaded package
+ * predates the export.
  */
 
 import {
@@ -45,6 +47,14 @@ export interface WasmPkg {
   init(module_or_path?: unknown): Promise<unknown>;
   manifest(profile: string, document_json: string, labels_json?: string | null): string;
   manifest_compiled?(
+    compiled: string,
+    document_json: string,
+    labels_json?: string | null,
+  ): string;
+  /** The JSON-LD label manifest (kaleidl-label-manifest-jsonld/1,
+   * kaleidl/kaleidl-ts#155); absent from a package predating it. */
+  manifest_jsonld?(profile: string, document_json: string, labels_json?: string | null): string;
+  manifest_jsonld_compiled?(
     compiled: string,
     document_json: string,
     labels_json?: string | null,
@@ -232,6 +242,53 @@ export class WasmCore {
       return this.pkg.manifest_compiled(profile, document, catalog);
     }
     return this.pkg.manifest(profile, document, catalog);
+  }
+
+  /**
+   * The JSON-LD label manifest (kaleidl-label-manifest-jsonld/1,
+   * kaleidl/kaleidl-ts#155): the core's `manifest_jsonld` output as
+   * pretty JSON with a trailing newline. `profile` is the profile source
+   * or its compiled form; `document` is the content tree (or its JSON
+   * text, as the core takes it). Throws when the loaded package predates
+   * the export.
+   */
+  manifestJsonLd(
+    profile: string,
+    document: Element | string,
+    labels: Record<string, string> = {},
+  ): string {
+    const catalog = Object.keys(labels).length ? JSON.stringify(labels) : null;
+    const documentJson =
+      typeof document === "string" ? document : JSON.stringify(elementJson(document));
+    if (isCompiled(profile)) {
+      if (!this.pkg.manifest_jsonld_compiled) {
+        throw new Error("this kaleidl-wasm package predates manifest_jsonld_compiled");
+      }
+      return this.pkg.manifest_jsonld_compiled(profile, documentJson, catalog);
+    }
+    if (!this.pkg.manifest_jsonld) {
+      throw new Error("this kaleidl-wasm package predates manifest_jsonld");
+    }
+    return this.pkg.manifest_jsonld(profile, documentJson, catalog);
+  }
+
+  /**
+   * The JSON-LD label manifest over a compiled profile
+   * (kaleidl-label-manifest-jsonld/1, kaleidl/kaleidl-ts#155). Throws
+   * when the loaded package predates `manifest_jsonld_compiled`.
+   */
+  manifestJsonLdCompiled(
+    compiled: string,
+    document: Element | string,
+    labels: Record<string, string> = {},
+  ): string {
+    if (!this.pkg.manifest_jsonld_compiled) {
+      throw new Error("this kaleidl-wasm package predates manifest_jsonld_compiled");
+    }
+    const catalog = Object.keys(labels).length ? JSON.stringify(labels) : null;
+    const documentJson =
+      typeof document === "string" ? document : JSON.stringify(elementJson(document));
+    return this.pkg.manifest_jsonld_compiled(compiled, documentJson, catalog);
   }
 
   /**

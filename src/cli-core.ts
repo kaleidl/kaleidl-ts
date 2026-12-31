@@ -69,12 +69,13 @@ const defaultIo: CliIo = {
 export const USAGE = `usage: kaleidl <command> [options] [args]
 
 commands:
-  label [--catalog FILE] [--format json|text|manifest] [--compiled] PROFILE DOCUMENT
+  label [--catalog FILE] [--format json|text|manifest|jsonld] [--compiled] PROFILE DOCUMENT
       label the document tree with the profile; prints the labels
       keyed by element id (assignment and reference); manifest adds
       each label's provenance: hierarchical path, sequence_value,
-      position, labeller_id and anchor; --compiled reads a compiled
-      profile
+      position, labeller_id and anchor; jsonld prints the label manifest
+      as a JSON-LD document (kaleidl-label-manifest-jsonld/1); --compiled
+      reads a compiled profile
   label-report [--catalog FILE] [--compiled] [--format json|text] PROFILE DOCUMENT
       label the document error-tolerantly: a per-element rendering
       failure is recorded instead of aborting the run, and the elements
@@ -175,7 +176,7 @@ function usageFailure(usageLine: string): Failure {
 }
 
 const LABEL_USAGE =
-  "usage: kaleidl label [--catalog FILE] [--format json|text|manifest] [--compiled] PROFILE DOCUMENT";
+  "usage: kaleidl label [--catalog FILE] [--format json|text|manifest|jsonld] [--compiled] PROFILE DOCUMENT";
 const LABEL_REPORT_USAGE =
   "usage: kaleidl label-report [--catalog FILE] [--compiled] [--format json|text] PROFILE DOCUMENT";
 const VERIFY_USAGE =
@@ -284,9 +285,9 @@ async function labelCommand(argv: string[], io: CliIo): Promise<number> {
   const formatOption = stringOption(values, "format", LABEL_USAGE);
   if (formatOption !== undefined && values.json) throw usageFailure(LABEL_USAGE);
   const format = formatOption ?? "json";
-  if (!["json", "text", "manifest"].includes(format)) {
+  if (!["json", "text", "manifest", "jsonld"].includes(format)) {
     throw new Failure(
-      `option --format: invalid value ${JSON.stringify(format)} (expected json, text, manifest)`,
+      `option --format: invalid value ${JSON.stringify(format)} (expected json, text, manifest, jsonld)`,
       2,
     );
   }
@@ -303,6 +304,8 @@ async function labelCommand(argv: string[], io: CliIo): Promise<number> {
     }
   } else if (format === "manifest") {
     io.out(`${JSON.stringify(result.manifest())}\n`);
+  } else if (format === "jsonld") {
+    io.out(result.manifestJsonLdJson());
   } else {
     const out: Record<string, { assignment: string; reference: string }> = {};
     for (const [id, label] of Object.entries(labels)) {
