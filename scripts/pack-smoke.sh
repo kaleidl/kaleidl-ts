@@ -42,6 +42,18 @@ echo "== bin: kaleidl profile list / init =="
 ./node_modules/.bin/kaleidl validate convention.lml | grep -q '^ok'
 ./node_modules/.bin/kaleidl init ietf-rfc --format yaml > convention.yaml
 ./node_modules/.bin/kaleidl validate convention.yaml | grep -q '^ok'
+# The Metanorma flavor catalogue (kaleidl/kaleidl-ts#140):
+# `profile list --flavors` and `init --flavor` over the packaged bin.
+echo "== bin: kaleidl profile list --flavors / init --flavor =="
+./node_modules/.bin/kaleidl profile list --flavors > flavors.txt
+grep -q '^bipm' flavors.txt
+grep -q '^wmo' flavors.txt
+./node_modules/.bin/kaleidl profile list --flavors --json > flavors.json
+grep -q '"oiml-cs"' flavors.json
+./node_modules/.bin/kaleidl init --flavor bipm --out flavor.lml
+./node_modules/.bin/kaleidl validate flavor.lml | grep -q '^ok'
+./node_modules/.bin/kaleidl init --flavor bipm --format yaml > flavor.yaml
+./node_modules/.bin/kaleidl validate flavor.yaml | grep -q '^ok'
 # The packaged MCP stdio server (kaleidl/kaleidl-ts#126): ping, then
 # validate the LML profile through the packaged grammar resolution.
 echo "== bin: kaleidl mcp =="

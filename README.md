@@ -123,7 +123,8 @@ kaleidl verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled
 kaleidl compile PROFILE [OUT]
 kaleidl to-lml PROFILE
 kaleidl init CONVENTION [--format lml|yaml] [--out FILE]
-kaleidl profile list [--json]
+kaleidl init --flavor <id> [--format lml|yaml] [--out FILE]
+kaleidl profile list [--conventions|--flavors] [--json]
 kaleidl validate [--json] PROFILE...
 kaleidl lint [--format text|json|sarif] PROFILE...
 kaleidl lint-document [--format text|json|sarif] DOCUMENT
@@ -151,21 +152,36 @@ lint (missing and duplicate element ids, self targets, dangling
 targets) and prints `code<TAB>severity<TAB>element<TAB>message` lines,
 a JSON array, or SARIF.
 
-`profile list` prints the built-in convention profiles from the
-`kaleidl-conventions/1` catalogue (synced from `kaleidl-testsuite`):
-one `id<TAB>title<TAB>description` line per convention, or a JSON array
-of `{id, title, description}` entries with `--json`. The seven
+`profile list` prints a profile catalogue: the convention profiles from
+the `kaleidl-conventions/1` catalogue by default (or with
+`--conventions`), or the Metanorma flavor profiles from the
+`kaleidl-flavors/1` catalogue with `--flavors`. Both catalogues are
+synced from `kaleidl-testsuite` (`data/conventions.json` and
+`data/flavors.json`; the latter is generated into
+`src/flavors-data.ts` by `scripts/sync-flavors.mjs`, whose `--check`
+gates `npm run build`). The listing is one
+`id<TAB>title<TAB>description` line per profile — whitespace runs in
+the multi-line flavor descriptions are collapsed to single spaces so
+every entry stays on one line — or a JSON array of
+`{id, title, description}` entries with `--json` (raw descriptions);
+`--conventions` and `--flavors` are mutually exclusive. The seven
 conventions are `ietf-rfc`, `ieee-sa`, `legal`, `patents`, `academic`,
-`book` and `markdown-docs`. `init CONVENTION` writes that convention's
-profile source to stdout — LML by default, the YAML realization with
-`--format yaml` — or to `--out FILE`:
+`book` and `markdown-docs`; the 36 Metanorma flavors run from `bipm`
+to `wmo` (`iso`, `iec`, `ieee`, `itu`, `jis`, `gb`, `oiml-cs`, ...).
+`init CONVENTION` writes that convention's profile source to stdout —
+LML by default, the YAML realization with `--format yaml` — or to
+`--out FILE`; `init --flavor <id>` does the same for a Metanorma
+flavor:
 
 ```sh
 kaleidl init ietf-rfc --out ietf-rfc.lml
 kaleidl init legal --format yaml --out legal.yaml
+kaleidl init --flavor iso --out iso.lml
+kaleidl init --flavor bipm --format yaml --out bipm.yaml
 ```
 
-An unknown convention exits 2 with the valid ids.
+An unknown convention or flavor exits 2 with the valid ids, and `init`
+takes either a convention argument or `--flavor`, not both.
 
 ## Anchors, document lint and error-tolerant labeling
 

@@ -3,8 +3,8 @@
  * kaleidl-ruby's `kaleidl` CLI over the vectors — label (json/text/
  * manifest, --catalog, --compiled), verify (a labels map, carried labels
  * and drift), compile, to-lml, validate, lint (text/json/sarif), init
- * and profile list (the convention catalogue), version and help — plus
- * the bin entry over stdio.
+ * and profile list (the convention and flavor catalogues), version and
+ * help — plus the bin entry over stdio.
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,6 +19,7 @@ import { loadLml } from "../src/node.js";
 const ROOT = path.resolve(import.meta.dirname ?? ".", "..");
 const VECTORS = path.join(ROOT, "vectors");
 const CONVENTIONS_FILE = path.join(ROOT, "data", "conventions.json");
+const FLAVORS_FILE = path.join(ROOT, "data", "flavors.json");
 const PROFILE_YAML = path.join(VECTORS, "profiles", "iso_iec_label_style.yaml");
 const PROFILE_LML = path.join(VECTORS, "profiles", "iso_iec_label_style.lml");
 const GOLDEN_TREE = path.join(VECTORS, "documents", "golden-tree.json");
@@ -93,7 +94,8 @@ test("version, help and the usage errors", async () => {
   assert.match(help.out, /lint \[--format text\|json\|sarif\] PROFILE\.\.\./);
   assert.match(help.out, /to-lml PROFILE/);
   assert.match(help.out, /init CONVENTION \[--format lml\|yaml\] \[--out FILE\]/);
-  assert.match(help.out, /profile list \[--json\]/);
+  assert.match(help.out, /init --flavor <id> \[--format lml\|yaml\] \[--out FILE\]/);
+  assert.match(help.out, /profile list \[--conventions\|--flavors\] \[--json\]/);
 
   const none = await run([]);
   assert.equal(none.status, 2);
@@ -420,9 +422,18 @@ interface ConventionEntry {
   yaml: string;
 }
 
+interface FlavorEntry extends ConventionEntry {
+  upstream: { repo: string; path: string; commit: string; date: string };
+  home: string;
+}
+
 function conventionsCatalogue(): ConventionEntry[] {
   return (readJson(CONVENTIONS_FILE) as { schema: string; conventions: ConventionEntry[] })
     .conventions;
+}
+
+function flavorsCatalogue(): FlavorEntry[] {
+  return (readJson(FLAVORS_FILE) as { schema: string; flavors: FlavorEntry[] }).flavors;
 }
 
 function instanceTypes(profile: { instances: Record<string, { type: string }> }): Record<string, string> {
@@ -473,6 +484,79 @@ test("profile list prints the convention catalogue in catalogue order", async ()
   const badOption = await run(["profile", "list", "--bogus"]);
   assert.equal(badOption.status, 2);
   assert.match(badOption.err, /usage: kaleidl profile list/);
+});
+
+function catalogueField(text: string): string {
+  return text.trim().split(/\s+/).join(" ");
+}
+
+test("profile list --flavors prints the Metanorma flavor catalogue in catalogue order", async () => {
+  const catalogue = flavorsCatalogue();
+  assert.equal(catalogue.length, 36, "the catalogue carries the 36 Metanorma flavors");
+  assert.deepEqual(
+    catalogue.map((entry) => entry.id),
+    [...catalogue.map((entry) => entry.id)].sort(),
+    "the catalogue is in stable id order",
+  );
+  assert.equal(catalogue[0].id, "bipm");
+  assert.equal(catalogue[catalogue.length - 1].id, "wmo");
+
+  const text = await run(["profile", "list", "--flavors"]);
+  assert.equal(text.status, 0);
+  assert.equal(text.err, "");
+  assert.equal(
+    text.out,
+    catalogue
+      .map(
+        (entry) =>
+          `${entry.id}\t${catalogueField(entry.title)}\t${catalogueField(entry.description)}\n`,
+      )
+      .join(""),
+  );
+  // One tab-separated line per flavor even though the descriptions are
+  // multi-line: the text listing collapses their whitespace.
+  const lines = text.out.trimEnd().split("\n");
+  assert.equal(lines.length, 36);
+  for (const [index, line] of lines.entries()) {
+    assert.equal(line.split("\t").length, 3, `line ${index} is three fields`);
+  }
+
+  const json = await run(["profile", "list", "--flavors", "--json"]);
+  assert.equal(json.status, 0);
+  assert.equal(json.err, "");
+  const entries = JSON.parse(json.out) as Array<Record<string, string>>;
+  assert.deepEqual(
+    entries,
+    catalogue.map(({ id, title, description }) => ({ id, title, description })),
+    "the JSON entries keep the catalogue's raw descriptions",
+  );
+  assert.deepEqual(Object.keys(entries[0]), ["id", "title", "description"]);
+
+  // The default and --conventions stay the convention catalogue.
+  const conventions = conventionsCatalogue();
+  const defaultList = await run(["profile", "list"]);
+  const conventionsFlag = await run(["profile", "list", "--conventions"]);
+  assert.equal(conventionsFlag.status, 0);
+  assert.equal(conventionsFlag.err, "");
+  assert.equal(conventionsFlag.out, defaultList.out);
+  assert.equal(conventionsFlag.out.trimEnd().split("\n").length, conventions.length);
+  const conventionsJson = await run(["profile", "list", "--conventions", "--json"]);
+  assert.equal(conventionsJson.status, 0);
+  assert.deepEqual(
+    JSON.parse(conventionsJson.out),
+    conventions.map(({ id, title, description }) => ({ id, title, description })),
+  );
+
+  // --conventions and --flavors are mutually exclusive; usage errors exit 2.
+  const both = await run(["profile", "list", "--conventions", "--flavors"]);
+  assert.equal(both.status, 2);
+  assert.match(both.err, /--conventions and --flavors are mutually exclusive/);
+  const bothReversed = await run(["profile", "list", "--flavors", "--conventions"]);
+  assert.equal(bothReversed.status, 2);
+  assert.match(bothReversed.err, /--conventions and --flavors are mutually exclusive/);
+  const extra = await run(["profile", "list", "--flavors", "bipm"]);
+  assert.equal(extra.status, 2);
+  assert.match(extra.err, /usage: kaleidl profile list/);
 });
 
 test("init writes the convention profile sources as lml (default) and yaml", async () => {
@@ -551,6 +635,115 @@ test("init writes the convention profile sources as lml (default) and yaml", asy
   const badFormat = await run(["init", "ietf-rfc", "--format", "xml"]);
   assert.equal(badFormat.status, 2);
   assert.match(badFormat.err, /invalid value "xml"/);
+});
+
+test("init --flavor writes the Metanorma flavor profile sources as lml (default) and yaml", async () => {
+  const catalogue = flavorsCatalogue();
+  const byId = new Map(catalogue.map((entry) => [entry.id, entry]));
+
+  const lmlOut = await run(["init", "--flavor", "bipm"]);
+  assert.equal(lmlOut.status, 0);
+  assert.equal(lmlOut.err, "");
+  assert.equal(lmlOut.out, byId.get("bipm")!.lml);
+  const lmlProfile = await loadLml(lmlOut.out);
+  assert.ok(Object.keys(lmlProfile.instances).length > 0, "the LML source loads as a profile");
+
+  const yamlOut = await run(["init", "--flavor", "bipm", "--format", "yaml"]);
+  assert.equal(yamlOut.status, 0);
+  assert.equal(yamlOut.err, "");
+  assert.equal(yamlOut.out, byId.get("bipm")!.yaml);
+  const yamlProfile = loadProfile(yamlOut.out);
+  assert.deepEqual(
+    instanceTypes(lmlProfile),
+    instanceTypes(yamlProfile),
+    "the LML and YAML realizations declare the same instances",
+  );
+
+  // Every flavor's sources are the catalogue's exact sources, and its
+  // YAML realization loads.
+  const yamlTypes = new Map<string, Record<string, string>>();
+  for (const entry of catalogue) {
+    const lml = await run(["init", "--flavor", entry.id]);
+    assert.equal(lml.status, 0, lml.err);
+    assert.equal(lml.out, entry.lml, `${entry.id}: the lml source`);
+    const yaml = await run(["init", "--flavor", entry.id, "--format", "yaml"]);
+    assert.equal(yaml.status, 0, yaml.err);
+    assert.equal(yaml.out, entry.yaml, `${entry.id}: the yaml source`);
+    const profile = loadProfile(yaml.out);
+    assert.ok(Object.keys(profile.instances).length > 0, `${entry.id}: the YAML source loads`);
+    yamlTypes.set(entry.id, instanceTypes(profile));
+  }
+
+  // The LML sources are the SSOT of the same instance data (a
+  // representative sample: parsing all 36 LML profiles takes ~12s).
+  for (const id of ["bipm", "iso", "oiml-cs", "wmo"]) {
+    const lml = await run(["init", "--flavor", id]);
+    assert.equal(lml.status, 0, lml.err);
+    assert.deepEqual(
+      instanceTypes(await loadLml(lml.out)),
+      yamlTypes.get(id),
+      `${id}: the LML and YAML realizations declare the same instances`,
+    );
+  }
+
+  // --out writes the source to FILE instead of printing it.
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaleidl-cli-init-flavor-"));
+  try {
+    const lmlFile = path.join(dir, "bipm.lml");
+    const written = await run(["init", "--flavor", "bipm", "--out", lmlFile]);
+    assert.equal(written.status, 0);
+    assert.equal(written.err, "");
+    const lmlSource = fs.readFileSync(lmlFile, "utf-8");
+    assert.equal(lmlSource, byId.get("bipm")!.lml);
+    assert.equal(written.out, `${lmlFile}\t${Buffer.byteLength(lmlSource, "utf8")} bytes\n`);
+    assert.ok(Object.keys((await loadLml(lmlSource)).instances).length > 0);
+
+    const yamlFile = path.join(dir, "bipm.yaml");
+    const writtenYaml = await run([
+      "init",
+      "--flavor",
+      "bipm",
+      "--format",
+      "yaml",
+      "--out",
+      yamlFile,
+    ]);
+    assert.equal(writtenYaml.status, 0);
+    assert.equal(writtenYaml.err, "");
+    const yamlSource = fs.readFileSync(yamlFile, "utf-8");
+    assert.equal(yamlSource, byId.get("bipm")!.yaml);
+    assert.equal(writtenYaml.out, `${yamlFile}\t${Buffer.byteLength(yamlSource, "utf8")} bytes\n`);
+    loadProfile(yamlSource);
+
+    // The --flag=value forms are accepted too.
+    const equals = await run(["init", "--flavor=bipm", "--format=yaml"]);
+    assert.equal(equals.status, 0);
+    assert.equal(equals.out, byId.get("bipm")!.yaml);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  // Unknown flavor exits 2 and names the valid ids.
+  const unknown = await run(["init", "--flavor", "nope"]);
+  assert.equal(unknown.status, 2);
+  assert.match(unknown.err, /kaleidl: unknown flavor "nope"/);
+  for (const entry of catalogue) {
+    assert.ok(unknown.err.includes(entry.id), `the error names ${entry.id}`);
+  }
+
+  // Conflicts and usage errors exit 2.
+  const conflict = await run(["init", "ietf-rfc", "--flavor", "bipm"]);
+  assert.equal(conflict.status, 2);
+  assert.match(conflict.err, /init takes either a convention argument or --flavor, not both/);
+  const missingValue = await run(["init", "--flavor"]);
+  assert.equal(missingValue.status, 2);
+  assert.match(missingValue.err, /usage: kaleidl init/);
+  const badFormat = await run(["init", "--flavor", "bipm", "--format", "txt"]);
+  assert.equal(badFormat.status, 2);
+  assert.match(badFormat.err, /invalid value "txt"/);
+  const extra = await run(["init", "ietf-rfc", "extra"]);
+  assert.equal(extra.status, 2);
+  assert.match(extra.err, /usage: kaleidl init/);
 });
 
 const DIFF_OLD_YAML = `schema: mn112/1
