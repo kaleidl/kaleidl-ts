@@ -45,12 +45,31 @@ jobs:
           path: kaleidl-testsuite
       - name: Verify the vendored vectors match the testsuite
         run: diff -r vectors kaleidl-testsuite/vectors
+      - name: Check that CITATION.cff parses as YAML
+        run: ruby -ryaml -e 'YAML.load_file("CITATION.cff"); puts "CITATION.cff is valid YAML"'
       - uses: actions/setup-node@v7
         with:
           node-version: "22"
           cache: npm
       - run: npm ci
-      - run: npm test
+      # Coverage of the test scripts with c8, installed in CI only via
+      # npx (never added to package.json): the text summary is published
+      # to the job summary (kaleidl/kaleidl-ts#122).
+      - name: Run the test suite under c8 and publish the coverage summary
+        run: |
+          set -euo pipefail
+          npx --yes c8 --reporter=text sh -c 'npm test > /tmp/npm-test.log 2>&1' > /tmp/c8-report.txt || {
+            cat /tmp/npm-test.log
+            exit 1
+          }
+          cat /tmp/npm-test.log
+          {
+            echo "## TypeScript test coverage (c8)"
+            echo
+            echo '```'
+            cat /tmp/c8-report.txt
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
   # Packaged-tarball gate: npm pack (which builds via prepack), then
   # install the tarball in a scratch dir and run a plain require() and
