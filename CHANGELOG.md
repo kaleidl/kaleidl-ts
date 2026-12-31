@@ -1,4 +1,4 @@
-## [Unreleased]
+## [0.1.29] - 2026-12-31
 
 ### Added
 
@@ -97,13 +97,19 @@
 
 ### Changed
 
-- The wasm core pin moves to `581c994` (kaleidl/kaleidl-rs#136: anchors,
-  document lint and error-tolerant labeling): both workflows build the
-  pinned core at the new `WASM_CORE_REF`. The core's manifest records now
-  carry `anchor`, so the wasm-core test compares the wrapper's manifest
-  to the core's directly (the pre-anchor shape mapping is a no-op when
-  the core emits anchors) and the hosted API test expects the `anchor`
-  member, documented in `worker/openapi.json`.
+- The wasm core pin moves to `375fa10` (kaleidl/kaleidl-rs#136:
+  anchors, document lint and error-tolerant labeling; plus the c-abi
+  `lint_document`/`label_report` ops, the convention CLI `profile list`
+  / `init`, and the anchor-only `%target` marker fix): both workflows
+  build the pinned core at the new `WASM_CORE_REF`. The core's manifest
+  records now carry `anchor`, so the wasm-core test compares the
+  wrapper's manifest to the core's directly (the pre-anchor shape
+  mapping is a no-op when the core emits anchors) and the hosted API
+  test expects the `anchor` member, documented in `worker/openapi.json`.
+- The vendored conformance vectors move to kaleidl-testsuite v0.1.11
+  (the convention profile library and the anchors, document-lint and
+  label-report vectors): `TESTSUITE_REF` and the vendored `vectors/`
+  snapshot move together.
 
 ## [0.1.28] - 2026-12-30
 
