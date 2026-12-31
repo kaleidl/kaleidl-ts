@@ -6,7 +6,9 @@ profiles and content trees, lint a content tree on its own, get an
 error-tolerant label report, and browse the built-in convention and
 Metanorma flavor profile catalogues. It ships in the `kaleidl` package
 itself — no SDK, no extra dependencies, no network: everything runs
-locally over the same engine and loaders as the CLI.
+locally over the same engine and loaders as the CLI. The Cloudflare
+Worker in `worker/` serves the same twelve tools over MCP Streamable
+HTTP at `POST /mcp` ([Hosted MCP endpoint](#hosted-mcp-endpoint)).
 
 ## Running
 
@@ -18,6 +20,111 @@ Or, with the package installed, `kaleidl mcp`. The process reads
 newline-delimited JSON-RPC 2.0 messages from stdin and writes responses
 to stdout until stdin closes, then exits 0. stdout carries protocol
 messages only; a client may write logs and errors to stderr.
+
+## Hosted MCP endpoint
+
+The Cloudflare Worker in `worker/` (the hosted API) also serves the same
+twelve tools over MCP Streamable HTTP at `POST /mcp`.
+
+> **Availability:** `https://api.kaleidl.org/mcp` is available **when
+> the hosted API is deployed** — the Worker's `api.kaleidl.org` custom
+> domain is owner-gated on DNS and is not live yet. Until then, run the
+> Worker yourself with Wrangler (`cd worker && npx wrangler dev`, then
+> `http://localhost:8787/mcp`) or deploy it to your own Cloudflare
+> account (`cd worker && npx wrangler deploy` — see
+> [`worker/README.md`](../worker/README.md)).
+
+The endpoint is a **stateless** Streamable HTTP MCP server:
+
+- **Transport**: MCP Streamable HTTP (JSON-RPC 2.0). Every JSON-RPC
+  request or notification is its own `POST /mcp`. A request is answered
+  with `Content-Type: application/json` (a single JSON-RPC response;
+  no SSE stream is opened); a notification (`notifications/initialized`,
+  or any message without an `id`) is answered `202 Accepted` with an
+  empty body. The `Accept` header may list `application/json` and
+  `text/event-stream`; the endpoint always answers JSON.
+- **Protocol versions**: `2025-11-25`, `2025-06-18` and `2025-03-26` —
+  the MCP revisions that define the Streamable HTTP transport.
+  `initialize` echoes the requested revision when it is one of these,
+  and answers `2025-11-25` (the newest) otherwise. The earlier
+  `2024-11-05` revision uses the deprecated HTTP+SSE transport, and the
+  `2026-07-28` revision replaces the initialize handshake with
+  per-request `_meta`, `server/discover` and `resultType` — a different
+  protocol model — so neither is served over this endpoint.
+- **`MCP-Protocol-Version` header**: validated when present. An
+  unsupported value (including `2024-11-05` and `2026-07-28`) answers
+  `400 Bad Request` with the Worker's error envelope
+  (`KALEIDL_INVALID_REQUEST`); an absent header is treated as
+  `2025-03-26`, the spec's compatibility default.
+- **No sessions, no server-initiated stream**: no `Mcp-Session-Id` is
+  minted (a client-sent one is ignored), and `GET /mcp` and
+  `DELETE /mcp` answer `405` with `Allow: POST`.
+- **Same tools, same semantics as stdio**: `initialize`, `ping`,
+  `tools/list` and `tools/call` handle the exact twelve tools of
+  `kaleidl mcp` (`src/mcp-tools.ts` is shared by both servers). LML
+  profiles are loaded in the Worker's wasm core (the same
+  `compile_profile` parse behind `POST /label`); the shared handlers
+  label the tree with the package's pure engine. JSON-RPC parse errors (`-32700`) and invalid
+  requests (`-32600`) answer HTTP `400` with a JSON-RPC error body;
+  method-not-found (`-32601`), invalid params (`-32602`) and internal
+  errors (`-32603`) answer HTTP `200` with a JSON-RPC error response;
+  tool failures are `isError: true` tool results, exactly as over stdio.
+- **Same body cap and CORS as the REST routes**: 1 MiB request bodies
+  (`413` `KALEIDL_PAYLOAD_TOO_LARGE`), permissive CORS headers on every
+  response (`Access-Control-Allow-Headers: content-type,
+  mcp-protocol-version`), and `OPTIONS` preflights answer `204`. The
+  endpoint is public and credential-free, so every `Origin` is accepted
+  (no origin is rejected with 403 — wildcard CORS is intentional).
+
+A remote MCP client takes the endpoint URL directly. For a local
+`npx wrangler dev` Worker, with Claude Code:
+
+```sh
+claude mcp add --transport http kaleidl http://localhost:8787/mcp
+```
+
+### curl
+
+`initialize` answers the negotiated revision, the capabilities
+(`{ tools: { listChanged: false } }`) and the server info:
+
+```sh
+curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -H 'accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2025-06-18' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+# {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"kaleidl","version":"..."},"instructions":"..."}}
+```
+
+`notifications/initialized` is a notification — `202 Accepted` with no
+body:
+
+```sh
+curl -sS -o /dev/null -w '%{http_code}\n' -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","method":"notifications/initialized"}'
+# 202
+```
+
+`tools/list` returns the twelve tools; `tools/call` runs one:
+
+```sh
+curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":2,"method":"tools/list"}'
+
+# label_document with the testsuite's golden profile and tree
+jq -n --rawfile profile vectors/profiles/iso_iec_label_style.lml \
+      --slurpfile document vectors/documents/golden-tree.json \
+  '{jsonrpc: "2.0", id: 3, method: "tools/call",
+    params: {name: "label_document",
+             arguments: {profile: $profile, document: $document[0]}}}' |
+  curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+    -H 'content-type: application/json' \
+    --data-binary @-
+# {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"scope\":{\"assignment\":\"1\",\"reference\":\"Clause 1\"},...}"}]}}
+```
 
 ## Client configuration
 

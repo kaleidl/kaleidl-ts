@@ -4,8 +4,12 @@ A stateless Cloudflare Worker around the kaleidl wasm core
 (kaleidl/kaleidl-ts#127), serving `https://api.kaleidl.org`. Profile
 loading and labeling run in the wasm core (the kaleidl-rs conformance
 core, built to `wasm/`); lint, validation and SARIF run in kaleidl's
-plain-JavaScript modules (`src/lint.ts`, `src/sarif.ts`). Deployment to
-`api.kaleidl.org` is a separate DNS/wrangler step (see [Deploy](#deploy)).
+plain-JavaScript modules (`src/lint.ts`, `src/sarif.ts`). It also serves
+the hosted MCP endpoint at `POST /mcp` (MCP Streamable HTTP, stateless
+JSON-RPC 2.0, sharing the twelve-tool registry of `kaleidl mcp`;
+kaleidl/kaleidl-ts#154). Deployment to
+`api.kaleidl.org` is a separate DNS/wrangler step (see [Deploy](#deploy)) —
+`api.kaleidl.org` is owner-gated on DNS and not live until that step.
 No secrets are needed.
 
 ## Routes
@@ -24,6 +28,7 @@ No secrets are needed.
 | `GET /conventions/<id>` | — | `{ "id", "title", "description", "lml", "yaml" }` (404 `KALEIDL_NOT_FOUND` for an unknown id) |
 | `GET /flavors` | — | `{ "flavors": [ { "id", "title", "description" } ] }` |
 | `GET /flavors/<id>` | — | `{ "id", "title", "description", "lml", "yaml" }` (404 `KALEIDL_NOT_FOUND` for an unknown id) |
+| `POST /mcp` | a JSON-RPC 2.0 request or notification (MCP Streamable HTTP) | a JSON-RPC 2.0 response (`application/json`), or `202` with no body for a notification |
 | `GET /openapi.json` | — | the OpenAPI 3.1 description (`worker/openapi.json`) |
 
 - `profile` is the profile source: its LML or YAML realization, or a
@@ -65,13 +70,52 @@ No secrets are needed.
   the list routes carry each entry's `id`, `title` and `description`,
   the single-entry routes add both realizations (`lml` and `yaml`).
 
+### MCP endpoint (`POST /mcp`)
+
+`POST /mcp` is the hosted Model Context Protocol endpoint
+(kaleidl/kaleidl-ts#154): stateless Streamable HTTP, JSON-RPC 2.0, over
+the exact same twelve read-only tools as the stdio server (`kaleidl mcp`,
+`src/mcp-tools.ts`). See [`docs/mcp.md`](../docs/mcp.md) for the tools
+and their arguments.
+
+- **Requests**: `initialize` (negotiates a protocol revision; returns
+  `protocolVersion`, `capabilities: { tools: { listChanged: false } }`,
+  `serverInfo: { name: "kaleidl", version }` and `instructions`),
+  `ping` (`{}`), `tools/list` (the twelve `MCP_TOOLS` definitions) and
+  `tools/call` (the tool result; a tool failure is `isError: true` with a
+  `CODE: message` text item).
+- **Notifications**: `notifications/initialized` — and any message
+  without an `id` — is accepted with `202 Accepted` and an empty body.
+- **Protocol versions**: `2025-11-25`, `2025-06-18` and `2025-03-26`
+  (the Streamable HTTP revisions). `initialize` echoes a supported
+  requested revision and answers `2025-11-25` for an unknown one. The
+  `2024-11-05` HTTP+SSE transport and the `2026-07-28` per-request
+  `_meta` / `server/discover` protocol model are not served.
+- **`MCP-Protocol-Version` header**: validated when present; an
+  unsupported value is a `400` `KALEIDL_INVALID_REQUEST` envelope.
+  Absent, the request is treated as `2025-03-26` (the spec default).
+  An `MCP-Session-Id` sent by a client is ignored: no session is minted.
+- **Responses**: `Content-Type: application/json` (no SSE stream).
+  JSON-RPC parse errors (`-32700`) and invalid requests (`-32600`)
+  answer HTTP `400` with a JSON-RPC error body; method-not-found
+  (`-32601`), invalid params (`-32602`) and internal errors (`-32603`)
+  answer HTTP `200` with a JSON-RPC error response.
+- **Methods**: `GET /mcp` and `DELETE /mcp` answer `405` with
+  `Allow: POST` (no server-initiated stream, no protocol-level session);
+  `OPTIONS` answers the CORS preflight with `204`.
+- **Execution**: LML profiles are loaded in the wasm core
+  (`WorkerRuntime#profile` — `compile_profile` + `loadProfileCompiled`,
+  the same parse `POST /label` runs); the shared tool handlers run over
+  the hydrated profile. Request bodies are capped at 1 MiB like every
+  other route.
+
 ### Errors, CORS, size cap
 
 Every response — errors and preflights included — carries:
 
 ```
 Access-Control-Allow-Origin: *
-Access-Control-Allow-Headers: content-type
+Access-Control-Allow-Headers: content-type, mcp-protocol-version
 Access-Control-Allow-Methods: GET, POST, OPTIONS
 ```
 
@@ -86,7 +130,7 @@ Failures use the uniform JSON envelope:
 
 | Status | Code | When |
 | --- | --- | --- |
-| 400 | `KALEIDL_INVALID_REQUEST` | body not JSON / not an object, missing or invalid field, bad `format` |
+| 400 | `KALEIDL_INVALID_REQUEST` | body not JSON / not an object, missing or invalid field, bad `format`, unsupported `MCP-Protocol-Version` |
 | 400 | `KALEIDL_PARSE_ERROR` | profile or document failed to parse (incl. a `format` mismatch) |
 | 400 | `KALEIDL_RESOLUTION_ERROR` | profile references an undefined instance or sequence |
 | 400 | `KALEIDL_SEQUENCE_EXHAUSTED` | a sequence cannot produce the requested position |
@@ -95,6 +139,12 @@ Failures use the uniform JSON envelope:
 | 404 | `KALEIDL_NOT_FOUND` | unknown route, or unknown convention/flavor id |
 | 405 | `KALEIDL_METHOD_NOT_ALLOWED` | known route, wrong method (`Allow` header names the methods) |
 | 500 | `KALEIDL_ERROR` | unexpected failure |
+
+`POST /mcp` answers its JSON-RPC protocol errors in JSON-RPC error
+responses (`-32700` / `-32600` with HTTP 400; `-32601` / `-32602` /
+`-32603` with HTTP 200) rather than the envelope; its request-level
+failures (unsupported `MCP-Protocol-Version`, body over 1 MiB) use the
+envelope above.
 
 `POST /validate` reports an invalid profile as `200` with
 `{ "valid": false, "error": { "code", "message" } }`; its error
@@ -108,8 +158,10 @@ worker/
                       browser-build aliases, api.kaleidl.org route, observability
   openapi.json        OpenAPI 3.1 description served at /openapi.json
   src/index.ts        Worker entry: export default { fetch } and named fetch(request, env)
-  src/app.ts          Router, CORS, 1 MiB cap, validation, error envelope
-  src/runtime.ts      label/document-lint/label-report/compile/lint/validate/sarif over the wasm core + src/ modules
+  src/app.ts          Router, ROUTES table, validation, error envelope
+  src/http.ts         CORS headers, 1 MiB body cap, JSON response helpers, error envelope
+  src/mcp.ts          POST /mcp: MCP Streamable HTTP over the shared src/mcp-tools.ts registry
+  src/runtime.ts      label/document-lint/label-report/compile/lint/validate/sarif/profile over the wasm core + src/ modules
   src/wasm.ts         wasm-bindgen glue -> WasmCore adapter
   src/errors.ts       Wire codes and error classification (core strings -> KALEIDL_*)
   src/precono.ts      Edge entry for the Precono SDK (keeps its embedded schema)
@@ -192,7 +244,12 @@ endpoint).
 The wasm-backed tests find the core package at `$KALEIDL_WASM_PKG`,
 else the repo's `wasm/`, else the sibling `kaleidl-rs/wasm/pkg`; with
 none present they skip and the routing, OpenAPI and error-envelope
-tests still run.
+tests still run. Also covered: the MCP endpoint (`POST /mcp` — the
+`initialize` negotiation, `notifications/initialized` → `202`, `ping`,
+`tools/list` matching `MCP_TOOLS`, `tools/call label_document` over the
+wasm core, `isError: true` tool errors, the `-32700`/`-32600`/`-32601`/
+`-32602` protocol errors, `MCP-Protocol-Version` validation, `GET`/
+`DELETE` `405` and CORS), and a bundled-Worker `POST /mcp` call.
 
 ## curl examples
 
@@ -253,4 +310,20 @@ curl https://api.kaleidl.org/conventions/ietf-rfc
 curl https://api.kaleidl.org/flavors
 curl https://api.kaleidl.org/flavors/iso
 curl https://api.kaleidl.org/openapi.json
+
+# POST /mcp: MCP Streamable HTTP — initialize, then tools/call
+curl -sS -X POST https://api.kaleidl.org/mcp \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
+# {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"kaleidl","version":"..."},...}}
+
+jq -n --rawfile profile vectors/profiles/iso_iec_label_style.lml \
+      --slurpfile document vectors/documents/golden-tree.json \
+  '{jsonrpc: "2.0", id: 2, method: "tools/call",
+    params: {name: "label_document",
+             arguments: {profile: $profile, document: $document[0]}}}' |
+  curl -sS -X POST https://api.kaleidl.org/mcp \
+    -H 'content-type: application/json' \
+    --data-binary @-
+# {"jsonrpc":"2.0","id":2,"result":{"content":[{"type":"text","text":"{...}"}]}}
 ```

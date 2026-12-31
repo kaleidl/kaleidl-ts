@@ -16,6 +16,8 @@
  *   GET  /conventions/{id} → { id, title, description, lml, yaml }
  *   GET  /flavors      → { flavors: [{ id, title, description }] }
  *   GET  /flavors/{id} → { id, title, description, lml, yaml }
+ *   POST /mcp          → MCP Streamable HTTP: stateless JSON-RPC 2.0 over the
+ *                        shared 12-tool registry (worker/src/mcp.ts, #154)
  *   GET  /openapi.json → the OpenAPI 3.1 description (worker/openapi.json)
  *
  * Every profile-bearing route takes an optional `files` map (relative LML
@@ -31,11 +33,19 @@
  * the wrong method.
  */
 import { convention, conventions, flavor, flavors } from "../../src/index.js";
-import { classifyError, errorBody, HttpError, messageOf } from "./errors.js";
+import { HttpError } from "./errors.js";
+import {
+  CORS_HEADERS,
+  errorResponse,
+  isPlainObject,
+  jsonResponse,
+  readJsonObject,
+  textResponse,
+} from "./http.js";
+import { handleMcpPost } from "./mcp.js";
 import type { ProfileFormat, WorkerRuntime } from "./runtime.js";
 
-/** The body cap: 1 MiB (a profile and a document tree fit well inside). */
-export const MAX_BODY_BYTES = 1024 * 1024;
+export { CORS_HEADERS, MAX_BODY_BYTES } from "./http.js";
 
 /** The router's routes and the HTTP methods each answers — the OpenAPI
  * description's `paths` mirror this table (worker/test asserts it). A
@@ -53,14 +63,8 @@ export const ROUTES: Record<string, readonly string[]> = {
   "/conventions/{id}": ["GET"],
   "/flavors": ["GET"],
   "/flavors/{id}": ["GET"],
+  "/mcp": ["POST"],
   "/openapi.json": ["GET"],
-};
-
-/** Sent on every response, including errors and preflights. */
-export const CORS_HEADERS: Record<string, string> = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "content-type",
-  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
 };
 
 export interface AppOptions {
@@ -84,105 +88,6 @@ export function createFetch(options: AppOptions): FetchHandler {
       return errorResponse(error);
     }
   };
-}
-
-function jsonResponse(
-  body: unknown,
-  status = 200,
-  contentType = "application/json",
-  extraHeaders: Record<string, string> = {},
-): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "Content-Type": contentType, ...CORS_HEADERS, ...extraHeaders },
-  });
-}
-
-function textResponse(
-  body: string,
-  status = 200,
-  contentType = "application/json",
-  extraHeaders: Record<string, string> = {},
-): Response {
-  return new Response(body, {
-    status,
-    headers: { "Content-Type": contentType, ...CORS_HEADERS, ...extraHeaders },
-  });
-}
-
-function errorResponse(error: unknown): Response {
-  const classified = classifyError(error);
-  return jsonResponse(
-    errorBody({ code: classified.code, message: classified.message }),
-    classified.status,
-    "application/json",
-    classified.headers ?? {},
-  );
-}
-
-function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-/** Reads the request body, refusing anything over `MAX_BODY_BYTES`
- * (the Content-Length header first, then the stream itself — the header
- * may be absent or wrong). */
-async function readBody(request: Request): Promise<string> {
-  const declared = request.headers.get("content-length");
-  if (declared !== null) {
-    const length = Number(declared);
-    if (Number.isFinite(length) && length > MAX_BODY_BYTES) {
-      throw new HttpError(
-        413,
-        "KALEIDL_PAYLOAD_TOO_LARGE",
-        `request body is ${length} bytes; the cap is ${MAX_BODY_BYTES} bytes`,
-      );
-    }
-  }
-  if (!request.body) return "";
-  const reader = request.body.getReader();
-  const chunks: Uint8Array[] = [];
-  let total = 0;
-  for (;;) {
-    const { done, value } = await reader.read();
-    if (done) break;
-    if (!value) continue;
-    total += value.byteLength;
-    if (total > MAX_BODY_BYTES) {
-      await reader.cancel();
-      throw new HttpError(
-        413,
-        "KALEIDL_PAYLOAD_TOO_LARGE",
-        `request body exceeds the cap of ${MAX_BODY_BYTES} bytes`,
-      );
-    }
-    chunks.push(value);
-  }
-  const body = new Uint8Array(total);
-  let offset = 0;
-  for (const chunk of chunks) {
-    body.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return new TextDecoder().decode(body);
-}
-
-async function readJsonObject(request: Request): Promise<Record<string, unknown>> {
-  const text = await readBody(request);
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(text);
-  } catch (error) {
-    throw new HttpError(
-      400,
-      "KALEIDL_INVALID_REQUEST",
-      `request body is not valid JSON: ${messageOf(error)}`,
-    );
-  }
-  if (!isPlainObject(parsed)) {
-    throw new HttpError(400, "KALEIDL_INVALID_REQUEST", "request body must be a JSON object");
-  }
-  return parsed;
 }
 
 interface ProfileRequest {
@@ -331,6 +236,8 @@ async function handle(request: Request, options: AppOptions): Promise<Response> 
       return jsonResponse({ status: "ok", version: options.version });
     case "/openapi.json":
       return jsonResponse(options.openapi);
+    case "/mcp":
+      return handleMcpPost(request, { version: options.version, runtime: options.runtime });
     case "/conventions":
       return jsonResponse({ conventions: conventions().map(catalogueSummary) });
     case "/conventions/{id}": {

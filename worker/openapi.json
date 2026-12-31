@@ -4,7 +4,7 @@
     "title": "kaleidl Hosted API",
     "version": "1.0.0",
     "summary": "Stateless HTTP API around the kaleidl wasm core (MN 112 / LADL labeling engine)",
-    "description": "Label a content tree with a profile, lint a profile, lint a content tree without a profile, produce an error-tolerant label report, compile a profile (including in-memory LML modules), validate a profile, project lint findings to SARIF 2.1.0, and read the built-in convention and Metanorma flavor profile catalogues. The service is a stateless Cloudflare Worker around the kaleidl wasm core: profile loading, labeling, document lint and the label report run in the core compiled to WebAssembly, profile compilation runs in the core (`compile_profile`, or `compile_profile_with_imports` with `files`), lint and validation run in kaleidl's plain-JavaScript modules, and SARIF goes through Precono's toSarif.\n\nAll responses carry permissive CORS headers (`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Headers: content-type`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`) and `OPTIONS` preflights answer 204 with no body. Request bodies are capped at 1 MiB (1048576 bytes).\n\nFailures use the uniform JSON envelope `{ \"error\": { \"code\": \"KALEIDL_*\", \"message\": \"...\" } }`: 400 for invalid requests and profile parse/resolution errors, 413 for oversized bodies, 404 for unknown routes and unknown catalogue ids, 405 for a known route with the wrong method. `POST /validate` reports an invalid profile as a 200 response with `valid: false` and its `error` record; it answers the error envelope only for a malformed request. `POST /label-report` reports per-element labeling failures in its 200 `errors` array; the error envelope is for a malformed request or a malformed profile/document.",
+    "description": "Label a content tree with a profile, lint a profile, lint a content tree without a profile, produce an error-tolerant label report, compile a profile (including in-memory LML modules), validate a profile, project lint findings to SARIF 2.1.0, read the built-in convention and Metanorma flavor profile catalogues, and speak the Model Context Protocol over Streamable HTTP (`POST /mcp`) sharing the same twelve read-only tools as `kaleidl mcp`. The service is a stateless Cloudflare Worker around the kaleidl wasm core: profile loading, labeling, document lint and the label report run in the core compiled to WebAssembly, profile compilation runs in the core (`compile_profile`, or `compile_profile_with_imports` with `files`), lint and validation run in kaleidl's plain-JavaScript modules, and SARIF goes through Precono's toSarif.\n\nAll responses carry permissive CORS headers (`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Headers: content-type, mcp-protocol-version`, `Access-Control-Allow-Methods: GET, POST, OPTIONS`) and `OPTIONS` preflights answer 204 with no body. Request bodies are capped at 1 MiB (1048576 bytes).\n\nFailures use the uniform JSON envelope `{ \"error\": { \"code\": \"KALEIDL_*\", \"message\": \"...\" } }`: 400 for invalid requests and profile parse/resolution errors, 413 for oversized bodies, 404 for unknown routes and unknown catalogue ids, 405 for a known route with the wrong method. `POST /validate` reports an invalid profile as a 200 response with `valid: false` and its `error` record; it answers the error envelope only for a malformed request. `POST /label-report` reports per-element labeling failures in its 200 `errors` array; the error envelope is for a malformed request or a malformed profile/document.\n\n`POST /mcp` is the stateless MCP Streamable HTTP endpoint (JSON-RPC 2.0): a request answers `application/json`, a notification answers `202` with no body, parse errors and invalid requests answer `400` with a JSON-RPC error body, `GET`/`DELETE /mcp` answer `405` (`Allow: POST`), and the `MCP-Protocol-Version` header is validated against the supported revisions `2025-11-25`, `2025-06-18` and `2025-03-26`.",
     "license": {
       "name": "MIT",
       "url": "https://github.com/kaleidl/kaleidl-ts/blob/main/LICENSE"
@@ -312,6 +312,47 @@
           },
           "404": { "$ref": "#/components/responses/NotFound" },
           "405": { "$ref": "#/components/responses/MethodNotAllowed" }
+        }
+      }
+    },
+
+    "/mcp": {
+      "post": {
+        "operationId": "mcp",
+        "summary": "MCP Streamable HTTP endpoint",
+        "description": "Stateless Model Context Protocol Streamable HTTP endpoint (JSON-RPC 2.0), sharing the twelve read-only tools of `kaleidl mcp` (validate_profile, lint_profile, label_document, format_lml, list_sequences, explain_label, lint_document, label_report, list_conventions, get_convention, list_flavors, get_flavor). Each POST carries one JSON-RPC request or notification: a request (`initialize`, `ping`, `tools/list`, `tools/call`) is answered with `Content-Type: application/json` — a JSON-RPC result or error; a notification (including `notifications/initialized`) is answered `202 Accepted` with no body. Parse errors (-32700) and invalid requests (-32600) answer HTTP 400 with a JSON-RPC error body; method-not-found (-32601), invalid params (-32602) and internal errors (-32603) answer 200 with a JSON-RPC error; tool failures are `result.isError: true` tool results. `initialize` negotiates the MCP protocol revisions `2025-11-25`, `2025-06-18` and `2025-03-26` (answering `2025-11-25` for an unknown request) and returns `capabilities: { tools: { listChanged: false } }` and `serverInfo: { name: \"kaleidl\", version }`. The `MCP-Protocol-Version` header is validated when present (an unsupported value is a 400 `KALEIDL_INVALID_REQUEST`; absent, the request is treated as `2025-03-26`). The endpoint is stateless: no `Mcp-Session-Id` is minted and no SSE stream is opened. `GET /mcp` and `DELETE /mcp` answer 405 with `Allow: POST`; `OPTIONS` answers the CORS preflight with 204. The 2026-07-28 MCP revision (per-request `_meta`, `server/discover`, no initialize handshake) is not served.",
+        "parameters": [
+          {
+            "name": "MCP-Protocol-Version",
+            "in": "header",
+            "required": false,
+            "description": "The MCP protocol revision. One of 2025-11-25, 2025-06-18 or 2025-03-26; any other value is a 400. Absent, the request is treated as 2025-03-26.",
+            "schema": { "type": "string", "enum": ["2025-11-25", "2025-06-18", "2025-03-26"] }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "description": "A single JSON-RPC 2.0 message: a request, or a notification (no `id`, answered 202 with no body). JSON-RPC batch arrays are not supported.",
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/McpRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The JSON-RPC 2.0 response to the request: a result, or a JSON-RPC error (-32601 method not found, -32602 invalid params, -32603 internal error).",
+            "content": {
+              "application/json": { "schema": { "$ref": "#/components/schemas/McpResponse" } }
+            }
+          },
+          "202": {
+            "description": "The POST carried a JSON-RPC notification (e.g. `notifications/initialized`); accepted with no body."
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "405": { "$ref": "#/components/responses/MethodNotAllowed" },
+          "413": { "$ref": "#/components/responses/PayloadTooLarge" },
+          "500": { "$ref": "#/components/responses/InternalError" }
         }
       }
     },
@@ -863,6 +904,54 @@
         },
         "required": ["$schema", "version", "runs"],
         "additionalProperties": false
+      },
+      "McpRequest": {
+        "type": "object",
+        "description": "One JSON-RPC 2.0 message to POST /mcp: a request (`initialize`, `ping`, `tools/list`, `tools/call`) or a notification (e.g. `notifications/initialized`). The JSON-RPC batch array form is not supported.",
+        "required": ["jsonrpc", "method"],
+        "properties": {
+          "jsonrpc": { "type": "string", "const": "2.0" },
+          "id": {
+            "description": "The request id; omitted on a notification (answered 202 with no body).",
+            "oneOf": [{ "type": "string" }, { "type": "number" }, { "type": "null" }]
+          },
+          "method": {
+            "type": "string",
+            "description": "The MCP method: `initialize`, `notifications/initialized`, `ping`, `tools/list` or `tools/call`."
+          },
+          "params": {
+            "type": "object",
+            "description": "The method parameters: `{ protocolVersion, capabilities, clientInfo }` for initialize; `{ name, arguments }` for tools/call; empty or absent for ping and tools/list."
+          }
+        }
+      },
+      "McpResponse": {
+        "type": "object",
+        "description": "One JSON-RPC 2.0 response from POST /mcp: exactly one of `result` or `error`.",
+        "required": ["jsonrpc", "id"],
+        "properties": {
+          "jsonrpc": { "type": "string", "const": "2.0" },
+          "id": {
+            "oneOf": [{ "type": "string" }, { "type": "number" }, { "type": "null" }]
+          },
+          "result": {
+            "type": "object",
+            "description": "The method result: the InitializeResult (protocolVersion, capabilities, serverInfo, instructions), `{}` for ping, `{ tools: [...] }` for tools/list, or the tools/call result `{ content: [{ type: \"text\", text }], isError? }`."
+          },
+          "error": { "$ref": "#/components/schemas/McpError" }
+        }
+      },
+      "McpError": {
+        "type": "object",
+        "description": "A JSON-RPC 2.0 error object.",
+        "required": ["code", "message"],
+        "properties": {
+          "code": {
+            "type": "integer",
+            "description": "The JSON-RPC error code: -32700 parse error, -32600 invalid request, -32601 method not found, -32602 invalid params, -32603 internal error."
+          },
+          "message": { "type": "string" }
+        }
       }
     }
   }
