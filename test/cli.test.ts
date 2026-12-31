@@ -1,7 +1,8 @@
 /**
  * The `kaleidl` CLI (kaleidl/kaleidl-ts#109): the subcommands mirroring
  * kaleidl-ruby's `kaleidl` CLI over the vectors — label (json/text/
- * manifest, --catalog, --compiled), verify (a labels map, carried labels
+ * manifest, --catalog, --compiled), label-report (json/text, --catalog,
+ * --compiled), verify (a labels map, carried labels
  * and drift), compile, to-lml, validate, lint (text/json/sarif), init
  * and profile list (the convention and flavor catalogues), version and
  * help — plus the bin entry over stdio.
@@ -25,6 +26,10 @@ const PROFILE_LML = path.join(VECTORS, "profiles", "iso_iec_label_style.lml");
 const GOLDEN_TREE = path.join(VECTORS, "documents", "golden-tree.json");
 const GOLDEN_LABELS = path.join(VECTORS, "expected", "golden-tree-labels.json");
 const GOLDEN_MANIFEST = path.join(VECTORS, "expected", "golden-tree-manifest.json");
+const ANCHORS_PROFILE_LML = path.join(VECTORS, "profiles", "anchors_label_style.lml");
+const ANCHORS_PROFILE_YAML = path.join(VECTORS, "profiles", "anchors_label_style.yaml");
+const LABEL_REPORT_TREE = path.join(VECTORS, "documents", "label-report-tree.json");
+const LABEL_REPORT_EXPECTED = path.join(VECTORS, "expected", "label-report.json");
 
 interface RunResult {
   status: number;
@@ -92,6 +97,10 @@ test("version, help and the usage errors", async () => {
   assert.equal(help.status, 0);
   assert.match(help.out, /^usage: kaleidl <command> \[options\] \[args\]/);
   assert.match(help.out, /lint \[--format text\|json\|sarif\] PROFILE\.\.\./);
+  assert.match(
+    help.out,
+    /label-report \[--catalog FILE\] \[--compiled\] \[--format json\|text\] PROFILE DOCUMENT/,
+  );
   assert.match(help.out, /to-lml PROFILE/);
   assert.match(help.out, /init CONVENTION \[--format lml\|yaml\] \[--out FILE\]/);
   assert.match(help.out, /init --flavor <id> \[--format lml\|yaml\] \[--out FILE\]/);
@@ -166,6 +175,217 @@ test("label resolves a host catalog and reads a compiled profile", async () => {
     const fromCompiled = await run(["label", "--compiled", compiled, GOLDEN_TREE]);
     assert.equal(fromCompiled.status, 0);
     assert.deepEqual(JSON.parse(fromCompiled.out), readJson(GOLDEN_LABELS));
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("label-report prints the error-tolerant report as pretty JSON matching the vector", async () => {
+  const expected = readJson(LABEL_REPORT_EXPECTED) as {
+    labels: Record<string, { assignment: string; reference: string }>;
+    anchors: Record<string, string>;
+    errors: Array<{ element: string | null; code: string; message: string }>;
+  };
+  assert.ok(expected.errors.length > 0, "the vector carries per-element errors");
+
+  const json = await run(["label-report", ANCHORS_PROFILE_LML, LABEL_REPORT_TREE]);
+  assert.equal(json.status, 0, "errors in the report do not change the exit status");
+  assert.equal(json.err, "");
+  assert.deepEqual(JSON.parse(json.out), expected);
+  assert.equal(
+    json.out,
+    `${JSON.stringify(expected, null, 2)}\n`,
+    "pretty JSON with a trailing newline, the exact expected file",
+  );
+  const parsed = JSON.parse(json.out);
+  assert.deepEqual(Object.keys(parsed), ["labels", "anchors", "errors"]);
+  assert.deepEqual(Object.keys(parsed.labels), ["c1", "n1", "r_good", "c2"]);
+  assert.deepEqual(Object.keys(parsed.anchors), ["c1", "n1", "r_good", "c2"]);
+  for (const error of parsed.errors) {
+    assert.deepEqual(Object.keys(error), ["element", "code", "message"]);
+  }
+
+  // The YAML realization gives the same report; --format json is the default.
+  const yaml = await run([
+    "label-report",
+    "--format",
+    "json",
+    ANCHORS_PROFILE_YAML,
+    LABEL_REPORT_TREE,
+  ]);
+  assert.equal(yaml.status, 0);
+  assert.equal(yaml.out, json.out);
+});
+
+test("label-report reads a compiled profile and resolves a host catalog", async () => {
+  const expected = readJson(LABEL_REPORT_EXPECTED);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaleidl-cli-label-report-"));
+  try {
+    const compiled = path.join(dir, "anchors.compiled.json");
+    const compiledRun = await run(["compile", ANCHORS_PROFILE_YAML, compiled]);
+    assert.equal(compiledRun.status, 0);
+    const fromCompiled = await run([
+      "label-report",
+      "--compiled",
+      compiled,
+      LABEL_REPORT_TREE,
+    ]);
+    assert.equal(fromCompiled.status, 0);
+    assert.equal(fromCompiled.err, "");
+    assert.equal(fromCompiled.out, `${JSON.stringify(expected, null, 2)}\n`);
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+
+  const vocabProfile = path.join(VECTORS, "profiles", "vocab-label-style.yaml");
+  const vocabTree = path.join(VECTORS, "documents", "vocab-tree.json");
+  const frenchCatalog = path.join(VECTORS, "documents", "labels-fr.json");
+  const french = await run([
+    "label-report",
+    "--catalog",
+    frenchCatalog,
+    vocabProfile,
+    vocabTree,
+  ]);
+  assert.equal(french.status, 0);
+  assert.equal(french.err, "");
+  assert.deepEqual(JSON.parse(french.out), {
+    labels: readJson(path.join(VECTORS, "expected", "vocab-tree-labels-fr.json")),
+    anchors: {},
+    errors: [],
+  });
+});
+
+test("label-report --format text prints labeled elements then errors", async () => {
+  const expected = readJson(LABEL_REPORT_EXPECTED) as {
+    labels: Record<string, { assignment: string; reference: string }>;
+    anchors: Record<string, string>;
+    errors: Array<{ element: string | null; code: string; message: string }>;
+  };
+  const text = await run([
+    "label-report",
+    "--format",
+    "text",
+    ANCHORS_PROFILE_LML,
+    LABEL_REPORT_TREE,
+  ]);
+  assert.equal(text.status, 0);
+  assert.equal(text.err, "");
+  const labelLines = Object.entries(expected.labels).map(
+    ([id, label]) =>
+      `${id}\t${label.assignment}\t${label.reference}\t${expected.anchors[id] ?? ""}`,
+  );
+  const errorLines = expected.errors.map(
+    (error) => `${error.code}\t${error.element ?? ""}\t${error.message}`,
+  );
+  assert.equal(
+    text.out,
+    [...labelLines, ...errorLines].map((line) => `${line}\n`).join(""),
+    "one labeled element per line (id, assignment, reference, anchor), then one error per line (code, element, message)",
+  );
+
+  // Without errors the labeled element lines are the three columns of
+  // `kaleidl label --format text` plus an empty anchor cell.
+  const golden = await run(["label-report", "--format", "text", PROFILE_YAML, GOLDEN_TREE]);
+  assert.equal(golden.status, 0);
+  assert.equal(golden.err, "");
+  const goldLabels = readJson(GOLDEN_LABELS) as Record<
+    string,
+    { assignment: string; reference: string }
+  >;
+  assert.equal(
+    golden.out,
+    Object.entries(goldLabels)
+      .map(([id, label]) => `${id}\t${label.assignment}\t${label.reference}\t\n`)
+      .join(""),
+  );
+  const strictText = await run(["label", "--format", "text", PROFILE_YAML, GOLDEN_TREE]);
+  assert.equal(strictText.status, 0);
+  assert.deepEqual(
+    golden.out
+      .trimEnd()
+      .split("\n")
+      .map((line) => line.split("\t").slice(0, 3).join("\t")),
+    strictText.out.trimEnd().split("\n"),
+  );
+});
+
+test("label-report exits 0 with errors, 2 on usage errors and 1 on load failures", async () => {
+  const missing = await run(["label-report"]);
+  assert.equal(missing.status, 2);
+  assert.equal(missing.out, "");
+  assert.match(missing.err, /usage: kaleidl label-report/);
+  const oneArg = await run(["label-report", ANCHORS_PROFILE_LML]);
+  assert.equal(oneArg.status, 2);
+  assert.match(oneArg.err, /usage: kaleidl label-report/);
+  const badFormat = await run([
+    "label-report",
+    "--format",
+    "xml",
+    ANCHORS_PROFILE_LML,
+    LABEL_REPORT_TREE,
+  ]);
+  assert.equal(badFormat.status, 2);
+  assert.match(badFormat.err, /invalid value "xml" \(expected json, text\)/);
+
+  // Missing files and unparsable inputs are load failures (exit 1).
+  const missingProfile = await run([
+    "label-report",
+    path.join(VECTORS, "profiles", "no_such_profile.yaml"),
+    LABEL_REPORT_TREE,
+  ]);
+  assert.equal(missingProfile.status, 1);
+  assert.match(missingProfile.err, /^kaleidl: /);
+  const missingDocument = await run([
+    "label-report",
+    ANCHORS_PROFILE_LML,
+    path.join(VECTORS, "documents", "no_such_tree.json"),
+  ]);
+  assert.equal(missingDocument.status, 1);
+  assert.match(missingDocument.err, /^kaleidl: /);
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "kaleidl-cli-label-report-err-"));
+  try {
+    const badDocument = path.join(dir, "bad.json");
+    fs.writeFileSync(badDocument, "{not json");
+    const badDocRun = await run(["label-report", ANCHORS_PROFILE_LML, badDocument]);
+    assert.equal(badDocRun.status, 1);
+    assert.match(badDocRun.err, /^kaleidl: /);
+
+    const badProfile = path.join(dir, "bad.lml");
+    fs.writeFileSync(badProfile, "nonsense {{");
+    const badProfileRun = await run(["label-report", badProfile, LABEL_REPORT_TREE]);
+    assert.equal(badProfileRun.status, 1);
+    assert.match(badProfileRun.err, /^kaleidl: /);
+
+    // A per-element failure is reported in the JSON report with exit 0.
+    const smelly = path.join(dir, "smelly.yaml");
+    fs.writeFileSync(smelly, SMELLY_YAML);
+    const mixed = path.join(dir, "mixed.json");
+    fs.writeFileSync(
+      mixed,
+      JSON.stringify({
+        root: {
+          type: "document",
+          id: "doc",
+          context: "DocContext",
+          children: [
+            { type: "clause", id: "c1" },
+            { type: "figure", id: "f1" },
+          ],
+        },
+      }),
+    );
+    const withErrors = await run(["label-report", smelly, mixed]);
+    assert.equal(withErrors.status, 0);
+    assert.equal(withErrors.err, "");
+    const report = JSON.parse(withErrors.out);
+    assert.deepEqual(Object.keys(report.labels), ["c1"]);
+    assert.deepEqual(report.anchors, {});
+    assert.equal(report.errors.length, 1);
+    assert.equal(report.errors[0].element, "f1");
+    assert.equal(report.errors[0].code, "KALEIDL_RESOLUTION_ERROR");
+    assert.match(report.errors[0].message, /has no label template/);
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

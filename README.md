@@ -149,6 +149,7 @@ mirroring the Ruby gem's CLI:
 
 ```sh
 kaleidl label [--catalog FILE] [--format json|text|manifest] [--compiled] PROFILE DOCUMENT
+kaleidl label-report [--catalog FILE] [--compiled] [--format json|text] PROFILE DOCUMENT
 kaleidl diff [--format text|json] OLD_PROFILE NEW_PROFILE DOCUMENT
 kaleidl verify [--labels FILE] [--catalog FILE] [--format text|json] [--compiled] PROFILE DOCUMENT
 kaleidl compile PROFILE [OUT]
@@ -169,7 +170,20 @@ else as LML (modules resolve relative to the profile file); `--compiled`
 reads the compiled form instead. A document is JSON in the testsuite
 vectors' shape (`{ "root": … }` or the bare element). `label` prints
 the labels keyed by element id (`--format json`), `id<TAB>value<TAB>reference`
-lines (`text`) or the manifest (`manifest`, with `anchor`); `diff`
+lines (`text`) or the manifest (`manifest`, with `anchor`);
+`label-report` labels the document error-tolerantly: a per-element
+rendering failure is recorded in `errors` and that element is omitted
+while the rest are still labeled. `--format json` (default) prints the
+conformance report
+`{ labels: { id: { assignment, reference } }, anchors: { id: anchor },
+errors: [{ element, code, message }] }` as pretty JSON with a trailing
+newline (`labels`/`anchors` in document order, `errors` in document/plan
+order) — the exact shape of the testsuite's `label-report.json`;
+`--format text` prints one labeled element per line
+(`id<TAB>assignment<TAB>reference<TAB>anchor`, anchor empty when none),
+then one error per line (`code<TAB>element<TAB>message`, element empty
+when null). It exits 0 even when `errors` is non-empty; usage errors
+exit 2 and profile/document load failures exit 1 like `label`; `diff`
 labels the document under both profiles and prints every differing
 `assignment`, `reference`, `hierarchical` and `anchor` field per element
 id (`element<TAB>field<TAB>old<TAB>new`, or a `{ "changes": [...] }`

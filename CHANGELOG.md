@@ -2,6 +2,21 @@
 
 ### Added
 
+- CLI `kaleidl label-report` (kaleidl/kaleidl-ts#147,
+  kaleidl/kaleidl-rs#136): error-tolerant labeling from the command line
+  — `kaleidl label-report [--catalog FILE] [--compiled]
+  [--format json|text] PROFILE DOCUMENT`. The default `--format json`
+  prints the conformance report shape `{ labels, anchors, errors }` (the
+  exact shape of `vectors/expected/label-report.json`) as pretty JSON
+  with a trailing newline, labels/anchors in document order and errors
+  in document/plan order; `--format text` prints one labeled element per
+  line (`id<TAB>assignment<TAB>reference<TAB>anchor`, anchor empty when
+  none), then one error per line (`code<TAB>element<TAB>message`,
+  element empty when null). The command exits 0 even when `errors` is
+  non-empty; usage errors exit 2 and profile/document load failures exit
+  1 like `label`. `--compiled` reads a compiled profile and
+  `--catalog FILE` passes the optional host label vocabulary.
+
 - MCP server document lint, label report and catalogue tools
   (kaleidl/kaleidl-ts#145): `kaleidl mcp` advertises twelve read-only
   tools. New: `lint_document` (`{ findings: [{ code, severity, element,
