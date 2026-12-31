@@ -31,7 +31,7 @@ env:
   # label_report_json). Keep equal to release.yml's
   # WASM_CORE_REF; kaleidl-testsuite's tools/check_pins.sh compares both
   # (kaleidl/kaleidl-rs#128).
-  WASM_CORE_REF: "f42a0e8c54a3ae819d3e8d991de54dfafd5cad61"
+  WASM_CORE_REF: "00d4fe66f11e8bca9db5405a38e5bd8c6f339a5c"
 
 jobs:
   test:
