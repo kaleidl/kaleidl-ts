@@ -49,7 +49,8 @@ see [Markdown numbering with remark](#markdown-numbering-with-remark)).
   (`https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`);
   `test/agent-distribution.test.ts` keeps the skill's `metadata.version` and
   the manifest in sync with `package.json` and checks that both ship in the
-  npm tarball.
+  npm tarball. The `publish-mcp` workflow publishes `server.json` to the MCP
+  Registry via GitHub OIDC after the matching npm version is live.
 - **CLI quickstart** — the [Command line](#command-line) reference below.
 
 ## Usage

@@ -131,7 +131,11 @@ Registry schema it declares
 (`https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json`)
 with `ajv-cli@5.0.0` (`ajv-formats@3.0.1` for its `uri` formats); the
 equivalent local check is `mcp-publisher validate server.json`. The manifest is
-published to the MCP Registry only after the matching npm version is live.
+published to the MCP Registry only after the matching npm version is live, by
+the `publish-mcp` workflow (`.github/workflows/publish-mcp.yml`,
+`workflow_dispatch`): GitHub Actions OIDC (`mcp-publisher login github-oidc`,
+the organization-namespace authentication — no PAT), with `mcp-publisher`
+pinned to `MCP_PUBLISHER_VERSION` and Sigstore-verified before it runs.
 
 ## CLI and JSON surfaces
 
