@@ -1,3 +1,29 @@
+## [0.1.36] - 2027-01-02
+
+### Added
+
+- Release tags and GitHub Releases (kaleidl/kaleidl-ts#185): after
+  `npm publish` and the artifact attestations, the `release` workflow
+  creates the annotated tag `v<version>` on the release commit and the
+  GitHub Release whose body is that version's `CHANGELOG.md` section
+  (`scripts/changelog-notes.mjs`), using the job's `GITHUB_TOKEN`
+  (`contents: write`). Events created with `GITHUB_TOKEN` do not
+  chain-trigger other workflows, so `publish-mcp` and `sbom` are
+  dispatched separately once npm is live. A new `release-notes.yml`
+  (`workflow_dispatch`, input `tag`) backfills the GitHub Release for an
+  existing tag from that tag's `CHANGELOG.md` without publishing
+  anything or firing `on: release` workflows; `README.md`, `AGENTS.md`
+  and `CONTRIBUTING.md` document the flow.
+
+### Changed
+
+- The conformance core pin `WASM_CORE_REF` (CI, release and deploy
+  workflows, kept equal) moves to kaleidl-rs `13a0c1d5` (0.1.35), whose
+  YAML loader runs on the safe `yaml_serde` backend; the shipped wasm
+  core is rebuilt from it. `TESTSUITE_REF` moves to kaleidl-testsuite
+  v0.1.17 (the compiled-profile schema; the vendored `vectors/` snapshot
+  is unchanged).
+
 ## [0.1.35] - 2027-01-01
 
 ### Added

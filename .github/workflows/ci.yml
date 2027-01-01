@@ -22,15 +22,15 @@ concurrency:
 
 env:
   # TESTSUITE_REF pins the published snapshot (kaleidl/kaleidl-testsuite
-  # v0.1.16, the SMART Information Model 2.1 crosswalk over the wave-6
-  # vectors).
-  TESTSUITE_REF: "v0.1.16"
+  # v0.1.17, the compiled-profile schema tranche over the unchanged
+  # vector snapshot).
+  TESTSUITE_REF: "v0.1.17"
   # WASM_CORE_REF pins the conformance core the wasm-core job builds the
-  # kaleidl-wasm package from (the wave-10 core, kaleidl-rs 0.1.34, the
-  # release-attestation and dependency-floor refresh). Keep equal to
+  # kaleidl-wasm package from (the wave-11 core, kaleidl-rs 0.1.35, the
+  # yaml_serde backend and release-assets tranche). Keep equal to
   # release.yml's WASM_CORE_REF; kaleidl-testsuite's tools/check_pins.sh
   # compares both (kaleidl/kaleidl-rs#128).
-  WASM_CORE_REF: "b93663f9276337ed9e05f81cb5341c7284f0bd96"
+  WASM_CORE_REF: "13a0c1d5eb70121ddaf3c31117e58758318be6c2"
 
 jobs:
   test:
