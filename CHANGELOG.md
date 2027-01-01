@@ -1,3 +1,31 @@
+## [0.1.35] - 2027-01-01
+
+### Added
+
+- Signed release attestations (kaleidl/kaleidl-ts#182): after
+  `npm publish` the release workflow packs the tarball (`npm pack`),
+  generates a CycloneDX SBOM (`npm sbom --sbom-format=cyclonedx`) and
+  records GitHub artifact attestations for `kaleidl-*.tgz` — SLSA build
+  provenance and the SBOM — with `actions/attest`; `README.md` documents
+  the `gh attestation verify` commands alongside npm provenance.
+
+- MCP icons (kaleidl/kaleidl-ts#182): `server.json` and the SEP-2127
+  Server Card served at `GET /mcp/server-card` now declare
+  `icons: [{ "src": "https://www.kaleidl.org/favicon.svg", "sizes": ["any"], "mimeType": "image/svg+xml" }]`
+  (documented in `worker/openapi.json` and `docs/mcp.md`).
+
+### Changed
+
+- Dependency floors refreshed (kaleidl/kaleidl-ts#182): `js-yaml`
+  `^5.6.2` (was `^5.6.1`), `parsanol` `^1.8.430` (was `^1.8.200`),
+  `rhoella-cldr` `^0.2.57` (was `^0.2.44`). `rhoella` stays `^0.3.61`:
+  rhoella 0.3.78+ prints its loud native-fallback warning to stderr
+  until its platform packages are published on npm, which would break
+  the CLI/MCP clean-stderr contract.
+- The conformance core pin `WASM_CORE_REF` (CI, release and deploy
+  workflows, kept equal) moves to kaleidl-rs `b93663f9` (0.1.34);
+  `TESTSUITE_REF` stays `v0.1.16`.
+
 ## [0.1.34] - 2027-01-01
 
 ### Added

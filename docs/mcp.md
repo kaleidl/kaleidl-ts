@@ -273,7 +273,7 @@ curl -sS https://api.kaleidl.org/mcp/server-card
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
   "name": "io.github.kaleidl/kaleidl",
-  "version": "0.1.34",
+  "version": "0.1.35",
   "title": "Kaleidl",
   "description": "Validate, lint, label and explain MN 112 (LADL) profiles and document trees.",
   "websiteUrl": "https://www.kaleidl.org",
@@ -491,7 +491,7 @@ server accepts or rejects each request independently and answers with
       "content": [{ "type": "text", "text": "{\"valid\":true,\"instances\":5,\"errors\":[]}" }],
       "structuredContent": { "valid": true, "instances": 5, "errors": [] },
       "_meta": {
-        "io.modelcontextprotocol/serverInfo": { "name": "kaleidl", "version": "0.1.34" }
+        "io.modelcontextprotocol/serverInfo": { "name": "kaleidl", "version": "0.1.35" }
       }
     }
   }
@@ -1394,7 +1394,7 @@ mark completion results cacheable:
     "resultType": "complete",
     "completion": { "values": ["iso"], "total": 1, "hasMore": false },
     "_meta": {
-      "io.modelcontextprotocol/serverInfo": { "name": "kaleidl", "version": "0.1.34" }
+      "io.modelcontextprotocol/serverInfo": { "name": "kaleidl", "version": "0.1.35" }
     }
   }
 }
