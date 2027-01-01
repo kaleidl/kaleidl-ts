@@ -28,7 +28,7 @@ env:
   # Keep equal to ci.yml's and release.yml's WASM_CORE_REF: the fleet pin
   # wave moves all three and kaleidl-testsuite's tools/check_pins.sh
   # compares them (kaleidl/kaleidl-rs#128).
-  WASM_CORE_REF: "9ba2802a32880919380605632b077cf537b419df"
+  WASM_CORE_REF: "b93663f9276337ed9e05f81cb5341c7284f0bd96"
   # Pinned Wrangler: fetched by npx at deploy time, not a package
   # dependency.
   WRANGLER_VERSION: "4.177.0"

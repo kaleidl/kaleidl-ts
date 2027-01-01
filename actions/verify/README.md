@@ -61,7 +61,7 @@ jobs:
           lint: "true"
           sarif-file: kaleidl.sarif
           upload-sarif: "true"
-          kaleidl-version: "0.1.34"
+          kaleidl-version: "0.1.35"
           args: "--format json"
 ```
 
@@ -86,6 +86,6 @@ released version so CI is reproducible.
 The same checks run from the CLI directly:
 
 ```sh
-npx --yes kaleidl@0.1.34 verify --labels labels.json iso_iec_label_style.lml document.json
-npx --yes kaleidl@0.1.34 lint --format sarif iso_iec_label_style.lml > kaleidl.sarif
+npx --yes kaleidl@0.1.35 verify --labels labels.json iso_iec_label_style.lml document.json
+npx --yes kaleidl@0.1.35 lint --format sarif iso_iec_label_style.lml > kaleidl.sarif
 ```

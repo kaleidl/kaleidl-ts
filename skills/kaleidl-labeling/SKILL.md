@@ -3,7 +3,7 @@ name: kaleidl-labeling
 description: Computes document labels, cross-reference strings, anchors and explainable label manifests from MN 112 (LADL) profiles, and validates, lints and explains profiles and document trees. Use when a task involves numbering or labeling clauses, annexes, figures, tables, notes, lists or equations; producing cross-reference strings; validating or linting an MN 112 (LADL) profile or a document tree; explaining why an element has a label; choosing a convention or Metanorma flavor profile; or generating a label manifest or anchors.
 metadata:
   author: Ribose Inc.
-  version: "0.1.34"
+  version: "0.1.35"
 ---
 
 # Kaleidl labeling (MN 112 / LADL)
