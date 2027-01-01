@@ -1,3 +1,41 @@
+## [0.1.34] - 2027-01-01
+
+### Added
+
+- MCP Apps extension negotiation (kaleidl/kaleidl-ts#177): the server
+  capabilities of both `initialize` and `server/discover` now advertise
+  the MCP Apps extension as `extensions: { "io.modelcontextprotocol/ui": {} }`
+  (the 2026-07-28 extensions framework, SEP-1724), matching the
+  `_meta.ui.resourceUri` metadata the four labeling tools already carry
+  and the `ui://kaleidl/label-manifest.html` resource.
+
+- MCP Server Card (kaleidl/kaleidl-ts#177): the hosted Worker serves
+  the SEP-2127 Server Card at `GET /mcp/server-card` with media type
+  `application/mcp-server-card+json`, the SEP-2127 CORS headers
+  (`Access-Control-Expose-Headers: ETag`), `Cache-Control: public, max-age=3600`,
+  a strong ETag and `If-None-Match` → `304 Not Modified`. The card names
+  `io.github.kaleidl/kaleidl`, reports the package version, title,
+  description, website, repository and the `streamable-http` remote at
+  `https://api.kaleidl.org/mcp` with the server's supported protocol
+  versions (kept consistent with `/health` and `server/discover`).
+
+- Hosted remote in the registry manifest (kaleidl/kaleidl-ts#177):
+  `server.json` gains `remotes: [{ "type": "streamable-http", "url": "https://api.kaleidl.org/mcp" }]`
+  alongside the npm stdio package.
+
+### Changed
+
+- The Worker's OpenAPI description moves to **OpenAPI 3.2.1** and
+  documents the `/mcp/server-card` route with its Server Card schema
+  (kaleidl/kaleidl-ts#177).
+- Supply-chain hardening (kaleidl/kaleidl-ts#178): a CodeQL workflow
+  analyzes `javascript-typescript` on pushes, pull requests and weekly;
+  every GitHub Action reference in the workflows and the composite
+  `actions/verify` action is pinned to its commit SHA (the tag/branch
+  ref is kept as a comment, updated by Dependabot).
+- The conformance core pin `WASM_CORE_REF` (kaleidl-rs `9ba2802a`,
+  0.1.33) and `TESTSUITE_REF` (v0.1.16) are unchanged.
+
 ## [0.1.33] - 2027-01-01
 
 ### Added
