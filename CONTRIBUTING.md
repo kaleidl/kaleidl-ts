@@ -38,9 +38,18 @@ entry and `server.json` (the MCP Registry manifest: its top-level
 `version` and the npm package entry's `version`, kept equal to
 `package.json` and checked by `test/agents.test.ts`). Publishing goes
 through the `release` workflow (`workflow_dispatch`), which publishes the
-manifest version to npm via Trusted Publishing; the matching `server.json`
-is published to the MCP Registry only after that npm version is live.
-Never publish by hand and never pick a version number unasked.
+manifest version to npm via Trusted Publishing, attests the tarball and
+SBOM, then creates the annotated tag `v<version>` on the release commit
+and the GitHub Release carrying that version's `CHANGELOG.md` section.
+The tag and release are made with the workflow's `GITHUB_TOKEN`, whose
+events do not chain-trigger other workflows: the matching `server.json`
+is published to the MCP Registry by dispatching `publish-mcp` separately
+only after that npm version is live (and `sbom` likewise, if wanted).
+For a tag that exists without a release, dispatch `release-notes`
+(`workflow_dispatch`, input `tag`) to create its GitHub Release from the
+tag's `CHANGELOG.md` section — it publishes nothing and does not fire the
+`on: release` workflows. Never publish by hand and never pick a version
+number unasked.
 
 ## Shared examples
 

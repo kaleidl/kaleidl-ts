@@ -1,0 +1,68 @@
+name: release-notes
+
+# Creates the GitHub Release for an already-tagged version from that
+# tag's CHANGELOG.md section (kaleidl/kaleidl-ts#185). The release
+# workflow creates the tag and release for every new publish; this
+# backfill workflow is dispatched by hand when a tag exists without a
+# release (e.g. v0.1.35) and never publishes anything.
+#
+# The release is created with the workflow's GITHUB_TOKEN: GitHub does
+# not create workflow runs for events it creates (except
+# workflow_dispatch / repository_dispatch), so the `on: release`
+# workflows (publish-mcp.yml, sbom.yml) do not fire accidentally —
+# dispatch those separately only when their output is wanted.
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing version tag to release (e.g. v0.1.35)"
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-notes-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # create the GitHub Release for the existing tag
+    steps:
+      # The workflow's own ref supplies the extraction script (an older
+      # tag, e.g. v0.1.35, predates it); the tag is checked out beside it
+      # so the notes come from the tag's CHANGELOG.md. Checkout fails if
+      # the tag does not exist.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+          path: tag
+      - name: Validate the tag
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error title=Invalid tag::Expected a v<semver> tag, got '$TAG'."
+            exit 1
+          fi
+          version="${TAG#v}"
+          pkg=$(node -p "require('./tag/package.json').version")
+          if [ "$pkg" != "$version" ]; then
+            echo "::error title=Version mismatch::package.json at the tag is $pkg, but the tag is $TAG."
+            exit 1
+          fi
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          node scripts/changelog-notes.mjs "$version" tag/CHANGELOG.md > "$RUNNER_TEMP/release-notes.md"
+          gh release create "$TAG" --verify-tag --title "$TAG" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"
