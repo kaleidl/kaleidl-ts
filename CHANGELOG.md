@@ -1,3 +1,37 @@
+## [0.1.33] - 2027-01-01
+
+### Added
+
+- MCP Apps label view (kaleidl/kaleidl-ts#170): `label_document`,
+  `explain_label`, `lint_document` and `label_report` now carry
+  `_meta.ui.resourceUri: "ui://kaleidl/label-manifest.html"`, and the
+  server lists and serves that resource with mimeType
+  `text/html;profile=mcp-app` (a self-contained view built on
+  `@modelcontextprotocol/ext-apps`, inlined at build time by
+  `scripts/build-mcp-app.mjs` and checked by `npm run build`). Both the
+  stdio server and the hosted Worker serve it in both protocol eras;
+  hosts without MCP Apps support keep the existing text and
+  `structuredContent` results.
+
+- MCP completions (kaleidl/kaleidl-ts#171): the server advertises the
+  `completions` capability and answers `completion/complete` for the
+  `kaleidl://conventions/{id}` and `kaleidl://flavors/{id}` resource
+  templates and for the prompt arguments of the built-in prompts,
+  prefix-filtered and case-insensitive.
+
+- One-click Worker deploy workflow (kaleidl/kaleidl-ts#172):
+  `.github/workflows/deploy-worker.yml` builds the wasm core at
+  `WASM_CORE_REF`, runs the Worker test suite, deploys with `wrangler`,
+  and verifies the live API with `worker/verify-live.sh`.
+
+### Changed
+
+- The conformance core pin `WASM_CORE_REF` (CI and release workflows, kept
+  equal) moves to kaleidl-rs `9ba2802a` (0.1.33); `TESTSUITE_REF` moves to
+  kaleidl-testsuite v0.1.16 (the SMART Information Model 2.1 crosswalk).
+- `docs/mcp.md`, `docs/agents.md`, `README.md` and `worker/README.md`
+  document the MCP Apps view, completions and the deploy workflow.
+
 ## [0.1.32] - 2027-01-01
 
 ### Added

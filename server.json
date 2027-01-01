@@ -9,13 +9,13 @@
     "source": "github",
     "id": "1474170620"
   },
-  "version": "0.1.32",
+  "version": "0.1.33",
   "packages": [
     {
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "kaleidl",
-      "version": "0.1.32",
+      "version": "0.1.33",
       "runtimeHint": "npx",
       "runtimeArguments": [
         {

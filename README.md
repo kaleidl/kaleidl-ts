@@ -459,7 +459,7 @@ uploads the log with `github/codeql-action/upload-sarif@v4`:
     labels: labels.json
     lint: "true"
     upload-sarif: "true"
-    kaleidl-version: "0.1.32"
+    kaleidl-version: "0.1.33"
 ```
 
 See [actions/verify/README.md](actions/verify/README.md) for the inputs,
@@ -474,7 +474,7 @@ the example workflow and the permissions SARIF upload needs.
 ```yaml
 repos:
   - repo: https://github.com/kaleidl/kaleidl-ts
-    rev: v0.1.32  # pin a released tag or a commit SHA
+    rev: v0.1.33  # pin a released tag or a commit SHA
     hooks:
       - id: kaleidl-verify
         args: ["iso_iec_label_style.lml", "document.json"]
