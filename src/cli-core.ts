@@ -146,8 +146,9 @@ commands:
       format_lml, list_sequences, explain_label, lint_document,
       label_report, list_conventions, get_convention, list_flavors and
       get_flavor — plus the catalogue resources (kaleidl://sequences,
-      kaleidl://conventions, kaleidl://flavors and their {id} templates)
-      and three worked prompts (see docs/mcp.md)
+      kaleidl://conventions, kaleidl://flavors and their {id} templates),
+      three worked prompts and completion/complete suggestions for the
+      resource-template ids and prompt arguments (see docs/mcp.md)
   lsp [--stdio]
       the LML language server over stdin/stdout (Content-Length framed
       JSON-RPC): diagnostics, completion, hover, document symbols,

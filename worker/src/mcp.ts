@@ -35,9 +35,14 @@
  *   both in the text content item and as `structuredContent` (matching
  *   the tool's `outputSchema`); the static catalogues are served as
  *   resources and three worked prompts are served through `prompts/get`.
+ *   `completion/complete` serves prefix-filtered suggestions for the
+ *   resource templates' `{id}` variables and the `choose-profile`
+ *   prompt's `use_case` argument (no caching hints — the spec does not
+ *   mark completion results cacheable); it requires no `Mcp-Name`
+ *   header.
  * - An unknown resource (including an unknown profile id), an unknown
- *   prompt and a missing or unknown prompt argument answer `400` with
- *   JSON-RPC `-32602`.
+ *   prompt, an unknown completion reference or argument and a missing or
+ *   unknown prompt argument answer `400` with JSON-RPC `-32602`.
  * - `Mcp-Session-Id` and `Last-Event-ID` are ignored; no session is
  *   minted and no SSE stream is opened; `GET`/`DELETE` stay `405`.
  *
@@ -140,6 +145,7 @@ export function mcpServerOptions(options: McpEndpointOptions): McpServerOptions 
       tools: { listChanged: false },
       resources: { listChanged: false },
       prompts: { listChanged: false },
+      completions: {},
     },
   };
 }

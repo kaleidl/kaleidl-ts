@@ -7,8 +7,8 @@ error-tolerant label report, and browse the built-in convention and
 Metanorma flavor profile catalogues. It ships in the `kaleidl` package
 itself — no SDK, no extra dependencies, no network: everything runs
 locally over the same engine and loaders as the CLI. The Cloudflare
-Worker in `worker/` serves the same twelve tools, resources and prompts
-over MCP Streamable HTTP at `POST /mcp`
+Worker in `worker/` serves the same twelve tools, resources, prompts and
+completions over MCP Streamable HTTP at `POST /mcp`
 ([Hosted MCP endpoint](#hosted-mcp-endpoint)).
 
 Every tool declares a `title` and a JSON Schema 2020-12 `outputSchema`;
@@ -19,7 +19,10 @@ exposed as MCP **resources** (`kaleidl://sequences`,
 `kaleidl://conventions`, `kaleidl://flavors` and the per-id templates
 under `kaleidl://conventions/{id}` and `kaleidl://flavors/{id}`) and
 three worked **prompts** (`label-document`, `validate-profile`,
-`choose-profile`) are available.
+`choose-profile`) are available. The server declares the
+`completions` capability and answers `completion/complete` with
+prefix-filtered ids for the resource templates and prompt arguments
+([Completion](#completion)).
 
 ## Running
 
@@ -35,7 +38,7 @@ messages only; a client may write logs and errors to stderr.
 ## Hosted MCP endpoint
 
 The Cloudflare Worker in `worker/` (the hosted API) also serves the same
-twelve tools, resources and prompts over MCP Streamable HTTP at
+twelve tools, resources, prompts and completions over MCP Streamable HTTP at
 `POST /mcp`.
 
 > **Availability:** `https://api.kaleidl.org/mcp` is available **when
@@ -77,14 +80,15 @@ initialize-based Streamable HTTP revisions.
 - **No sessions, no server-initiated stream**: no `Mcp-Session-Id` is
   minted (a client-sent one, and `Last-Event-ID`, are ignored), and
   `GET /mcp` and `DELETE /mcp` answer `405` with `Allow: POST`.
-- **Same tools, resources and prompts, same semantics as stdio**:
-  `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list`,
-  `resources/read`, `resources/templates/list`, `prompts/list` and
-  `prompts/get` (the legacy era) and `server/discover`, `ping`,
-  `tools/list`, `tools/call`, `resources/list`, `resources/read`,
-  `resources/templates/list`, `prompts/list` and `prompts/get` (the
-  modern era) handle the exact twelve tools, resources and prompts of
-  `kaleidl mcp` (`src/mcp-tools.ts` is shared by both servers). LML
+- **Same tools, resources, prompts and completions, same semantics as
+  stdio**: `initialize`, `ping`, `tools/list`, `tools/call`,
+  `resources/list`, `resources/read`, `resources/templates/list`,
+  `prompts/list`, `prompts/get` and `completion/complete` (the legacy
+  era) and `server/discover`, `ping`, `tools/list`, `tools/call`,
+  `resources/list`, `resources/read`, `resources/templates/list`,
+  `prompts/list`, `prompts/get` and `completion/complete` (the modern
+  era) handle the exact twelve tools, resources, prompts and completions
+  of `kaleidl mcp` (`src/mcp-tools.ts` is shared by both servers). LML
   profiles are loaded in the Worker's wasm core (the same
   `compile_profile` parse behind `POST /label`); the shared handlers
   label the tree with the package's pure engine. Legacy: JSON-RPC parse
@@ -97,7 +101,8 @@ initialize-based Streamable HTTP revisions.
   headers answer `400` with `-32020`; an unsupported version answers
   `400` with `-32022`; a request missing a required `_meta` field
   answers `400` with `-32602`; invalid params — including an unknown
-  resource or prompt — answer `400` with `-32602`.
+  resource, prompt or completion reference or argument — answer `400`
+  with `-32602`.
 - **Same body cap and CORS as the REST routes**: 1 MiB request bodies
   (`413` `KALEIDL_PAYLOAD_TOO_LARGE`), permissive CORS headers on every
   response (`Access-Control-Allow-Headers: content-type,
@@ -117,7 +122,8 @@ claude mcp add --transport http kaleidl http://localhost:8787/mcp
 
 `initialize` answers the negotiated revision, the capabilities
 (`{ tools: { listChanged: false }, resources: { listChanged: false },
-prompts: { listChanged: false } }`) and the server info:
+prompts: { listChanged: false }, completions: {} }`) and the server
+info:
 
 ```sh
 curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
@@ -125,7 +131,7 @@ curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
   -H 'accept: application/json, text/event-stream' \
   -H 'MCP-Protocol-Version: 2025-06-18' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
-# {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false},"resources":{"listChanged":false},"prompts":{"listChanged":false}},"serverInfo":{"name":"kaleidl","version":"..."},"instructions":"..."}}
+# {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false},"resources":{"listChanged":false},"prompts":{"listChanged":false},"completions":{}},"serverInfo":{"name":"kaleidl","version":"..."},"instructions":"..."}}
 ```
 
 `notifications/initialized` is a notification — `202 Accepted` with no
@@ -157,7 +163,7 @@ jq -n --rawfile profile vectors/profiles/iso_iec_label_style.lml \
 # {"jsonrpc":"2.0","id":3,"result":{"content":[{"type":"text","text":"{\"scope\":{\"assignment\":\"1\",\"reference\":\"Clause 1\"},...}"}],"structuredContent":{"scope":{"assignment":"1","reference":"Clause 1"},...}}}
 ```
 
-The catalogue resources and prompts are JSON-RPC methods too:
+The catalogue resources, prompts and completions are JSON-RPC methods too:
 
 ```sh
 # list resources, read one, list the per-id templates
@@ -177,6 +183,11 @@ curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
 curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
   -H 'content-type: application/json' \
   -d '{"jsonrpc":"2.0","id":8,"method":"prompts/get","params":{"name":"choose-profile","arguments":{"use_case":"IETF RFC numbering"}}}'
+# complete a resource-template id and a prompt argument
+curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -d '{"jsonrpc":"2.0","id":9,"method":"completion/complete","params":{"ref":{"type":"ref/resource","uri":"kaleidl://conventions/{id}"},"argument":{"name":"id","value":"i"}}}'
+# {"jsonrpc":"2.0","id":9,"result":{"completion":{"values":["ietf-rfc","ieee-sa"],"total":2,"hasMore":false}}}
 ```
 
 ### curl: 2026-07-28 over Streamable HTTP
@@ -192,7 +203,7 @@ curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
   -H 'MCP-Protocol-Version: 2026-07-28' \
   -H 'Mcp-Method: server/discover' \
   -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"curl","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
-# {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25","2025-06-18","2025-03-26"],"capabilities":{"tools":{"listChanged":false},"resources":{"listChanged":false},"prompts":{"listChanged":false}},"instructions":"...","ttlMs":3600000,"cacheScope":"public","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
+# {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25","2025-06-18","2025-03-26"],"capabilities":{"tools":{"listChanged":false},"resources":{"listChanged":false},"prompts":{"listChanged":false},"completions":{}},"instructions":"...","ttlMs":3600000,"cacheScope":"public","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
 ```
 
 `tools/call` also carries `Mcp-Name` (the tool name):
@@ -208,7 +219,9 @@ curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
 ```
 
 `resources/read` and `prompts/get` carry `Mcp-Name` too (the `uri` and
-the prompt `name`), and the list/read results are cacheable:
+the prompt `name`), and the list/read results are cacheable.
+`completion/complete` needs only `Mcp-Method` (no `Mcp-Name`) and its
+result carries no caching hints:
 
 ```sh
 curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
@@ -218,6 +231,13 @@ curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
   -H 'Mcp-Name: kaleidl://conventions/ietf-rfc' \
   -d '{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":"kaleidl://conventions/ietf-rfc","_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 # {"jsonrpc":"2.0","id":3,"result":{"resultType":"complete","contents":[{"uri":"kaleidl://conventions/ietf-rfc","mimeType":"application/json","text":"{\"id\":\"ietf-rfc\",...}"}],"ttlMs":300000,"cacheScope":"public","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
+
+curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
+  -H 'content-type: application/json' \
+  -H 'MCP-Protocol-Version: 2026-07-28' \
+  -H 'Mcp-Method: completion/complete' \
+  -d '{"jsonrpc":"2.0","id":4,"method":"completion/complete","params":{"ref":{"type":"ref/prompt","name":"choose-profile"},"argument":{"name":"use_case","value":"iso"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+# {"jsonrpc":"2.0","id":4,"result":{"resultType":"complete","completion":{"values":["iso"],"total":1,"hasMore":false},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
 ```
 
 ## Client configuration
@@ -299,8 +319,9 @@ The legacy shapes below are unchanged for existing clients.
   the server speaks — `2025-11-25`, `2025-06-18`, `2025-03-26` or
   `2024-11-05` — and answers `2025-06-18` otherwise. The result carries
   `capabilities: { tools: {}, resources: { listChanged: false },
-  prompts: { listChanged: false } }`, `serverInfo: { name: "kaleidl",
-  version }` (the package version) and a short `instructions` string.
+  prompts: { listChanged: false }, completions: {} }`, `serverInfo: {
+  name: "kaleidl", version }` (the package version) and a short
+  `instructions` string.
 - **`ping`** answers `{}`.
 - **`tools/list`** returns the twelve tools below. Every tool declares
   a `title`, a JSON Schema `inputSchema` (`additionalProperties: false`),
@@ -320,6 +341,10 @@ The legacy shapes below are unchanged for existing clients.
 - **`prompts/list`** returns the three worked prompts and
   **`prompts/get`** takes `{ "name": string, "arguments"?: object }`
   ([Prompts](#prompts)).
+- **`completion/complete`** takes `{ "ref": object, "argument": { "name":
+  string, "value": string }, "context"?: object }` and answers
+  `{ "completion": { "values": [...], "total": n, "hasMore": bool } }`
+  ([Completion](#completion)).
 
 ### MCP 2026-07-28 (dual era)
 
@@ -403,23 +428,27 @@ server accepts or rejects each request independently and answers with
   `resources/read` returns `{ contents }` with `ttlMs` and `cacheScope`;
   `prompts/list` returns `{ prompts }` with `ttlMs` and `cacheScope`, and
   `prompts/get` returns `{ description, messages }` without caching hints.
+  `completion/complete` returns `{ completion }` without caching hints
+  either: the `2026-07-28` completion spec does not mark completion
+  results cacheable.
 
 - **Modern methods**: `server/discover`, `ping`, `tools/list`,
   `tools/call`, `resources/list`, `resources/read`,
-  `resources/templates/list`, `prompts/list` and `prompts/get`. `ping`
-  answers `{ "resultType": "complete", "_meta": { … } }`. Any other
-  method — including `initialize` — is unknown (`-32601`); over Streamable
-  HTTP that is HTTP `404`.
+  `resources/templates/list`, `prompts/list`, `prompts/get` and
+  `completion/complete`. `ping` answers `{ "resultType": "complete",
+  "_meta": { … } }`. Any other method — including `initialize` — is
+  unknown (`-32601`); over Streamable HTTP that is HTTP `404`.
 - **Streamable HTTP headers** (hosted endpoint): a modern `POST /mcp`
   must carry `MCP-Protocol-Version` (matching `_meta`),
   `Mcp-Method` (matching the body `method`) and, for `tools/call`,
   `resources/read` and `prompts/get`, `Mcp-Name` (matching
   `params.name`, or `params.uri` for `resources/read`; a non-header-safe
   value is sent in the `=?base64?…?=` sentinel form and decoded before
-  comparing). A missing, malformed or mismatched header is HTTP `400`
-  with JSON-RPC `HeaderMismatch` (`-32020`). An unsupported version is
-  HTTP `400` with `-32022`; a missing required `_meta` field is HTTP
-  `400` with `-32602`; an unknown method is HTTP `404` with `-32601`.
+  comparing). `completion/complete` needs no `Mcp-Name` header. A
+  missing, malformed or mismatched header is HTTP `400` with JSON-RPC
+  `HeaderMismatch` (`-32020`). An unsupported version is HTTP `400`
+  with `-32022`; a missing required `_meta` field is HTTP `400` with
+  `-32602`; an unknown method is HTTP `404` with `-32601`.
 
 ### Errors
 
@@ -430,7 +459,7 @@ Protocol failures are JSON-RPC error responses:
 | `-32700` | Parse error — the line is not JSON (response `id` is `null`); HTTP `400` |
 | `-32600` | Invalid request — not a single JSON-RPC 2.0 request object; HTTP `400` |
 | `-32601` | Method not found — an unknown method; HTTP `200` on legacy revisions, `404` on `2026-07-28` |
-| `-32602` | Invalid params — an unknown tool, an undeclared argument, a missing required argument or a wrong argument type; an unknown resource or prompt, an unknown prompt argument or a missing required prompt argument; also a 2026-era request missing a required `_meta` field; HTTP `200` on legacy revisions, `400` on `2026-07-28` |
+| `-32602` | Invalid params — an unknown tool, an undeclared argument, a missing required argument or a wrong argument type; an unknown resource or prompt, an unknown prompt argument or a missing required prompt argument; an unknown completion reference (prompt name, resource template or ref type), an unknown completion argument or a malformed `completion/complete` request; also a 2026-era request missing a required `_meta` field; HTTP `200` on legacy revisions, `400` on `2026-07-28` |
 | `-32020` | `HeaderMismatch` (`2026-07-28` over Streamable HTTP) — `MCP-Protocol-Version`, `Mcp-Method` or `Mcp-Name` missing, malformed or not matching the request body; HTTP `400` |
 | `-32022` | `UnsupportedProtocolVersion` (`2026-07-28`) — the requested protocol version is not one the server speaks; `data.supported` lists the supported versions; HTTP `400` on `POST /mcp` |
 
@@ -471,7 +500,9 @@ id) is a JSON-RPC invalid params error `-32602` with message
 2026-07-28 revision changed resource-not-found from `-32002` to
 `-32602`). An unknown prompt, an undeclared prompt argument, a
 non-string argument or a missing required prompt argument is `-32602`
-as well.
+as well. A `completion/complete` with an unknown prompt name, an
+unknown resource template, an unknown argument name, an unknown ref
+type or a malformed request is `-32602` too.
 
 ### Results
 
@@ -1060,6 +1091,93 @@ undeclared argument, a non-string argument or a missing required
 argument is a JSON-RPC invalid params error `-32602`. Prompts never
 execute tools: they return the user message naming the task and the
 tools to call.
+
+## Completion
+
+The server advertises `capabilities.completions: {}` (both eras) and
+answers `completion/complete` with autocompletion suggestions for prompt
+arguments and resource-template variables (MCP 2026-07-28, Server
+Utilities — Completion). The request is:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 13,
+  "method": "completion/complete",
+  "params": {
+    "ref": { "type": "ref/resource", "uri": "kaleidl://conventions/{id}" },
+    "argument": { "name": "id", "value": "i" }
+  }
+}
+```
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 13,
+  "result": {
+    "completion": {
+      "values": ["ietf-rfc", "ieee-sa"],
+      "total": 2,
+      "hasMore": false
+    }
+  }
+}
+```
+
+`ref` is either a `ref/resource` `{ "type": "ref/resource", "uri":
+<resource template> }` or a `ref/prompt` `{ "type": "ref/prompt",
+"name": <prompt> }`; `argument` is `{ "name": string, "value": string }`,
+the argument being completed and the prefix typed so far (an empty
+string lists every suggestion). The optional `context` `{ "arguments"?:
+{ <name>: string } }` carries already-resolved arguments; Kaleidl's
+suggestion sets do not depend on it, so it is accepted and validated
+(string values) without changing the result.
+
+| Reference | Argument | Suggested values |
+| --- | --- | --- |
+| `ref/resource` `kaleidl://conventions/{id}` | `id` | The seven convention ids in catalogue order: `ietf-rfc`, `ieee-sa`, `legal`, `patents`, `academic`, `book`, `markdown-docs` |
+| `ref/resource` `kaleidl://flavors/{id}` | `id` | The 36 Metanorma flavor ids in catalogue order: `bipm`, `bsh`, … `wmo` |
+| `ref/prompt` `choose-profile` | `use_case` | The 43 built-in profile ids — the seven convention ids then the 36 flavor ids, in catalogue order |
+| `ref/prompt` `label-document` | `profile`, `document` | None: free text (`values: []`) |
+| `ref/prompt` `validate-profile` | `profile` | None: free text (`values: []`) |
+
+Matching is a **case-insensitive prefix** match in candidate order
+(`"IEEE"` suggests `ieee-sa`; `"wf"` matches no flavor id). `values`
+carries at most 100 suggestions (MCP's completion response cap; the
+current suggestion sets hold at most 43), `total` is the number of
+matching values before the cap and `hasMore` is true when the cap cut
+matches off. A free-text argument answers `{ "values": [],
+"total": 0, "hasMore": false }`.
+
+In the legacy era the result is exactly `{ "completion": { "values",
+"total", "hasMore" } }`. In the 2026-07-28 era it carries
+`resultType: "complete"` and `_meta["io.modelcontextprotocol/serverInfo"]`
+and **no** caching hints — the `2026-07-28` completion spec does not
+mark completion results cacheable:
+
+```json
+{
+  "jsonrpc": "2.0",
+  "id": 13,
+  "result": {
+    "resultType": "complete",
+    "completion": { "values": ["iso"], "total": 1, "hasMore": false },
+    "_meta": {
+      "io.modelcontextprotocol/serverInfo": { "name": "kaleidl", "version": "0.1.32" }
+    }
+  }
+}
+```
+
+An unknown prompt name, an unknown resource template (including a
+static resource URI such as `kaleidl://conventions`), an unknown
+argument name (a resource template's only variable is `id`), an
+unknown `ref.type`, a missing or non-string `ref`/`argument` field or a
+malformed request is a JSON-RPC invalid params error `-32602` (HTTP
+`200` on legacy revisions, `400` on `2026-07-28`).
+`completion/complete` needs the `Mcp-Method` header over Streamable
+HTTP, no `Mcp-Name` header, and never runs a tool or reads a profile.
 
 ## Notes
 
