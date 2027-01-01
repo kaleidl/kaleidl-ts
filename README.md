@@ -687,6 +687,21 @@ profiles:
   [`editors/tree-sitter-lml/README.md`](editors/tree-sitter-lml/README.md)
   for Neovim, Helix, Zed and VS Code setup.
 
+## Verifying releases
+
+Every release is published through Trusted Publishing and is attested:
+
+- **npm provenance**: the published package carries npm's registry provenance
+  statement (`npm view kaleidl@<version> dist.attestations`).
+- **GitHub artifact attestations**: the packed tarball and a CycloneDX SBOM
+  carry build-provenance and SBOM attestations signed by GitHub Actions:
+
+  ```sh
+  gh attestation verify kaleidl-<version>.tgz --repo kaleidl/kaleidl-ts
+  gh attestation verify kaleidl-<version>.tgz --repo kaleidl/kaleidl-ts \
+    --predicate-type https://cyclonedx.org/bom
+  ```
+
 ## Links
 
 - [Playground](https://www.kaleidl.org/playground) — try a profile in the browser

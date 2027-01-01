@@ -87,6 +87,15 @@ test("server.json agrees with package.json", () => {
   assert.deepEqual(server.remotes, [
     { type: "streamable-http", url: "https://api.kaleidl.org/mcp" },
   ]);
+
+  // The server icon (the same value the Server Card and the site declare).
+  assert.deepEqual(server.icons, [
+    {
+      src: "https://www.kaleidl.org/favicon.svg",
+      sizes: ["any"],
+      mimeType: "image/svg+xml",
+    },
+  ]);
 });
 
 test("SKILL.md frontmatter is conformant and version-synced", () => {

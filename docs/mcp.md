@@ -277,6 +277,13 @@ curl -sS https://api.kaleidl.org/mcp/server-card
   "title": "Kaleidl",
   "description": "Validate, lint, label and explain MN 112 (LADL) profiles and document trees.",
   "websiteUrl": "https://www.kaleidl.org",
+  "icons": [
+    {
+      "src": "https://www.kaleidl.org/favicon.svg",
+      "sizes": ["any"],
+      "mimeType": "image/svg+xml"
+    }
+  ],
   "repository": {
     "url": "https://github.com/kaleidl/kaleidl-ts",
     "source": "github",
@@ -297,8 +304,8 @@ curl -sS https://api.kaleidl.org/mcp/server-card
 }
 ```
 
-- The card describes only identity, transport and protocol versions. It does not enumerate tools, resources or prompts — those stay with `tools/list`, `resources/list` and `prompts/list`.
-- Every field with a runtime equivalent agrees with the running server: `name` is the MCP Registry name (`package.json`'s `mcpName`, `server.json`'s `name`; its server-name segment is `serverInfo.name`, `kaleidl`), `version` is the package version (`/health`, `serverInfo.version`), `title` / `description` / `websiteUrl` / `repository` are `server.json`'s, and the remote's `supportedProtocolVersions` is the exact `supportedVersions` list `server/discover` returns (modern `2026-07-28` first, then the legacy Streamable HTTP revisions).
+- The card describes only identity, transport, protocol versions and icons. It does not enumerate tools, resources or prompts — those stay with `tools/list`, `resources/list` and `prompts/list`.
+- Every field with a runtime equivalent agrees with the running server: `name` is the MCP Registry name (`package.json`'s `mcpName`, `server.json`'s `name`; its server-name segment is `serverInfo.name`, `kaleidl`), `version` is the package version (`/health`, `serverInfo.version`), `title` / `description` / `websiteUrl` / `icons` / `repository` are `server.json`'s, and the remote's `supportedProtocolVersions` is the exact `supportedVersions` list `server/discover` returns (modern `2026-07-28` first, then the legacy Streamable HTTP revisions).
 - Response headers: the SEP-2127 CORS block (`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET`, `Access-Control-Allow-Headers: Content-Type, If-None-Match`, `Access-Control-Expose-Headers: ETag`), `Cache-Control: public, max-age=3600`, and a strong `ETag` (the SHA-256 of the exact body).
 - Conditional requests: send the `ETag` back in `If-None-Match`; a match (including the weak `W/` form, an entity-tag list, or `*`) answers `304 Not Modified` with no body (still the CORS, cache and ETag headers). `POST`, `DELETE` and other methods on `/mcp/server-card` answer `405` with `Allow: GET`.
 

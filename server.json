@@ -4,6 +4,13 @@
   "title": "Kaleidl",
   "description": "Validate, lint, label and explain MN 112 (LADL) profiles and document trees.",
   "websiteUrl": "https://www.kaleidl.org",
+  "icons": [
+    {
+      "src": "https://www.kaleidl.org/favicon.svg",
+      "sizes": ["any"],
+      "mimeType": "image/svg+xml"
+    }
+  ],
   "repository": {
     "url": "https://github.com/kaleidl/kaleidl-ts",
     "source": "github",

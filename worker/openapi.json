@@ -1038,7 +1038,7 @@
       },
       "ServerCard": {
         "type": "object",
-        "description": "An MCP Server Card (SEP-2127): the static, pre-connection discovery document served at `GET /mcp/server-card`, conforming to `https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json`. It describes only identity, transport and protocol versions — never tools, resources or prompts.",
+        "description": "An MCP Server Card (SEP-2127): the static, pre-connection discovery document served at `GET /mcp/server-card`, conforming to `https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json`. It describes only identity, transport, protocol versions and icons — never tools, resources or prompts.",
         "properties": {
           "$schema": {
             "type": "string",
@@ -1062,6 +1062,20 @@
             "description": "A short human-readable explanation of the server."
           },
           "websiteUrl": { "type": "string", "format": "uri" },
+          "icons": {
+            "type": "array",
+            "description": "Optional icons for the server (the same list `server.json` declares).",
+            "items": {
+              "type": "object",
+              "properties": {
+                "src": { "type": "string", "format": "uri" },
+                "sizes": { "type": "array", "items": { "type": "string" } },
+                "mimeType": { "type": "string" },
+                "theme": { "type": "string", "enum": ["light", "dark"] }
+              },
+              "required": ["src"]
+            }
+          },
           "repository": {
             "type": "object",
             "properties": {
