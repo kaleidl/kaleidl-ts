@@ -8,9 +8,10 @@ plain-JavaScript modules (`src/lint.ts`, `src/sarif.ts`). It also serves
 the hosted MCP endpoint at `POST /mcp` (MCP Streamable HTTP, stateless
 JSON-RPC 2.0, sharing the twelve-tool registry, resource catalogue and
 worked prompts of `kaleidl mcp`; kaleidl/kaleidl-ts#154, #162). Deployment to
-`api.kaleidl.org` is a separate DNS/wrangler step (see [Deploy](#deploy)) —
-`api.kaleidl.org` is owner-gated on DNS and not live until that step.
-No secrets are needed.
+`api.kaleidl.org` is the owner-gated step in [Deploy](#deploy) (the
+`deploy-worker.yml` Actions workflow or a local `npx wrangler deploy`) —
+`api.kaleidl.org` is not live until that step. The Worker itself needs no
+secrets or bindings.
 
 ## Routes
 
@@ -202,6 +203,7 @@ worker/
   src/precono.ts      Edge entry for the Precono SDK (keeps its embedded schema)
   test/api.test.ts    Route, envelope, OpenAPI and bundled-entry tests (plain Node)
   test.sh             `bash worker/test.sh` from the repo root
+  verify-live.sh      Post-deploy live checks (`sh worker/verify-live.sh [--base URL]`)
 ```
 
 ## Local development
@@ -238,24 +240,76 @@ Worker receives a `WebAssembly.Module` and never fetches a URL.
 
 ## Deploy
 
-```sh
-cd worker
-npx wrangler deploy       # after the wasm/ build above
-```
+Deployment to `api.kaleidl.org` is owner-gated (kaleidl/kaleidl-ts#164):
+the workflow below never creates DNS records or secrets.
 
-`wrangler.toml` declares `api.kaleidl.org` as a **custom domain**
-(`routes = [{ pattern = "api.kaleidl.org", custom_domain = true }]`):
+### GitHub Actions (one-click)
+
+`.github/workflows/deploy-worker.yml` (`workflow_dispatch`, permissions
+`contents: read`; kaleidl/kaleidl-ts#172) deploys the Worker from
+GitHub Actions:
+
+1. fails fast with a clear error when the repository secrets
+   `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are missing;
+2. checks out kaleidl-rs at the pinned `WASM_CORE_REF` (the same pin,
+   build profile, lock-derived `wasm-bindgen-cli`, pinned binaryen
+   `version_134.a` checksum and `wasm-opt -Oz` step as `ci.yml` and
+   `release.yml`) and generates the wasm package into `wasm/`;
+3. runs `npm ci` and `bash worker/test.sh` against that wasm core;
+4. deploys `worker/` with Wrangler (`npx wrangler deploy` from `worker/`,
+   pinned `WRANGLER_VERSION`);
+5. verifies the live deployment with `sh worker/verify-live.sh`.
+
+The repository secrets (owner adds them under Settings → Secrets and
+variables → Actions):
+
+| Secret | Value |
+| --- | --- |
+| `CLOUDFLARE_API_TOKEN` | a Cloudflare API token with the *Workers Scripts: Edit* permission on the account |
+| `CLOUDFLARE_ACCOUNT_ID` | the Cloudflare account id that holds the `kaleidl.org` zone |
+
+DNS prerequisite: `wrangler.toml` declares `api.kaleidl.org` as a **custom
+domain** (`routes = [{ pattern = "api.kaleidl.org", custom_domain = true }]`):
 Wrangler creates the DNS record and certificate, so the `kaleidl.org`
 zone must be in the Cloudflare account. The alternative, when the DNS
-record is managed separately, is a proxied `api.kaleidl.org` record plus
-a zone route:
+record is managed separately (a proxied `api.kaleidl.org` record plus a
+zone route):
 
 ```toml
 routes = [{ pattern = "api.kaleidl.org/*", zone_name = "kaleidl.org" }]
 ```
 
+### Local deploy
+
+```sh
+cd worker
+npx wrangler deploy       # after the wasm/ build above
+```
+
+### Verify a deployment
+
+`worker/verify-live.sh` (POSIX shell, `curl` + `node` for JSON) checks a
+deployed Worker end to end:
+
+```sh
+sh worker/verify-live.sh                                # https://api.kaleidl.org
+sh worker/verify-live.sh --base http://localhost:8787   # local `npx wrangler dev`
+```
+
+It verifies `GET /health` (`status: ok`, version = `package.json`),
+`GET /openapi.json` (OpenAPI 3.1 with the Worker routes), `GET
+/conventions` (7) and `GET /flavors` (36), a `POST /label` round-trip
+under a small ISO-style clause profile, `POST /lint-document` (the
+dangling target is reported), `POST /label-report`, and `POST /mcp`
+(`server/discover` in the `2026-07-28` era, then `tools/call
+label_document`). Every check prints `ok` or `FAIL` with a one-line
+reason; the script exits non-zero with the failure report when any check
+fails, and aborts after `/health` when the base URL is unreachable.
+`test/agent-distribution.test.ts` pins the workflow and runs the script
+against a local stub of the API.
+
 `[observability] enabled = true` turns on Workers Logs/traces. No
-secrets or bindings are configured.
+secrets or bindings are configured on the Worker.
 
 ## Tests
 
@@ -288,6 +342,14 @@ both eras, `resources/list`, `resources/templates/list`,
 label_document` over the wasm core, `isError: true` tool errors, the `-32700`/`-32600`/`-32601`/
 `-32602` protocol errors, `MCP-Protocol-Version` validation, `GET`/
 `DELETE` `405` and CORS), and a bundled-Worker `POST /mcp` call.
+
+`test/agent-distribution.test.ts` (part of `npm test`) checks the deploy
+workflow `.github/workflows/deploy-worker.yml` (its `WASM_CORE_REF`
+equals `ci.yml`'s and `release.yml`'s, both Cloudflare secrets are
+referenced, `worker/verify-live.sh` runs) and runs
+`worker/verify-live.sh` against a local stub of the API — a healthy run
+passes every check and a wrong `/health` version or an unreachable base
+exits non-zero with the failure report.
 
 ## curl examples
 
