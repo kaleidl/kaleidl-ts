@@ -9,7 +9,9 @@
 # https://api.kaleidl.org) and checks the API contract end to end:
 #
 #   GET  /health          status ok, version = package.json's version
-#   GET  /openapi.json    the OpenAPI 3.1 description with the Worker routes
+#   GET  /openapi.json    the OpenAPI 3.2 description with the Worker routes
+#   GET  /mcp/server-card the MCP Server Card (SEP-2127): media type, name,
+#                         version, CORS, cache and ETag headers
 #   GET  /conventions     the 7 built-in conventions
 #   GET  /flavors         the 36 built-in flavors
 #   POST /label           clause labels under a small ISO-style profile
@@ -112,10 +114,12 @@ WORK=$(mktemp -d "${TMPDIR:-/tmp}/kaleidl-verify-live.XXXXXX")
 trap 'rm -rf "$WORK"' EXIT HUP INT TERM
 
 BODY="$WORK/body"
+HEADERS="$WORK/headers"
 CURL_ERR="$WORK/curl.err"
 JSON_ERR="$WORK/json.err"
 HTTP_STATUS="000"
 JSON_VALUE=""
+HEADER_VALUE=""
 
 # The small ISO-style profile and document the POST checks label: clauses
 # number %n and reference as "Clause %n" (the ISO first-level reference
@@ -226,10 +230,11 @@ node -e '
 ' "$WORK"
 
 # request METHOD PATH DATA_FILE [CURL_ARGS...]
-# Sends a request to $BASE: the response body lands in $BODY, the status
-# in $HTTP_STATUS, curl's stderr in $CURL_ERR. DATA_FILE "" sends no body;
-# any remaining arguments are passed to curl (e.g. extra -H headers).
-# Returns 1 when curl itself fails (DNS, connection, timeout).
+# Sends a request to $BASE: the response body lands in $BODY, the response
+# headers in $HEADERS, the status in $HTTP_STATUS, curl's stderr in
+# $CURL_ERR. DATA_FILE "" sends no body; any remaining arguments are passed
+# to curl (e.g. extra -H headers). Returns 1 when curl itself fails (DNS,
+# connection, timeout).
 request() {
   _method=$1
   _path=$2
@@ -237,9 +242,10 @@ request() {
   shift 3
   : > "$CURL_ERR"
   : > "$JSON_ERR"
+  : > "$HEADERS"
   if [ -n "$_data" ]; then
     HTTP_STATUS=$(curl -sS --connect-timeout 10 --max-time 30 \
-      -o "$BODY" -w '%{http_code}' -X "$_method" \
+      -D "$HEADERS" -o "$BODY" -w '%{http_code}' -X "$_method" \
       -H 'content-type: application/json' \
       "$@" --data-binary "@$_data" "$BASE$_path" 2>"$CURL_ERR") || {
       HTTP_STATUS="000"
@@ -247,12 +253,24 @@ request() {
     }
   else
     HTTP_STATUS=$(curl -sS --connect-timeout 10 --max-time 30 \
-      -o "$BODY" -w '%{http_code}' -X "$_method" \
+      -D "$HEADERS" -o "$BODY" -w '%{http_code}' -X "$_method" \
       "$@" "$BASE$_path" 2>"$CURL_ERR") || {
       HTTP_STATUS="000"
       return 1
     }
   fi
+  return 0
+}
+
+# header_value NAME — prints the value of response header NAME from the
+# last response's $HEADERS (case-insensitive, trailing CR stripped); ""
+# when the header is absent.
+header_value() {
+  HEADER_VALUE=""
+  if [ ! -s "$HEADERS" ]; then
+    return 0
+  fi
+  HEADER_VALUE=$(tr -d '\r' < "$HEADERS" | grep -i "^$1:" | tail -n 1 | sed 's/^[^:]*:[[:space:]]*//' || true)
   return 0
 }
 
@@ -351,14 +369,61 @@ elif [ "$HTTP_STATUS" != "200" ]; then
   fail "GET /openapi.json" "$(response_detail)"
 elif ! json_get 'd !== null && typeof d === "object" && typeof d.openapi === "string" ? d.openapi : ""'; then
   fail "GET /openapi.json" "not a JSON OpenAPI description: $(response_detail)"
-elif [ "${JSON_VALUE#3.1.}" = "$JSON_VALUE" ]; then
-  fail "GET /openapi.json" "expected an OpenAPI 3.1 document, got openapi \"$JSON_VALUE\""
-elif ! json_get 'd !== null && typeof d === "object" && d.paths && typeof d.paths === "object" && d.paths["/label"] && d.paths["/mcp"] ? "routes" : "missing /label or /mcp"'; then
+elif [ "${JSON_VALUE#3.2.}" = "$JSON_VALUE" ]; then
+  fail "GET /openapi.json" "expected an OpenAPI 3.2 document, got openapi \"$JSON_VALUE\""
+elif ! json_get 'd !== null && typeof d === "object" && d.paths && typeof d.paths === "object" && d.paths["/label"] && d.paths["/mcp"] && d.paths["/mcp/server-card"] ? "routes" : "missing /label, /mcp or /mcp/server-card"'; then
   fail "GET /openapi.json" "$(response_detail)"
 elif [ "$JSON_VALUE" != "routes" ]; then
   fail "GET /openapi.json" "the description is $JSON_VALUE"
 else
-  pass "GET /openapi.json — OpenAPI 3.1 description with the Worker routes"
+  pass "GET /openapi.json — OpenAPI 3.2 description with the Worker routes"
+fi
+
+# --- GET /mcp/server-card --------------------------------------------------
+if ! request GET /mcp/server-card ""; then
+  fail "GET /mcp/server-card" "$(response_detail)"
+elif [ "$HTTP_STATUS" != "200" ]; then
+  fail "GET /mcp/server-card" "$(response_detail)"
+elif ! json_get '(() => {
+  if (!d || typeof d !== "object") return "not a JSON object";
+  const remotes = Array.isArray(d.remotes) ? d.remotes : [];
+  const first = remotes[0] || {};
+  return [
+    d.$schema,
+    d.name,
+    d.version,
+    remotes.length,
+    first.type,
+    first.url,
+  ].join("|");
+})()'; then
+  fail "GET /mcp/server-card" "not JSON: $(response_detail)"
+elif [ "$JSON_VALUE" != "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json|io.github.kaleidl/kaleidl|$EXPECTED_VERSION|1|streamable-http|https://api.kaleidl.org/mcp" ]; then
+  fail "GET /mcp/server-card" "expected the SEP-2127 card (schema, name io.github.kaleidl/kaleidl, version $EXPECTED_VERSION, one streamable-http remote at https://api.kaleidl.org/mcp), got $JSON_VALUE: $(response_detail)"
+else
+  header_value content-type
+  _ct=$HEADER_VALUE
+  header_value etag
+  _etag=$HEADER_VALUE
+  header_value access-control-allow-origin
+  _acao=$HEADER_VALUE
+  header_value access-control-expose-headers
+  _expose=$HEADER_VALUE
+  header_value cache-control
+  _cache=$HEADER_VALUE
+  if [ "$_ct" != "application/mcp-server-card+json" ]; then
+    fail "GET /mcp/server-card" "expected Content-Type application/mcp-server-card+json, got \"$_ct\""
+  elif [ -z "$_etag" ]; then
+    fail "GET /mcp/server-card" "missing ETag header"
+  elif [ "$_acao" != "*" ]; then
+    fail "GET /mcp/server-card" "expected Access-Control-Allow-Origin *, got \"$_acao\""
+  elif [ "$(printf '%s' "$_expose" | tr 'A-Z' 'a-z')" != "etag" ]; then
+    fail "GET /mcp/server-card" "expected Access-Control-Expose-Headers ETag, got \"$_expose\""
+  elif [ "$_cache" != "public, max-age=3600" ]; then
+    fail "GET /mcp/server-card" "expected Cache-Control public, max-age=3600, got \"$_cache\""
+  else
+    pass "GET /mcp/server-card — SEP-2127 card, version $EXPECTED_VERSION, CORS/ETag headers"
+  fi
 fi
 
 # --- GET /conventions ------------------------------------------------------

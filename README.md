@@ -38,11 +38,17 @@ see [Markdown numbering with remark](#markdown-numbering-with-remark)).
   commands, and conventions for coding agents working on this repository.
 - **MCP server** — `kaleidl mcp` serves twelve read-only tools, the
   catalogue resources, an MCP Apps label view
-  (`ui://kaleidl/label-manifest.html`) and three worked prompts over
-  stdio ([docs/mcp.md](docs/mcp.md)); register it with
-  `claude mcp add kaleidl -- npx -y kaleidl mcp`. The MCP Registry manifest is
-  [`server.json`](server.json); [docs/agents.md](docs/agents.md) maps all the
-  agent surfaces.
+  (`ui://kaleidl/label-manifest.html`, advertised in
+  `capabilities.extensions["io.modelcontextprotocol/ui"]`) and three worked
+  prompts over stdio ([docs/mcp.md](docs/mcp.md)); register it with
+  `claude mcp add kaleidl -- npx -y kaleidl mcp`. The hosted Streamable
+  HTTP endpoint (`https://api.kaleidl.org/mcp`) serves the same surface and
+  an [MCP Server Card](https://modelcontextprotocol.io/seps/2127-mcp-server-cards)
+  at `GET /mcp/server-card`. The MCP Registry manifest is
+  [`server.json`](server.json) (the npm stdio package plus the hosted
+  `remotes` entry); [docs/agents.md](docs/agents.md) maps all the agent
+  surfaces and the discovery paths (`/mcp/server-card`,
+  `/.well-known/api-catalog`, `/.well-known/ai-catalog.json`).
 - **Agent distribution validation** — CI runs the Agent Skills reference
   validator
   (`npx -y skills-ref@0.1.5 validate skills/kaleidl-labeling`) and validates
@@ -319,6 +325,13 @@ three worked prompts (`label-document`,
 `validate-profile`, `choose-profile`) are available, and the
 `completions` capability makes `completion/complete` suggest
 prefix-filtered ids for the resource templates and prompt arguments.
+Both protocol eras advertise the MCP Apps extension in
+`capabilities.extensions` (`{ "io.modelcontextprotocol/ui": {} }`, the
+2026-07-28 extensions framework); the `_meta.ui` tool metadata is static
+and never gated on the client's capabilities. The hosted Streamable HTTP
+endpoint (`POST /mcp` on the Worker) serves the same server and an
+[SEP-2127 MCP Server Card](https://modelcontextprotocol.io/seps/2127-mcp-server-cards)
+at `GET /mcp/server-card` ([docs/mcp.md](docs/mcp.md#server-card)).
 The tools:
 
 - `validate_profile` — load a profile from its source text and report
@@ -598,7 +611,8 @@ serving `https://api.kaleidl.org` (kaleidl/kaleidl-ts#127):
 | `POST /sarif` | `{ "profile", "format"?, "files"? }` → SARIF 2.1.0 (`application/sarif+json`) |
 | `GET /conventions`, `GET /conventions/<id>` | the built-in convention profile catalogue (summaries, or one full record) |
 | `GET /flavors`, `GET /flavors/<id>` | the built-in Metanorma flavor profile catalogue (summaries, or one full record) |
-| `GET /openapi.json` | the OpenAPI 3.1 description (`worker/openapi.json`) |
+| `POST /mcp`, `GET /mcp/server-card` | the MCP Streamable HTTP endpoint and its SEP-2127 Server Card (`application/mcp-server-card+json`) |
+| `GET /openapi.json` | the OpenAPI 3.2 description (`worker/openapi.json`) |
 
 `files` is an optional map of relative LML module paths to source text on
 every profile-bearing route (the profile is then an LML entry source

@@ -82,6 +82,7 @@ import {
   MODERN_PROTOCOL_VERSIONS,
   PARSE_ERROR,
   UNSUPPORTED_PROTOCOL_VERSION,
+  defaultCapabilities,
   handleMessage,
   hasModernMetadata,
   jsonRpcErrorResponse,
@@ -146,10 +147,8 @@ export function mcpServerOptions(options: McpEndpointOptions): McpServerOptions 
     modernProtocolVersions: MCP_HTTP_MODERN_PROTOCOL_VERSIONS,
     defaultProtocolVersion: MCP_HTTP_DEFAULT_PROTOCOL_VERSION,
     capabilities: {
+      ...defaultCapabilities(),
       tools: { listChanged: false },
-      resources: { listChanged: false },
-      prompts: { listChanged: false },
-      completions: {},
     },
   };
 }

@@ -22,10 +22,13 @@ three worked **prompts** (`label-document`, `validate-profile`,
 `choose-profile`) are available. The four labeling tools also declare an
 **MCP Apps** view (`ui://kaleidl/label-manifest.html`) that hosts
 supporting the extension render the tool result in
-([MCP Apps](#mcp-apps)). The server declares the
-`completions` capability and answers `completion/complete` with
-prefix-filtered ids for the resource templates and prompt arguments
-([Completion](#completion)).
+([MCP Apps](#mcp-apps)); the capabilities advertise the extension
+(`capabilities.extensions["io.modelcontextprotocol/ui"] = {}`) in both
+eras ([Extension negotiation](#extension-negotiation)). The server
+declares the `completions` capability and answers `completion/complete`
+with prefix-filtered ids for the resource templates and prompt arguments
+([Completion](#completion)). The hosted endpoint also serves an
+[SEP-2127 Server Card](#server-card) at `GET /mcp/server-card`.
 
 ## Running
 
@@ -83,6 +86,20 @@ initialize-based Streamable HTTP revisions.
 - **No sessions, no server-initiated stream**: no `Mcp-Session-Id` is
   minted (a client-sent one, and `Last-Event-ID`, are ignored), and
   `GET /mcp` and `DELETE /mcp` answer `405` with `Allow: POST`.
+- **MCP Apps extension negotiation**: both eras advertise the MCP Apps
+  extension in `capabilities.extensions`:
+  `"extensions": { "io.modelcontextprotocol/ui": {} }` (the 2026-07-28
+  extensions framework, SEP-1724 /
+  `basic/versioning#extension-negotiation`; see
+  [Extension negotiation](#extension-negotiation)). A client
+  advertises its side in its own capabilities
+  (`io.modelcontextprotocol/ui: { mimeTypes: ["text/html;profile=mcp-app"] }`);
+  the tool `_meta.ui.resourceUri` metadata is static and never gated on
+  the client's capabilities.
+- **MCP Server Card**: `GET /mcp/server-card` serves the SEP-2127
+  Server Card (`application/mcp-server-card+json`) — the static
+  pre-connection discovery document for `https://api.kaleidl.org/mcp`
+  ([Server Card](#server-card)).
 - **Same tools, resources, prompts and completions, same semantics as
   stdio**: `initialize`, `ping`, `tools/list`, `tools/call`,
   `resources/list`, `resources/read`, `resources/templates/list`,
@@ -125,7 +142,8 @@ claude mcp add --transport http kaleidl http://localhost:8787/mcp
 
 `initialize` answers the negotiated revision, the capabilities
 (`{ tools: { listChanged: false }, resources: { listChanged: false },
-prompts: { listChanged: false }, completions: {} }`) and the server
+prompts: { listChanged: false }, completions: {},
+extensions: { "io.modelcontextprotocol/ui": {} } }`) and the server
 info:
 
 ```sh
@@ -134,7 +152,7 @@ curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
   -H 'accept: application/json, text/event-stream' \
   -H 'MCP-Protocol-Version: 2025-06-18' \
   -d '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"curl","version":"1"}}}'
-# {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false},"resources":{"listChanged":false},"prompts":{"listChanged":false},"completions":{}},"serverInfo":{"name":"kaleidl","version":"..."},"instructions":"..."}}
+# {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{"listChanged":false},"resources":{"listChanged":false},"prompts":{"listChanged":false},"completions":{},"extensions":{"io.modelcontextprotocol/ui":{}}},"serverInfo":{"name":"kaleidl","version":"..."},"instructions":"..."}}
 ```
 
 `notifications/initialized` is a notification — `202 Accepted` with no
@@ -206,7 +224,7 @@ curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
   -H 'MCP-Protocol-Version: 2026-07-28' \
   -H 'Mcp-Method: server/discover' \
   -d '{"jsonrpc":"2.0","id":1,"method":"server/discover","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"curl","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}}}'
-# {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25","2025-06-18","2025-03-26"],"capabilities":{"tools":{"listChanged":false},"resources":{"listChanged":false},"prompts":{"listChanged":false},"completions":{}},"instructions":"...","ttlMs":3600000,"cacheScope":"public","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
+# {"jsonrpc":"2.0","id":1,"result":{"resultType":"complete","supportedVersions":["2026-07-28","2025-11-25","2025-06-18","2025-03-26"],"capabilities":{"tools":{"listChanged":false},"resources":{"listChanged":false},"prompts":{"listChanged":false},"completions":{},"extensions":{"io.modelcontextprotocol/ui":{}}},"instructions":"...","ttlMs":3600000,"cacheScope":"public","_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
 ```
 
 `tools/call` also carries `Mcp-Name` (the tool name):
@@ -242,6 +260,47 @@ curl -sS -X POST "${KALEIDL_MCP_URL:-https://api.kaleidl.org/mcp}" \
   -d '{"jsonrpc":"2.0","id":4,"method":"completion/complete","params":{"ref":{"type":"ref/prompt","name":"choose-profile"},"argument":{"name":"use_case","value":"iso"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 # {"jsonrpc":"2.0","id":4,"result":{"resultType":"complete","completion":{"values":["iso"],"total":1,"hasMore":false},"_meta":{"io.modelcontextprotocol/serverInfo":{"name":"kaleidl","version":"..."}}}}
 ```
+
+### Server Card
+
+The hosted endpoint serves an **MCP Server Card** ([SEP-2127](https://modelcontextprotocol.io/seps/2127-mcp-server-cards), Extensions Track) at `GET /mcp/server-card` — the reserved `<streamable-http-url>/server-card` location for `https://api.kaleidl.org/mcp`. It is a static, pre-connection discovery document (`Content-Type: application/mcp-server-card+json`) conforming to `https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json`.
+
+```sh
+curl -sS https://api.kaleidl.org/mcp/server-card
+```
+
+```json
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+  "name": "io.github.kaleidl/kaleidl",
+  "version": "0.1.33",
+  "title": "Kaleidl",
+  "description": "Validate, lint, label and explain MN 112 (LADL) profiles and document trees.",
+  "websiteUrl": "https://www.kaleidl.org",
+  "repository": {
+    "url": "https://github.com/kaleidl/kaleidl-ts",
+    "source": "github",
+    "id": "1474170620"
+  },
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.kaleidl.org/mcp",
+      "supportedProtocolVersions": [
+        "2026-07-28",
+        "2025-11-25",
+        "2025-06-18",
+        "2025-03-26"
+      ]
+    }
+  ]
+}
+```
+
+- The card describes only identity, transport and protocol versions. It does not enumerate tools, resources or prompts — those stay with `tools/list`, `resources/list` and `prompts/list`.
+- Every field with a runtime equivalent agrees with the running server: `name` is the MCP Registry name (`package.json`'s `mcpName`, `server.json`'s `name`; its server-name segment is `serverInfo.name`, `kaleidl`), `version` is the package version (`/health`, `serverInfo.version`), `title` / `description` / `websiteUrl` / `repository` are `server.json`'s, and the remote's `supportedProtocolVersions` is the exact `supportedVersions` list `server/discover` returns (modern `2026-07-28` first, then the legacy Streamable HTTP revisions).
+- Response headers: the SEP-2127 CORS block (`Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET`, `Access-Control-Allow-Headers: Content-Type, If-None-Match`, `Access-Control-Expose-Headers: ETag`), `Cache-Control: public, max-age=3600`, and a strong `ETag` (the SHA-256 of the exact body).
+- Conditional requests: send the `ETag` back in `If-None-Match`; a match (including the weak `W/` form, an entity-tag list, or `*`) answers `304 Not Modified` with no body (still the CORS, cache and ETag headers). `POST`, `DELETE` and other methods on `/mcp/server-card` answer `405` with `Allow: GET`.
 
 ## Client configuration
 
@@ -322,7 +381,8 @@ The legacy shapes below are unchanged for existing clients.
   the server speaks — `2025-11-25`, `2025-06-18`, `2025-03-26` or
   `2024-11-05` — and answers `2025-06-18` otherwise. The result carries
   `capabilities: { tools: {}, resources: { listChanged: false },
-  prompts: { listChanged: false }, completions: {} }`, `serverInfo: {
+  prompts: { listChanged: false }, completions: {},
+  extensions: { "io.modelcontextprotocol/ui": {} } }`, `serverInfo: {
   name: "kaleidl", version }` (the package version) and a short
   `instructions` string.
 - **`ping`** answers `{}`.
@@ -1066,6 +1126,35 @@ in a sandboxed iframe, and pushes the tool result into the view over the
 App postMessage protocol. Hosts that do not support MCP Apps ignore
 `_meta.ui` and show the standard text and `structuredContent` result —
 nothing changes for them.
+
+### Extension negotiation
+
+The server advertises the extension in its `capabilities.extensions`
+map — the MCP 2026-07-28 extensions framework (SEP-1724,
+`basic/versioning#extension-negotiation`):
+
+```json
+{
+  "capabilities": {
+    "tools": {},
+    "resources": { "listChanged": false },
+    "prompts": { "listChanged": false },
+    "completions": {},
+    "extensions": { "io.modelcontextprotocol/ui": {} }
+  }
+}
+```
+
+The same `extensions` entry is present in both eras: the legacy
+`initialize` result (with `tools: { listChanged: false }` over the hosted
+endpoint) and the 2026-07-28 `server/discover` result. The client
+advertises its side in its own capabilities
+(`io.modelcontextprotocol/ui: { mimeTypes: ["text/html;profile=mcp-app"] }`);
+the server's `tools/list` is static and cacheable, so the `_meta.ui`
+declarations are never gated on what the client advertises — a host
+without MCP Apps ignores `_meta.ui`. Over the hosted endpoint a client
+that does not advertise the extension gets the identical tool list,
+resources and results.
 
 ### Tool declaration
 

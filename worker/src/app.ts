@@ -18,7 +18,9 @@
  *   GET  /flavors/{id} → { id, title, description, lml, yaml }
  *   POST /mcp          → MCP Streamable HTTP: stateless JSON-RPC 2.0 over the
  *                        shared 12-tool registry (worker/src/mcp.ts, #154)
- *   GET  /openapi.json → the OpenAPI 3.1 description (worker/openapi.json)
+ *   GET  /mcp/server-card → the MCP Server Card (SEP-2127,
+ *                        application/mcp-server-card+json; worker/src/server-card.ts)
+ *   GET  /openapi.json → the OpenAPI 3.2 description (worker/openapi.json)
  *
  * Every profile-bearing route takes an optional `files` map (relative LML
  * module path → source text): the profile is then an LML entry source
@@ -43,6 +45,7 @@ import {
   textResponse,
 } from "./http.js";
 import { handleMcpPost } from "./mcp.js";
+import { handleServerCard } from "./server-card.js";
 import type { ProfileFormat, WorkerRuntime } from "./runtime.js";
 
 export { CORS_HEADERS, MAX_BODY_BYTES } from "./http.js";
@@ -64,6 +67,7 @@ export const ROUTES: Record<string, readonly string[]> = {
   "/flavors": ["GET"],
   "/flavors/{id}": ["GET"],
   "/mcp": ["POST"],
+  "/mcp/server-card": ["GET"],
   "/openapi.json": ["GET"],
 };
 
@@ -71,9 +75,9 @@ export interface AppOptions {
   /** The runtime, initialized on first use (so `/health` and
    * `/openapi.json` stay available even if wasm loading fails). */
   runtime: () => Promise<WorkerRuntime> | WorkerRuntime;
-  /** The package version reported by `/health`. */
+  /** The package version reported by `/health` and the Server Card. */
   version: string;
-  /** The OpenAPI 3.1 document served at `/openapi.json`. */
+  /** The OpenAPI 3.2 document served at `/openapi.json`. */
   openapi: Record<string, unknown>;
 }
 
@@ -238,6 +242,8 @@ async function handle(request: Request, options: AppOptions): Promise<Response> 
       return jsonResponse(options.openapi);
     case "/mcp":
       return handleMcpPost(request, { version: options.version, runtime: options.runtime });
+    case "/mcp/server-card":
+      return handleServerCard(request, options.version);
     case "/conventions":
       return jsonResponse({ conventions: conventions().map(catalogueSummary) });
     case "/conventions/{id}": {

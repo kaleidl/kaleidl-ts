@@ -7,7 +7,9 @@ core, built to `wasm/`); lint, validation and SARIF run in kaleidl's
 plain-JavaScript modules (`src/lint.ts`, `src/sarif.ts`). It also serves
 the hosted MCP endpoint at `POST /mcp` (MCP Streamable HTTP, stateless
 JSON-RPC 2.0, sharing the twelve-tool registry, resource catalogue and
-worked prompts of `kaleidl mcp`; kaleidl/kaleidl-ts#154, #162). Deployment to
+worked prompts of `kaleidl mcp`; kaleidl/kaleidl-ts#154, #162) and its
+SEP-2127 MCP Server Card at `GET /mcp/server-card`
+(kaleidl/kaleidl-ts#177). Deployment to
 `api.kaleidl.org` is the owner-gated step in [Deploy](#deploy) (the
 `deploy-worker.yml` Actions workflow or a local `npx wrangler deploy`) —
 `api.kaleidl.org` is not live until that step. The Worker itself needs no
@@ -30,7 +32,8 @@ secrets or bindings.
 | `GET /flavors` | — | `{ "flavors": [ { "id", "title", "description" } ] }` |
 | `GET /flavors/<id>` | — | `{ "id", "title", "description", "lml", "yaml" }` (404 `KALEIDL_NOT_FOUND` for an unknown id) |
 | `POST /mcp` | a JSON-RPC 2.0 request or notification (MCP Streamable HTTP) | a JSON-RPC 2.0 response (`application/json`), or `202` with no body for a notification |
-| `GET /openapi.json` | — | the OpenAPI 3.1 description (`worker/openapi.json`) |
+| `GET /mcp/server-card` | — (optional `If-None-Match`) | the SEP-2127 MCP Server Card, `application/mcp-server-card+json` (or `304` with no body when `If-None-Match` matches the `ETag`) |
+| `GET /openapi.json` | — | the OpenAPI 3.2 description (`worker/openapi.json`) |
 
 - `profile` is the profile source: its LML or YAML realization, or a
   `kaleidl-profile-compiled/1` compiled profile envelope. `format`
@@ -85,7 +88,8 @@ their arguments.
   `resources/templates/list`, `prompts/list`, `prompts/get`) —
   `initialize` negotiates a protocol revision and returns
   `protocolVersion`, `capabilities: { tools: { listChanged: false },
-  resources: { listChanged: false }, prompts: { listChanged: false } }`,
+  resources: { listChanged: false }, prompts: { listChanged: false },
+  completions: {}, extensions: { "io.modelcontextprotocol/ui": {} } }`,
   `serverInfo: { name: "kaleidl", version }` and `instructions`; `ping`
   answers `{}`; `tools/list` returns the twelve `MCP_TOOLS` definitions
   (each with `title`, `inputSchema`, a JSON Schema 2020-12
@@ -136,11 +140,50 @@ their arguments.
 - **Methods**: `GET /mcp` and `DELETE /mcp` answer `405` with
   `Allow: POST` (no server-initiated stream, no protocol-level session);
   `OPTIONS` answers the CORS preflight with `204`.
+- **MCP Apps extension**: both eras advertise the extension in
+  `capabilities.extensions`: `{ "io.modelcontextprotocol/ui": {} }`
+  (2026-07-28 extensions framework). The tool `_meta.ui.resourceUri`
+  metadata is static and never gated on the client's capabilities.
 - **Execution**: LML profiles are loaded in the wasm core
   (`WorkerRuntime#profile` — `compile_profile` + `loadProfileCompiled`,
   the same parse `POST /label` runs); the shared tool handlers run over
   the hydrated profile. Request bodies are capped at 1 MiB like every
   other route.
+
+### Server Card (`GET /mcp/server-card`)
+
+The MCP Server Card (SEP-2127, Extensions Track) lives at the reserved
+`<streamable-http-url>/server-card` location for
+`https://api.kaleidl.org/mcp` (kaleidl/kaleidl-ts#177):
+
+- **Response**: `Content-Type: application/mcp-server-card+json`, the
+  card conforming to
+  `https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json`:
+  `$schema`, `name` (`io.github.kaleidl/kaleidl`, the MCP Registry
+  name), `version` (`options.version`, the package version), `title`,
+  `description`, `websiteUrl`, `repository` (`{ url, source: "github",
+  id }`) and one `remotes` entry —
+  `{ "type": "streamable-http", "url": "https://api.kaleidl.org/mcp",
+  "supportedProtocolVersions": ["2026-07-28", "2025-11-25",
+  "2025-06-18", "2025-03-26"] }`. The card never enumerates tools,
+  resources or prompts.
+- **Consistency**: `version` is the `/health` and `serverInfo.version`
+  value, `title` / `description` / `websiteUrl` / `repository` are
+  `server.json`'s, and the remote's `supportedProtocolVersions` is the
+  exact `server/discover` `supportedVersions` list (modern first, then
+  the legacy Streamable HTTP revisions).
+- **Headers**: the SEP-2127 CORS block (`Access-Control-Allow-Origin:
+  *`, `Access-Control-Allow-Methods: GET`, `Access-Control-Allow-Headers:
+  Content-Type, If-None-Match`, `Access-Control-Expose-Headers: ETag`),
+  `Cache-Control: public, max-age=3600`, and a strong `ETag` (the quoted
+  lowercase hex SHA-256 of the exact body bytes).
+- **Conditional GET**: an `If-None-Match` matching the ETag (weak
+  comparison: `W/` form, an entity-tag list, or `*`) answers `304 Not
+  Modified` with no body, still carrying the CORS, cache and ETag
+  headers.
+- **Methods**: `GET` only; `POST`, `DELETE` and other methods answer
+  `405` with `Allow: GET`; `OPTIONS` answers the CORS preflight (`204`).
+  The route needs no wasm core.
 
 ### Errors, CORS, size cap
 
@@ -148,9 +191,12 @@ Every response — errors and preflights included — carries:
 
 ```
 Access-Control-Allow-Origin: *
-Access-Control-Allow-Headers: content-type, mcp-protocol-version, mcp-method, mcp-name
+Access-Control-Allow-Headers: content-type, mcp-protocol-version, mcp-method, mcp-name, if-none-match
 Access-Control-Allow-Methods: GET, POST, OPTIONS
 ```
+
+(`GET /mcp/server-card` answers with the SEP-2127 Server Card CORS block
+described above, which adds `Access-Control-Expose-Headers: ETag`.)
 
 `OPTIONS` preflights answer `204` with no body. Request bodies are
 capped at 1 MiB (`1048576` bytes).
@@ -192,11 +238,12 @@ envelope (400) is for a malformed request only.
 worker/
   wrangler.toml       Worker config: name kaleidl-api, CompiledWasm rule,
                       browser-build aliases, api.kaleidl.org route, observability
-  openapi.json        OpenAPI 3.1 description served at /openapi.json
+  openapi.json        OpenAPI 3.2 description served at /openapi.json
   src/index.ts        Worker entry: export default { fetch } and named fetch(request, env)
   src/app.ts          Router, ROUTES table, validation, error envelope
   src/http.ts         CORS headers, 1 MiB body cap, JSON response helpers, error envelope
   src/mcp.ts          POST /mcp: MCP Streamable HTTP over the shared src/mcp-tools.ts registry
+  src/server-card.ts  GET /mcp/server-card: the SEP-2127 MCP Server Card, ETag and If-None-Match
   src/runtime.ts      label/document-lint/label-report/compile/lint/validate/sarif/profile over the wasm core + src/ modules
   src/wasm.ts         wasm-bindgen glue -> WasmCore adapter
   src/errors.ts       Wire codes and error classification (core strings -> KALEIDL_*)
@@ -297,7 +344,9 @@ sh worker/verify-live.sh --base http://localhost:8787   # local `npx wrangler de
 ```
 
 It verifies `GET /health` (`status: ok`, version = `package.json`),
-`GET /openapi.json` (OpenAPI 3.1 with the Worker routes), `GET
+`GET /openapi.json` (OpenAPI 3.2 with the Worker routes),
+`GET /mcp/server-card` (the SEP-2127 card: media type, name, version,
+CORS/cache/ETag headers), `GET
 /conventions` (7) and `GET /flavors` (36), a `POST /label` round-trip
 under a small ISO-style clause profile, `POST /lint-document` (the
 dangling target is reported), `POST /label-report`, and `POST /mcp`
@@ -328,18 +377,23 @@ label-report vectors and the in-memory LML module vectors through
 streamed bodies), OpenAPI paths/refs matching the router, the
 `WebAssembly.Module` initialization path, and an esbuild bundle of the
 Worker entry (no `node:` imports; the bundled `fetch` answers every
-endpoint).
+endpoint). The Server Card is covered end to end too: the 200 with its
+media type, CORS block, `Cache-Control` and strong `ETag`; the
+`If-None-Match` → `304` with no body; `405` on other methods; and its
+agreement with `/health`, `server.json` and `POST /mcp` `server/discover`
+(`serverInfo`, `supportedVersions`, `capabilities.extensions`).
 
 The wasm-backed tests find the core package at `$KALEIDL_WASM_PKG`,
 else the repo's `wasm/`, else the sibling `kaleidl-rs/wasm/pkg`; with
 none present they skip and the routing, OpenAPI and error-envelope
 tests still run. Also covered: the MCP endpoint (`POST /mcp` — the
 `initialize` negotiation, `notifications/initialized` → `202`, `ping`,
-`tools/list` matching `MCP_TOOLS`, `tools/call` structured output
-(`structuredContent`) validated against each tool's `outputSchema` in
-both eras, `resources/list`, `resources/templates/list`,
-`resources/read`, `prompts/list` and `prompts/get`, `tools/call
-label_document` over the wasm core, `isError: true` tool errors, the `-32700`/`-32600`/`-32601`/
+`tools/list` matching `MCP_TOOLS`, the MCP Apps extension capability in
+both eras, `tools/call` structured output (`structuredContent`)
+validated against each tool's `outputSchema` in both eras,
+`resources/list`, `resources/templates/list`, `resources/read`,
+`prompts/list` and `prompts/get`, `tools/call label_document` over the
+wasm core, `isError: true` tool errors, the `-32700`/`-32600`/`-32601`/
 `-32602` protocol errors, `MCP-Protocol-Version` validation, `GET`/
 `DELETE` `405` and CORS), and a bundled-Worker `POST /mcp` call.
 
@@ -410,6 +464,16 @@ curl https://api.kaleidl.org/conventions/ietf-rfc
 curl https://api.kaleidl.org/flavors
 curl https://api.kaleidl.org/flavors/iso
 curl https://api.kaleidl.org/openapi.json
+
+# GET /mcp/server-card: the SEP-2127 MCP Server Card
+curl -sS https://api.kaleidl.org/mcp/server-card
+# {"$schema":"https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json","name":"io.github.kaleidl/kaleidl","version":"...","title":"Kaleidl",...,"remotes":[{"type":"streamable-http","url":"https://api.kaleidl.org/mcp","supportedProtocolVersions":["2026-07-28","2025-11-25","2025-06-18","2025-03-26"]}]}
+
+# Conditional GET: the ETag from the previous response answers 304 with no body
+curl -sS -o /dev/null -w '%{http_code}\n' \
+  -H "If-None-Match: $(curl -sSI https://api.kaleidl.org/mcp/server-card | tr -d '\r' | sed -n 's/^[Ee][Tt][Aa][Gg]:[[:space:]]*//p')" \
+  https://api.kaleidl.org/mcp/server-card
+# 304
 
 # POST /mcp: MCP Streamable HTTP — initialize, then tools/call
 curl -sS -X POST https://api.kaleidl.org/mcp \

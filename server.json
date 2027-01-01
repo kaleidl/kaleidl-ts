@@ -35,5 +35,11 @@
         "type": "stdio"
       }
     }
+  ],
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://api.kaleidl.org/mcp"
+    }
   ]
 }
