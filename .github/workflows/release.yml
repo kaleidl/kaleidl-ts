@@ -11,6 +11,12 @@ name: release
 # $WASM_CORE_REF and its wasm-bindgen `--target web` output is the
 # package's `kaleidl/wasm` export — the bare-name distribution, no
 # separate kaleidl-wasm package.
+#
+# After `npm publish` and the attestations, the workflow tags the release
+# commit `v<version>` and creates the GitHub Release from that version's
+# CHANGELOG.md section (kaleidl/kaleidl-ts#185). Both are made with the
+# job's GITHUB_TOKEN, whose events do not chain-trigger other workflows
+# (publish-mcp and sbom are dispatched separately once npm is live).
 
 on:
   workflow_dispatch:
@@ -32,7 +38,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     permissions:
-      contents: read
+      contents: write # push the v<version> tag and create the GitHub Release
       id-token: write
       attestations: write
       artifact-metadata: write
@@ -132,3 +138,26 @@ jobs:
         with:
           subject-path: kaleidl-*.tgz
           sbom-path: sbom.cdx.json
+      # Tag the release commit and create the GitHub Release with the
+      # notes from the version's CHANGELOG.md section
+      # (kaleidl/kaleidl-ts#185). The tag and release use the job's
+      # GITHUB_TOKEN: GitHub does not create workflow runs for events it
+      # creates (except workflow_dispatch / repository_dispatch), so
+      # sbom.yml (`push: tags v*`, `release: published`) and
+      # publish-mcp.yml (`release: published`) do not fire from here —
+      # dispatch sbom.yml and publish-mcp.yml separately once npm is live.
+      - name: Tag the release and create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # An annotated tag records a tagger identity.
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./package.json').version")
+          tag="v$version"
+          node scripts/changelog-notes.mjs "$version" > "$RUNNER_TEMP/release-notes.md"
+          git tag -a "$tag" -m "kaleidl $version"
+          git push origin "$tag"
+          gh release create "$tag" --verify-tag --title "$tag" \
+            --notes-file "$RUNNER_TEMP/release-notes.md"

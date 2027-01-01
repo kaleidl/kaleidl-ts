@@ -118,10 +118,16 @@ and run in the `tree-sitter` workflow.
   enforces the sync. Never pick a version number unasked.
 - `server.json`'s `name` must equal `mcpName` in `package.json` — the MCP
   Registry verifies npm package ownership through it.
-- Publishing goes through the `release` workflow (`workflow_dispatch`) for the
-  npm package and the `publish-mcp` workflow (`workflow_dispatch`, after the
-  npm version is live) for the MCP Registry (GitHub OIDC); never publish by
-  hand.
+- Publishing goes through the `release` workflow (`workflow_dispatch`), which
+  publishes the npm package, attests the tarball and SBOM, then tags the
+  release commit `v<version>` and creates the GitHub Release from the
+  version's `CHANGELOG.md` section. The `publish-mcp` workflow
+  (`workflow_dispatch`, after the npm version is live) publishes to the MCP
+  Registry (GitHub OIDC); the tag and release use `GITHUB_TOKEN`, so their
+  events do not chain-trigger other workflows — dispatch `publish-mcp` and
+  `sbom` separately. `release-notes.yml` (`workflow_dispatch`, input `tag`)
+  backfills the GitHub Release for an existing tag from its `CHANGELOG.md`
+  section and publishes nothing. Never publish by hand.
 
 ### Commits and pull requests
 

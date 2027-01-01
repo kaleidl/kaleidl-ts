@@ -693,6 +693,9 @@ Every release is published through Trusted Publishing and is attested:
 
 - **npm provenance**: the published package carries npm's registry provenance
   statement (`npm view kaleidl@<version> dist.attestations`).
+- **Git tag and GitHub Release**: every release is tagged `v<version>` on the
+  release commit, and its GitHub Release body is that version's `CHANGELOG.md`
+  section (`gh release view v<version> --repo kaleidl/kaleidl-ts`).
 - **GitHub artifact attestations**: the packed tarball and a CycloneDX SBOM
   carry build-provenance and SBOM attestations signed by GitHub Actions:
 
