@@ -33,7 +33,7 @@ jobs:
   publish:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Registry versions are forever: refuse a dispatch whose number is
       # already on npm (kaleidl/kaleidl-testsuite#94).
       - name: The version is unclaimed on npm
@@ -46,12 +46,12 @@ jobs:
           bash /tmp/check_version_available.sh "$version" npm
       # The wasm core that ships as the `kaleidl/wasm` export.
       - name: Check out the kaleidl-rs core at $WASM_CORE_REF
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: kaleidl/kaleidl-rs
           ref: ${{ env.WASM_CORE_REF }}
           path: kaleidl-rs
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
           targets: wasm32-unknown-unknown
       - name: Build the wasm core
@@ -101,7 +101,7 @@ jobs:
             --enable-multivalue \
             wasm/kaleidl_wasm_bg.wasm -o wasm/kaleidl_wasm_bg.wasm.opt
           mv wasm/kaleidl_wasm_bg.wasm.opt wasm/kaleidl_wasm_bg.wasm
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
           registry-url: "https://registry.npmjs.org/"
