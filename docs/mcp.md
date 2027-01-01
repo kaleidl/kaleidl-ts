@@ -19,7 +19,10 @@ exposed as MCP **resources** (`kaleidl://sequences`,
 `kaleidl://conventions`, `kaleidl://flavors` and the per-id templates
 under `kaleidl://conventions/{id}` and `kaleidl://flavors/{id}`) and
 three worked **prompts** (`label-document`, `validate-profile`,
-`choose-profile`) are available. The server declares the
+`choose-profile`) are available. The four labeling tools also declare an
+**MCP Apps** view (`ui://kaleidl/label-manifest.html`) that hosts
+supporting the extension render the tool result in
+([MCP Apps](#mcp-apps)). The server declares the
 `completions` capability and answers `completion/complete` with
 prefix-filtered ids for the resource templates and prompt arguments
 ([Completion](#completion)).
@@ -330,12 +333,14 @@ The legacy shapes below are unchanged for existing clients.
   `annotations: { readOnlyHint: true, idempotentHint: true,
   openWorldHint: false }` — all tools are read-only, idempotent and
   closed-world (no filesystem or network access; inputs are source
-  text).
+  text). The four labeling tools also carry
+  `_meta.ui.resourceUri` ([MCP Apps](#mcp-apps)).
 - **`tools/call`** takes `{ "name": string, "arguments": object }`. A
   success carries `structuredContent` equal to the JSON payload in the
   text content item; a tool error carries `isError: true` and the
   `CODE: message` text item and no `structuredContent`.
-- **`resources/list`** returns the three static catalogue resources,
+- **`resources/list`** returns the four static resources (the three
+  JSON catalogues and the bundled MCP App view page),
   **`resources/templates/list`** the two per-id templates and
   **`resources/read`** takes `{ "uri": string }` ([Resources](#resources)).
 - **`prompts/list`** returns the three worked prompts and
@@ -563,6 +568,14 @@ Schema form of this shape):
 | `get_convention` | Get convention profile | `{ id, title, description, lml, yaml }` |
 | `list_flavors` | List Metanorma flavor profiles | `{ flavors: [{ id, title, description }] }` |
 | `get_flavor` | Get Metanorma flavor profile | `{ id, title, description, lml, yaml }` |
+
+The four labeling tools — `label_document`, `explain_label`,
+`lint_document` and `label_report` — also declare
+`_meta: { "ui": { "resourceUri": "ui://kaleidl/label-manifest.html" } }`,
+the MCP Apps view described in [MCP Apps](#mcp-apps). Every other tool
+carries no `_meta`. A host that does not support the MCP Apps extension
+ignores `_meta` and shows the unchanged text and `structuredContent`
+result.
 
 ## Tools
 
@@ -970,17 +983,20 @@ undeclared argument, is a JSON-RPC invalid params error (-32602).
 
 The server advertises `capabilities.resources: { listChanged: false }`
 and exposes the static catalogues as MCP resources with
-`mimeType: "application/json"` text contents. A resource's `text` is the
-compact JSON payload of the matching tool, so a resource read is the
-same data the tool returns (`structuredContent`):
+`mimeType: "application/json"` text contents. A catalogue resource's
+`text` is the compact JSON payload of the matching tool, so a resource
+read is the same data the tool returns (`structuredContent`). The
+bundled MCP App view is served as a `text/html;profile=mcp-app`
+resource:
 
 | URI | Name | Payload |
 | --- | --- | --- |
 | `kaleidl://sequences` | `sequences` | `{ sequences: [{ name, type, preview }] }` — the `list_sequences` payload |
 | `kaleidl://conventions` | `conventions` | `{ conventions: [{ id, title, description }] }` — the `list_conventions` payload |
 | `kaleidl://flavors` | `flavors` | `{ flavors: [{ id, title, description }] }` — the `list_flavors` payload |
+| `ui://kaleidl/label-manifest.html` | `label-manifest` | The bundled HTML page of the [MCP Apps](#mcp-apps) label view (`text/html;profile=mcp-app`, `_meta.ui` default-deny CSP) |
 
-`resources/list` returns these three resources in this order;
+`resources/list` returns these four resources in this order;
 `resources/templates/list` returns the per-id templates for the profile
 sources:
 
@@ -989,11 +1005,12 @@ sources:
 | `kaleidl://conventions/{id}` | `convention-profile` | `{ id, title, description, lml, yaml }` — the `get_convention` payload |
 | `kaleidl://flavors/{id}` | `flavor-profile` | `{ id, title, description, lml, yaml }` — the `get_flavor` payload |
 
-`resources/read` takes `{ "uri": string }` and serves the three static
+`resources/read` takes `{ "uri": string }` and serves the four static
 URIs plus every `kaleidl://conventions/<id>` and
 `kaleidl://flavors/<id>` in the catalogues (the seven convention ids and
 the 36 flavor ids). Its result is `{ contents: [{ uri, mimeType,
-text }] }` (legacy era), wrapped with `resultType` and `_meta` and
+text, _meta? }] }` (legacy era; only the MCP App view item carries
+`_meta.ui`), wrapped with `resultType` and `_meta` and
 cached with `ttlMs` (`300000`) and `cacheScope: "public"` in the
 2026-07-28 era:
 
@@ -1038,6 +1055,123 @@ invalid params error `-32602`:
   }
 }
 ```
+
+## MCP Apps
+
+The server implements the **MCP Apps** extension
+([2026-01-26](https://github.com/modelcontextprotocol/ext-apps/blob/main/specification/2026-01-26/apps.mdx)):
+a labeling tool points at a `ui://` resource in its `_meta.ui.resourceUri`,
+and a host that supports the extension fetches that resource, renders it
+in a sandboxed iframe, and pushes the tool result into the view over the
+App postMessage protocol. Hosts that do not support MCP Apps ignore
+`_meta.ui` and show the standard text and `structuredContent` result —
+nothing changes for them.
+
+### Tool declaration
+
+Four tools declare the bundled view; their `title`, `description`,
+`inputSchema`, `outputSchema`, result `structuredContent` and annotations
+are unchanged:
+
+| Tool | `_meta` |
+| --- | --- |
+| `label_document` | `{ "ui": { "resourceUri": "ui://kaleidl/label-manifest.html" } }` |
+| `explain_label` | `{ "ui": { "resourceUri": "ui://kaleidl/label-manifest.html" } }` |
+| `lint_document` | `{ "ui": { "resourceUri": "ui://kaleidl/label-manifest.html" } }` |
+| `label_report` | `{ "ui": { "resourceUri": "ui://kaleidl/label-manifest.html" } }` |
+
+Every other tool carries no `_meta`. Each `tools/list` entry is
+unchanged apart from that field:
+
+```json
+{
+  "name": "label_document",
+  "title": "Label document",
+  "description": "Label a content tree with a profile and return the labels keyed by element id (assignment and reference), the shape of `kaleidl label --format json`.",
+  "inputSchema": { "type": "object", "…": "…" },
+  "outputSchema": { "$schema": "https://json-schema.org/draft/2020-12/schema", "…": "…" },
+  "annotations": { "readOnlyHint": true, "idempotentHint": true, "openWorldHint": false },
+  "_meta": { "ui": { "resourceUri": "ui://kaleidl/label-manifest.html" } }
+}
+```
+
+### UI resource
+
+`ui://kaleidl/label-manifest.html` is listed by `resources/list` as the
+`label-manifest` resource with `mimeType: "text/html;profile=mcp-app"`
+and served by `resources/read`. Its `_meta.ui` declares a **default-deny
+CSP** — the page inlines its script and styles and loads nothing from an
+external origin:
+
+```json
+{
+  "uri": "ui://kaleidl/label-manifest.html",
+  "name": "label-manifest",
+  "title": "Label manifest view",
+  "mimeType": "text/html;profile=mcp-app",
+  "_meta": {
+    "ui": {
+      "csp": {
+        "connectDomains": [],
+        "resourceDomains": [],
+        "frameDomains": [],
+        "baseUriDomains": []
+      },
+      "prefersBorder": true
+    }
+  }
+}
+```
+
+The `resources/read` content item repeats the same `_meta.ui` (a content
+item's `_meta.ui` takes precedence over the listing) and carries the
+whole HTML document in `text`:
+
+```json
+{
+  "contents": [
+    {
+      "uri": "ui://kaleidl/label-manifest.html",
+      "mimeType": "text/html;profile=mcp-app",
+      "text": "<!DOCTYPE html>…",
+      "_meta": { "ui": { "csp": { "connectDomains": [], "…": "…" }, "prefersBorder": true } }
+    }
+  ]
+}
+```
+
+In the 2026-07-28 era the read result is wrapped with `resultType:
+"complete"`, `_meta["io.modelcontextprotocol/serverInfo"]`, `ttlMs`
+(`300000`) and `cacheScope: "public"` like the other resources. Both
+transports serve the same resource because stdio and `POST /mcp` share
+`handleMessage`.
+
+### The view
+
+The view is built from `ui/label-app.html` and `ui/label-app.ts` by
+`scripts/build-mcp-app.mjs` (esbuild) into the committed string module
+`src/mcp-app-html.ts`; `npm run build` (and `prepack`) re-checks that the
+module matches its source, and `npm run build:app` regenerates it. The
+page uses the official `@modelcontextprotocol/ext-apps` `App` client
+(pinned as a devDependency, `2.2.0`): it connects to the host with the
+`ui/initialize` handshake, registers `ontoolresult` before connecting so
+no pushed result is missed, and renders the result as a readable table —
+every value is written as a DOM text node:
+
+| Tool result | View |
+| --- | --- |
+| `label_document` | Labels table: element id, assignment, reference |
+| `label_report` | Labels table with anchors, plus a rendering-errors table |
+| `explain_label` | Manifest record: assignment, reference, hierarchical path, sequence value, position, labeller id, anchor |
+| `lint_document` | Findings table: severity, code, element, message |
+| `isError: true` | Error panel with the `CODE: message` text |
+
+The HTML is a plain string constant in the server's source, so the MCP
+handlers stay CJS- and edge-safe (the Worker bundle carries it too). Host
+rendering is the host's responsibility; the server's side is
+deterministic and self-contained. Host support varies by client — see
+the [MCP Apps client
+matrix](https://modelcontextprotocol.io/extensions/client-matrix).
 
 ## Prompts
 

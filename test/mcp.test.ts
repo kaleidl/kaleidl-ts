@@ -1,15 +1,17 @@
 /**
  * The MCP server (kaleidl/kaleidl-ts#126, kaleidl/kaleidl-ts#145,
- * kaleidl/kaleidl-ts#162): `kaleidl mcp` speaks newline-delimited
- * JSON-RPC 2.0 on stdio. These tests spawn the CLI subcommand through
- * child_process, write JSON-RPC lines and assert the responses —
- * initialize, notifications, ping, tools/list (all twelve tools,
- * schemas, output schemas and annotations), tools/call success and error
- * paths for each tool (structuredContent validated against the tool's
- * outputSchema), the resources and prompts (list/read/templates/get),
+ * kaleidl/kaleidl-ts#162, kaleidl/kaleidl-ts#170): `kaleidl mcp` speaks
+ * newline-delimited JSON-RPC 2.0 on stdio. These tests spawn the CLI
+ * subcommand through child_process, write JSON-RPC lines and assert the
+ * responses — initialize, notifications, ping, tools/list (all twelve
+ * tools, schemas, output schemas, annotations and the MCP Apps
+ * `_meta.ui.resourceUri` on the four labeling tools), tools/call
+ * success and error paths for each tool (structuredContent validated
+ * against the tool's outputSchema), the resources and prompts
+ * (list/read/templates/get, including the bundled MCP App view HTML),
  * completions (completion/complete for resource-template ids and prompt
- * arguments), plus the protocol errors (unknown method, invalid request,
- * invalid params, parse error).
+ * arguments), plus the protocol errors (unknown method, invalid
+ * request, invalid params, parse error).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -19,6 +21,9 @@ import { spawn, spawnSync } from "node:child_process";
 import { conventions, flavors, loadProfile, profileToLml } from "../src/index.js";
 import {
   JSON_SCHEMA_DIALECT,
+  MCP_APP_MIME_TYPE,
+  MCP_APP_RESOURCE_URI,
+  MCP_APP_UI_META,
   MCP_CACHE_SCOPE,
   MCP_DISCOVER_TTL_MS,
   MCP_PROMPTS,
@@ -36,6 +41,7 @@ import {
   MODERN_PROTOCOL_VERSION,
   UNSUPPORTED_PROTOCOL_VERSION,
 } from "../src/mcp-tools.js";
+import { MCP_APP_HTML } from "../src/mcp-app-html.js";
 import { validateJsonSchema, validateJsonSchemaDefinition } from "./support/json-schema.js";
 
 const ROOT = path.resolve(import.meta.dirname ?? ".", "..");
@@ -1345,6 +1351,44 @@ test("every tool returns structuredContent conforming to its outputSchema", asyn
   assert.equal(await client.close(), 0);
 });
 
+test("tools/list declares the MCP App view on the labeling tools in both eras", async (t) => {
+  const client = startMcp(t);
+  const viewTools = ["label_document", "explain_label", "lint_document", "label_report"];
+
+  for (const [id, message] of [
+    [1, request(1, "tools/list")],
+    [2, modernRequest(2, "tools/list")],
+  ] as const) {
+    const response = await client.call(message);
+    const tools = response.result.tools as any[];
+    assert.equal(tools.length, 12, `tools/list #${id} lists the twelve tools`);
+    const declared = tools
+      .filter((tool) => tool._meta !== undefined)
+      .map((tool) => tool.name);
+    assert.deepEqual(declared, viewTools, `tools/list #${id} declares the view on the labeling tools`);
+    for (const tool of tools) {
+      if (viewTools.includes(tool.name)) {
+        assert.deepEqual(tool._meta, {
+          ui: { resourceUri: MCP_APP_RESOURCE_URI },
+        });
+        assert.equal(tool._meta.ui.resourceUri, "ui://kaleidl/label-manifest.html");
+      } else {
+        assert.equal(tool._meta, undefined, `${tool.name} carries no _meta`);
+      }
+    }
+    // title, outputSchema and annotations are unchanged alongside _meta.
+    assert.equal(typeof response.result.tools[0].title, "string");
+    for (const tool of tools) {
+      assert.equal(tool.outputSchema.$schema, JSON_SCHEMA_DIALECT);
+      assert.deepEqual(tool.annotations, TOOL_ANNOTATIONS);
+    }
+  }
+
+  assert.equal(client.unread(), 0);
+  assert.equal(await client.close(), 0);
+  assert.equal(client.stderrText(), "");
+});
+
 test("resources/list, resources/templates/list and resources/read expose the catalogues", async (t) => {
   const client = startMcp(t);
 
@@ -1352,10 +1396,21 @@ test("resources/list, resources/templates/list and resources/read expose the cat
   assert.deepEqual(listed.result, { resources: MCP_RESOURCES });
   assert.deepEqual(
     listed.result.resources.map((resource: any) => resource.uri),
-    ["kaleidl://sequences", "kaleidl://conventions", "kaleidl://flavors"],
+    [
+      "kaleidl://sequences",
+      "kaleidl://conventions",
+      "kaleidl://flavors",
+      "ui://kaleidl/label-manifest.html",
+    ],
   );
   for (const resource of listed.result.resources) {
-    assert.equal(resource.mimeType, MCP_RESOURCE_MIME_TYPE);
+    if (resource.uri === MCP_APP_RESOURCE_URI) {
+      assert.equal(resource.mimeType, MCP_APP_MIME_TYPE);
+      assert.deepEqual(resource._meta, MCP_APP_UI_META);
+    } else {
+      assert.equal(resource.mimeType, MCP_RESOURCE_MIME_TYPE);
+      assert.equal(resource._meta, undefined);
+    }
     assert.equal(typeof resource.name, "string");
     assert.ok(resource.name.length > 0);
     assert.ok(resource.title.length > 0);
@@ -1441,6 +1496,66 @@ test("resources/list, resources/templates/list and resources/read expose the cat
   assert.equal(nonStringUri.error.code, -32602);
   const noParams = await client.call(request(42, "resources/read"));
   assert.equal(noParams.error.code, -32602);
+
+  assert.equal(client.unread(), 0);
+  assert.equal(await client.close(), 0);
+  assert.equal(client.stderrText(), "");
+});
+
+test("resources/read serves the MCP App view as self-contained HTML with a default-deny CSP", async (t) => {
+  const client = startMcp(t);
+
+  const listed = await client.call(request(1, "resources/list"));
+  const view = listed.result.resources.find((resource: any) => resource.uri === MCP_APP_RESOURCE_URI);
+  assert.ok(view, "resources/list carries the ui:// view resource");
+  assert.equal(view.name, "label-manifest");
+  assert.equal(view.mimeType, "text/html;profile=mcp-app");
+  assert.equal(view.mimeType, MCP_APP_MIME_TYPE);
+  assert.deepEqual(view._meta, MCP_APP_UI_META);
+  // Default-deny CSP: no external origins on any directive.
+  assert.deepEqual(view._meta.ui.csp, {
+    connectDomains: [],
+    resourceDomains: [],
+    frameDomains: [],
+    baseUriDomains: [],
+  });
+  assert.equal(view._meta.ui.prefersBorder, true);
+
+  const response = await client.call(
+    request(2, "resources/read", { uri: MCP_APP_RESOURCE_URI }),
+  );
+  assert.equal(response.result.contents.length, 1);
+  const [content] = response.result.contents;
+  assert.equal(content.uri, MCP_APP_RESOURCE_URI);
+  assert.equal(content.mimeType, MCP_APP_MIME_TYPE);
+  assert.equal(content.blob, undefined);
+  assert.equal(content.text, MCP_APP_HTML);
+  assert.deepEqual(content._meta, MCP_APP_UI_META);
+
+  const html = content.text as string;
+  assert.ok(html.startsWith("<!DOCTYPE html>"));
+  // The ext-apps App client and the view script are inlined: exactly one
+  // script element, no external script, stylesheet, font, image, import
+  // or network origin in the markup or styles.
+  assert.equal(html.match(/<script\b/gi)?.length, 1);
+  assert.doesNotMatch(html, /<script\b[^>]*\bsrc\s*=/i);
+  assert.doesNotMatch(html, /<link\b/i);
+  assert.doesNotMatch(html, /@import/i);
+  assert.doesNotMatch(html, /\b(?:src|href)\s*=\s*["']?\s*(?:https?:)?\/\//i);
+  assert.doesNotMatch(html, /url\(\s*["']?\s*(?:https?:)?\/\//i);
+  const markup = html.slice(0, html.indexOf("<script>"));
+  assert.doesNotMatch(markup, /https?:\/\//i, "the static markup loads nothing external");
+  assert.doesNotMatch(html, /\bfetch\s*\(/);
+  // The bundle is the official App protocol plus the view: the MCP Apps
+  // handshake and tool-result notification, and the view's own tables
+  // and error state.
+  assert.match(html, /ui\/initialize/);
+  assert.match(html, /ui\/notifications\/tool-result/);
+  assert.match(html, /window\.parent/);
+  assert.match(html, /Label manifest/);
+  assert.match(html, /Manifest record/);
+  assert.match(html, /Rendering errors/);
+  assert.match(html, /Tool error/);
 
   assert.equal(client.unread(), 0);
   assert.equal(await client.close(), 0);
@@ -1838,6 +1953,20 @@ test("2026-07-28 resources and prompts carry resultType, serverInfo, ttlMs and c
   assert.equal(badResource.error.code, -32602);
   assert.equal(badResource.error.message, "Resource not found");
   assert.deepEqual(badResource.error.data, { uri: "kaleidl://conventions/nope" });
+
+  // The MCP App view resource keeps the modern caching fields and its
+  // content item carries the mcp-app MIME type and `_meta.ui` CSP.
+  const viewRead = await client.call(
+    modernRequest(8, "resources/read", { uri: MCP_APP_RESOURCE_URI }),
+  );
+  assert.equal(viewRead.result.resultType, "complete");
+  assert.equal(viewRead.result.ttlMs, MCP_RESOURCES_READ_TTL_MS);
+  assert.equal(viewRead.result.cacheScope, MCP_CACHE_SCOPE);
+  assert.deepEqual(viewRead.result._meta, { [META_SERVER_INFO]: serverInfo });
+  assert.equal(viewRead.result.contents[0].uri, MCP_APP_RESOURCE_URI);
+  assert.equal(viewRead.result.contents[0].mimeType, MCP_APP_MIME_TYPE);
+  assert.equal(viewRead.result.contents[0].text, MCP_APP_HTML);
+  assert.deepEqual(viewRead.result.contents[0]._meta, MCP_APP_UI_META);
 
   assert.equal(client.unread(), 0);
   assert.equal(await client.close(), 0);

@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Kaleidl label manifest</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f6f6f3;
+        --panel: #ffffff;
+        --ink: #1b1d21;
+        --muted: #5c616b;
+        --line: #d8dbe1;
+        --line-soft: #e9ebef;
+        --accent: #0c5b63;
+        --accent-soft: #e0eff1;
+        --warn: #7d5300;
+        --warn-soft: #fbf0d5;
+        --err: #9d1c1c;
+        --err-soft: #fbe8e8;
+        --code-bg: #f0f1f4;
+        --radius: 10px;
+        --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+        --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #131417;
+          --panel: #1b1d22;
+          --ink: #edeff2;
+          --muted: #a3a9b4;
+          --line: #353943;
+          --line-soft: #272a31;
+          --accent: #84d6dc;
+          --accent-soft: #15343a;
+          --warn: #e8c26c;
+          --warn-soft: #392e16;
+          --err: #ff9f9f;
+          --err-soft: #3a1c1c;
+          --code-bg: #24272e;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+      }
+      body {
+        background: var(--bg);
+        color: var(--ink);
+        font-family: var(--font);
+        font-size: 14px;
+        line-height: 1.45;
+        -webkit-font-smoothing: antialiased;
+      }
+      main {
+        max-width: 880px;
+        margin: 0 auto;
+        padding: 18px 16px 26px;
+      }
+      header {
+        display: flex;
+        flex-direction: column;
+        gap: 3px;
+        margin-bottom: 14px;
+      }
+      .kicker {
+        font-size: 11px;
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+        color: var(--accent);
+        font-weight: 650;
+      }
+      h1 {
+        margin: 0;
+        font-size: 20px;
+        font-weight: 650;
+        letter-spacing: -0.01em;
+      }
+      .meta {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-top: 4px;
+        color: var(--muted);
+        font-size: 12.5px;
+      }
+      .badge {
+        display: inline-flex;
+        align-items: center;
+        padding: 2px 8px;
+        border-radius: 999px;
+        background: var(--accent-soft);
+        color: var(--accent);
+        font-family: var(--mono);
+        font-size: 11.5px;
+        font-weight: 600;
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-radius: var(--radius);
+        overflow: hidden;
+      }
+      .card + .card {
+        margin-top: 12px;
+      }
+      .card-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 12px;
+        padding: 9px 14px;
+        border-bottom: 1px solid var(--line-soft);
+      }
+      .card-title {
+        font-size: 12px;
+        font-weight: 650;
+        letter-spacing: 0.04em;
+        text-transform: uppercase;
+        color: var(--muted);
+      }
+      .card-count {
+        font-size: 12px;
+        color: var(--muted);
+        font-variant-numeric: tabular-nums;
+      }
+      .table-wrap {
+        overflow-x: auto;
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 8px 14px;
+        border-bottom: 1px solid var(--line-soft);
+        vertical-align: top;
+      }
+      tr:last-child td {
+        border-bottom: 0;
+      }
+      th {
+        font-size: 11.5px;
+        font-weight: 650;
+        text-transform: uppercase;
+        letter-spacing: 0.05em;
+        color: var(--muted);
+        background: var(--bg);
+        white-space: nowrap;
+      }
+      td.mono,
+      .mono {
+        font-family: var(--mono);
+        font-size: 12.5px;
+      }
+      td.num {
+        font-variant-numeric: tabular-nums;
+        white-space: nowrap;
+        font-weight: 600;
+      }
+      .muted {
+        color: var(--muted);
+      }
+      .empty {
+        padding: 12px 14px;
+        color: var(--muted);
+      }
+      .note {
+        padding: 12px 14px;
+        border-radius: var(--radius);
+        border: 1px solid var(--line);
+        background: var(--panel);
+        color: var(--muted);
+      }
+      .notice-error {
+        border-color: var(--err);
+        background: var(--err-soft);
+        color: var(--ink);
+      }
+      .notice-warn {
+        border-color: var(--warn);
+        background: var(--warn-soft);
+        color: var(--ink);
+      }
+      .notice-title {
+        font-weight: 650;
+        margin: 0 0 6px;
+      }
+      pre {
+        margin: 0;
+        padding: 10px 12px;
+        background: var(--code-bg);
+        border-radius: 8px;
+        font-family: var(--mono);
+        font-size: 12.5px;
+        white-space: pre-wrap;
+        word-break: break-word;
+      }
+      .severity {
+        display: inline-block;
+        padding: 1px 7px;
+        border-radius: 999px;
+        font-size: 11px;
+        font-weight: 650;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+      }
+      .severity.error {
+        background: var(--err-soft);
+        color: var(--err);
+      }
+      .severity.warning {
+        background: var(--warn-soft);
+        color: var(--warn);
+      }
+      .kv {
+        display: grid;
+        grid-template-columns: minmax(140px, max-content) 1fr;
+        margin: 0;
+      }
+      .kv dt,
+      .kv dd {
+        padding: 8px 14px;
+        border-bottom: 1px solid var(--line-soft);
+        margin: 0;
+      }
+      .kv dt {
+        color: var(--muted);
+        font-size: 12px;
+        font-weight: 600;
+      }
+      .kv dd {
+        font-family: var(--mono);
+        font-size: 12.5px;
+        word-break: break-word;
+      }
+      .kv dt:last-of-type,
+      .kv dd:last-of-type {
+        border-bottom: 0;
+      }
+      footer {
+        margin-top: 14px;
+        color: var(--muted);
+        font-size: 11.5px;
+      }
+      footer code {
+        font-family: var(--mono);
+      }
+      [hidden] {
+        display: none !important;
+      }
+    </style>
+  </head>
+  <body>
+    <main>
+      <header>
+        <span class="kicker">Kaleidl · MN 112</span>
+        <h1>Label manifest</h1>
+        <div class="meta">
+          <span id="tool-badge" class="badge" hidden></span>
+          <span id="summary">Waiting for a tool result from the host…</span>
+        </div>
+      </header>
+      <section id="output" aria-live="polite"></section>
+      <footer>Rendered by the <code>ui://kaleidl/label-manifest.html</code> MCP App view.</footer>
+    </main>
+    <script>/*__KALEIDL_MCP_APP_BUNDLE__*/</script>
+  </body>
+</html>

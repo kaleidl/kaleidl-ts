@@ -37,8 +37,9 @@ see [Markdown numbering with remark](#markdown-numbering-with-remark)).
 - **Repository guide** — [`AGENTS.md`](AGENTS.md): layout, build and test
   commands, and conventions for coding agents working on this repository.
 - **MCP server** — `kaleidl mcp` serves twelve read-only tools, the
-  catalogue resources and three worked prompts over stdio
-  ([docs/mcp.md](docs/mcp.md)); register it with
+  catalogue resources, an MCP Apps label view
+  (`ui://kaleidl/label-manifest.html`) and three worked prompts over
+  stdio ([docs/mcp.md](docs/mcp.md)); register it with
   `claude mcp add kaleidl -- npx -y kaleidl mcp`. The MCP Registry manifest is
   [`server.json`](server.json); [docs/agents.md](docs/agents.md) maps all the
   agent surfaces.
@@ -306,7 +307,15 @@ keeps `isError: true` and the `CODE: message` text and carries no
 `structuredContent`. The static catalogues are MCP resources
 (`kaleidl://sequences`, `kaleidl://conventions`, `kaleidl://flavors`
 and the per-id `kaleidl://conventions/{id}` / `kaleidl://flavors/{id}`
-templates), three worked prompts (`label-document`,
+templates) and the four labeling tools also declare an MCP Apps view
+(`ui://kaleidl/label-manifest.html`, a bundled self-contained HTML page
+with a default-deny CSP that renders labels, manifest records, reports
+and lint findings as tables; hosts supporting the MCP Apps extension
+show it in place, others ignore it and keep the text and
+`structuredContent` result — host support varies by client, see the
+[MCP Apps client
+matrix](https://modelcontextprotocol.io/extensions/client-matrix));
+three worked prompts (`label-document`,
 `validate-profile`, `choose-profile`) are available, and the
 `completions` capability makes `completion/complete` suggest
 prefix-filtered ids for the resource templates and prompt arguments.

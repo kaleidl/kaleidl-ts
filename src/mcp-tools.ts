@@ -4,7 +4,8 @@
  * `kaleidl mcp`) and the hosted Streamable HTTP endpoint
  * (`worker/src/mcp.ts`, `POST /mcp`)
  * (kaleidl/kaleidl-ts#126, kaleidl/kaleidl-ts#145,
- * kaleidl/kaleidl-ts#154, kaleidl/kaleidl-ts#162).
+ * kaleidl/kaleidl-ts#154, kaleidl/kaleidl-ts#162,
+ * kaleidl/kaleidl-ts#170).
  *
  * The server is **dual-era**: it speaks both the legacy initialize-based
  * revisions (`2025-11-25` and earlier) and the modern, stateless
@@ -38,6 +39,18 @@
  * ids); every other prompt argument is free text and completes to an
  * empty `values` list.
  *
+ * The labeling tools (`label_document`, `explain_label`, `lint_document`
+ * and `label_report`) also declare an **MCP Apps** view
+ * (`_meta: { ui: { resourceUri: "ui://kaleidl/label-manifest.html" } }`,
+ * MCP Apps extension 2026-01-26): the bundled self-contained HTML page
+ * served at that `ui://` URI through `resources/list` (`mimeType:
+ * "text/html;profile=mcp-app"` with `_meta.ui` default-deny CSP) and
+ * `resources/read`. The page connects to the host through the official
+ * `@modelcontextprotocol/ext-apps` `App` client and renders the pushed
+ * tool result as a labels/manifest/findings table or an error state; a
+ * host that does not support MCP Apps keeps the text and
+ * `structuredContent` result unchanged.
+ *
  * Protocol failures are JSON-RPC errors (parse error -32700, invalid
  * request -32600, method not found -32601, invalid params -32602 —
  * including an unknown resource, prompt, resource template or completion
@@ -70,6 +83,7 @@ import {
   type Profile,
 } from "./index.js";
 import { buildElement, documentRoot, isObject, walkIds } from "./document.js";
+import { MCP_APP_HTML } from "./mcp-app-html.js";
 
 /** The modern, per-request-`_meta` protocol revisions the server speaks
  * (MCP `2026-07-28` and later), newest first. */
@@ -135,9 +149,17 @@ export const MCP_COMPLETION_MAX_VALUES = 100;
  * same for every caller and carry no user data. */
 export const MCP_CACHE_SCOPE = "public";
 
-/** The MIME type of every Kaleidl resource (`resources/list` and
+/** The MIME type of every JSON Kaleidl resource (`resources/list` and
  * `resources/read`). */
 export const MCP_RESOURCE_MIME_TYPE = "application/json";
+
+/** The MIME type of an MCP App UI resource (the MCP Apps extension,
+ * 2026-01-26). */
+export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app";
+
+/** The URI of the bundled MCP App view the labeling tools render their
+ * results with. */
+export const MCP_APP_RESOURCE_URI = "ui://kaleidl/label-manifest.html";
 
 /** The `instructions` guidance string returned by `initialize` and
  * `server/discover`. */
@@ -147,9 +169,11 @@ export const MCP_INSTRUCTIONS =
   "built-in convention and Metanorma flavor profile catalogues. Every " +
   "tool returns structuredContent matching its outputSchema; the " +
   "catalogues are also MCP resources (kaleidl://sequences, " +
-  "kaleidl://conventions, kaleidl://flavors and the per-id templates) " +
-  "and three worked prompts (label-document, validate-profile, " +
-  "choose-profile) are available. Profile input is source text (LML by " +
+  "kaleidl://conventions, kaleidl://flavors and the per-id templates), " +
+  "the labeling tools declare an MCP Apps view " +
+  "(ui://kaleidl/label-manifest.html), and three worked prompts " +
+  "(label-document, validate-profile, choose-profile) are available. " +
+  "Profile input is source text (LML by " +
   'default, YAML with format: "yaml"); a document is the testsuite ' +
   "JSON tree.";
 
@@ -185,6 +209,29 @@ export interface McpToolAnnotations {
   openWorldHint: boolean;
 }
 
+/** The MCP Apps `_meta` a tool carries: the `ui://` resource URI the
+ * host renders the tool's result with (MCP Apps extension). */
+export interface McpToolUiMeta {
+  ui: { resourceUri: string };
+}
+
+/** The MCP Apps `_meta.ui` a UI resource carries: its content security
+ * policy and rendering preference. The Kaleidl view is fully
+ * self-contained (inlined script and styles), so its CSP is
+ * default-deny — no external connect, resource, frame or base-URI
+ * origins. */
+export interface McpAppUiMeta {
+  ui: {
+    csp: {
+      connectDomains: string[];
+      resourceDomains: string[];
+      frameDomains: string[];
+      baseUriDomains: string[];
+    };
+    prefersBorder: boolean;
+  };
+}
+
 export interface McpTool {
   name: string;
   title: string;
@@ -192,6 +239,7 @@ export interface McpTool {
   inputSchema: Record<string, unknown>;
   outputSchema: Record<string, unknown>;
   annotations: McpToolAnnotations;
+  _meta?: McpToolUiMeta;
 }
 
 const PROFILE_PROPERTIES = {
@@ -533,7 +581,16 @@ const READ_ONLY: McpToolAnnotations = {
   openWorldHint: false,
 };
 
-/** The twelve tools `tools/list` advertises. */
+/** The `_meta` that binds a labeling tool's result to the bundled MCP
+ * App view (`MCP_APP_RESOURCE_URI`). */
+const LABEL_VIEW_META: McpToolUiMeta = {
+  ui: { resourceUri: MCP_APP_RESOURCE_URI },
+};
+
+/** The twelve tools `tools/list` advertises. The four labeling tools
+ * (`label_document`, `explain_label`, `lint_document`, `label_report`)
+ * carry `_meta.ui.resourceUri` pointing at the bundled MCP App view
+ * (`MCP_APP_RESOURCE_URI`). */
 export const MCP_TOOLS: McpTool[] = [
   {
     name: "validate_profile",
@@ -586,6 +643,7 @@ export const MCP_TOOLS: McpTool[] = [
     },
     outputSchema: LABEL_DOCUMENT_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
+    _meta: LABEL_VIEW_META,
   },
   {
     name: "format_lml",
@@ -638,6 +696,7 @@ export const MCP_TOOLS: McpTool[] = [
     },
     outputSchema: EXPLAIN_LABEL_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
+    _meta: LABEL_VIEW_META,
   },
   {
     name: "lint_document",
@@ -655,6 +714,7 @@ export const MCP_TOOLS: McpTool[] = [
     },
     outputSchema: LINT_DOCUMENT_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
+    _meta: LABEL_VIEW_META,
   },
   {
     name: "label_report",
@@ -676,6 +736,7 @@ export const MCP_TOOLS: McpTool[] = [
     },
     outputSchema: LABEL_REPORT_OUTPUT_SCHEMA,
     annotations: READ_ONLY,
+    _meta: LABEL_VIEW_META,
   },
   {
     name: "list_conventions",
@@ -758,6 +819,7 @@ export interface McpResource {
   title: string;
   description: string;
   mimeType: string;
+  _meta?: McpAppUiMeta;
 }
 
 /** One MCP resource template definition (`resources/templates/list`). */
@@ -774,6 +836,7 @@ export interface McpResourceContent {
   uri: string;
   mimeType: string;
   text: string;
+  _meta?: McpAppUiMeta;
 }
 
 /** The URI of the built-in sequences resource. */
@@ -794,9 +857,26 @@ export const MCP_RESOURCE_FLAVOR_TEMPLATE = "kaleidl://flavors/{id}";
 const CONVENTION_URI_PREFIX = "kaleidl://conventions/";
 const FLAVOR_URI_PREFIX = "kaleidl://flavors/";
 
+/** The MCP Apps `_meta.ui` the view resource declares in
+ * `resources/list` and on its `resources/read` content item: the page
+ * inlines its script and styles, so the CSP is default-deny — no
+ * external connect, resource, frame or base-URI origins. */
+export const MCP_APP_UI_META: McpAppUiMeta = {
+  ui: {
+    csp: {
+      connectDomains: [],
+      resourceDomains: [],
+      frameDomains: [],
+      baseUriDomains: [],
+    },
+    prefersBorder: true,
+  },
+};
+
 /** The static catalogue resources `resources/list` advertises: the
- * built-in sequences, the convention profile catalogue and the
- * Metanorma flavor profile catalogue. The per-id profile resources are
+ * built-in sequences, the convention profile catalogue, the Metanorma
+ * flavor profile catalogue and the bundled MCP App view the labeling
+ * tools render their results with. The per-id profile resources are
  * advertised as templates (`MCP_RESOURCE_TEMPLATES`) and read through
  * `resources/read`. */
 export const MCP_RESOURCES: McpResource[] = [
@@ -826,6 +906,17 @@ export const MCP_RESOURCES: McpResource[] = [
       "The Metanorma flavor profile catalogue in catalogue order: each " +
       "profile's id, title and description (the list_flavors payload).",
     mimeType: MCP_RESOURCE_MIME_TYPE,
+  },
+  {
+    uri: MCP_APP_RESOURCE_URI,
+    name: "label-manifest",
+    title: "Label manifest view",
+    description:
+      "The bundled MCP App view the labeling tools render their results " +
+      "with: labels, manifest records, reports and lint findings as a " +
+      "readable table or an error state (self-contained HTML, default-deny CSP).",
+    mimeType: MCP_APP_MIME_TYPE,
+    _meta: MCP_APP_UI_META,
   },
 ];
 
@@ -1585,11 +1676,21 @@ function resourceNotFound(uri: string): RpcError {
   return new RpcError(INVALID_PARAMS, "Resource not found", { uri });
 }
 
-/** Reads one resource URI: the three static catalogue resources and the
- * per-id convention/flavor profile sources. Returns the compact JSON
- * payload as an `application/json` text content item; an unknown URI
- * (including an unknown profile id) is `Resource not found` (-32602). */
+/** Reads one resource URI: the MCP App view HTML, the three static
+ * catalogue resources and the per-id convention/flavor profile sources.
+ * Returns the view as a `text/html;profile=mcp-app` content item (with
+ * its `_meta.ui` CSP) and each catalogue/profile as an
+ * `application/json` text content item; an unknown URI (including an
+ * unknown profile id) is `Resource not found` (-32602). */
 function readResourceContent(uri: string): McpResourceContent {
+  if (uri === MCP_APP_RESOURCE_URI) {
+    return {
+      uri,
+      mimeType: MCP_APP_MIME_TYPE,
+      text: MCP_APP_HTML,
+      _meta: MCP_APP_UI_META,
+    };
+  }
   let payload: unknown;
   if (uri === MCP_RESOURCE_SEQUENCES_URI) {
     payload = sequencesPayload();

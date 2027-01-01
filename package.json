@@ -73,8 +73,9 @@
     "./package.json": "./package.json"
   },
   "scripts": {
-    "build": "node scripts/sync-builtins.mjs --check && node scripts/sync-conventions.mjs --check && node scripts/sync-flavors.mjs --check && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/finalize-cjs.mjs && node scripts/check-artifact.mjs",
+    "build": "node scripts/build-mcp-app.mjs --check && tsc -p ui/tsconfig.json && node scripts/sync-builtins.mjs --check && node scripts/sync-conventions.mjs --check && node scripts/sync-flavors.mjs --check && tsc -p tsconfig.esm.json && tsc -p tsconfig.cjs.json && node scripts/finalize-cjs.mjs && node scripts/check-artifact.mjs",
     "prepack": "npm run build",
+    "build:app": "node scripts/build-mcp-app.mjs",
     "sync-builtins": "node scripts/sync-builtins.mjs",
     "sync-conventions": "node scripts/sync-conventions.mjs",
     "sync-flavors": "node scripts/sync-flavors.mjs",
@@ -89,7 +90,9 @@
     "rhoella-cldr": "^0.2.44"
   },
   "devDependencies": {
+    "@modelcontextprotocol/ext-apps": "2.2.0",
     "@types/node": "^26.6.12",
+    "esbuild": "0.28.2",
     "tsx": "^4.23.16",
     "typescript": "^7.1.2"
   }

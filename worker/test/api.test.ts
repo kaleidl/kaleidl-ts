@@ -19,6 +19,9 @@ import openapi from "../openapi.json" with { type: "json" };
 import packageJson from "../../package.json" with { type: "json" };
 import { convention, conventions, flavor, flavors, lint } from "../../src/index.js";
 import {
+  MCP_APP_MIME_TYPE,
+  MCP_APP_RESOURCE_URI,
+  MCP_APP_UI_META,
   MCP_CACHE_SCOPE,
   MCP_DISCOVER_TTL_MS,
   MCP_PROMPTS,
@@ -31,6 +34,7 @@ import {
   MCP_TOOLS_LIST_TTL_MS,
   META_SERVER_INFO,
 } from "../../src/mcp-tools.js";
+import { MCP_APP_HTML } from "../../src/mcp-app-html.js";
 import { validateJsonSchema } from "../../test/support/json-schema.js";
 import { loadLmlWithBase } from "../../src/node.js";
 import {
@@ -1313,6 +1317,79 @@ test("POST /mcp resources/list, resources/templates/list and resources/read (leg
   assert.equal(modernUnknownBody.error.code, -32602);
   assert.equal(modernUnknownBody.error.message, "Resource not found");
   assert.deepEqual(modernUnknownBody.error.data, { uri: "kaleidl://nope" });
+});
+
+test("POST /mcp serves the MCP Apps label view (legacy and modern)", async () => {
+  const fetch = stubApp();
+  const serverInfoMeta = {
+    [META_SERVER_INFO]: { name: "kaleidl", version: packageJson.version },
+  };
+  const viewTools = ["label_document", "explain_label", "lint_document", "label_report"];
+
+  // tools/list: the four labeling tools declare _meta.ui.resourceUri in
+  // both eras; no other tool carries _meta.
+  const legacyTools = await rpcBody(
+    await mcpPost(fetch, jsonRpcRequest(1, "tools/list")),
+  );
+  assert.deepEqual(
+    legacyTools.result.tools.filter((tool: any) => tool._meta !== undefined).map((tool: any) => tool.name),
+    viewTools,
+  );
+  for (const tool of legacyTools.result.tools) {
+    if (viewTools.includes(tool.name)) {
+      assert.deepEqual(tool._meta, { ui: { resourceUri: MCP_APP_RESOURCE_URI } });
+    } else {
+      assert.equal(tool._meta, undefined, `${tool.name} carries no _meta`);
+    }
+  }
+  const modernTools = await rpcBody(await modernPost(fetch, modernRpc(2, "tools/list")));
+  assert.deepEqual(modernTools.result.tools, legacyTools.result.tools);
+
+  // resources/list advertises the view with the mcp-app MIME type and the
+  // default-deny CSP, after the three JSON catalogue resources.
+  const listed = await rpcBody(await mcpPost(fetch, jsonRpcRequest(3, "resources/list")));
+  assert.deepEqual(
+    listed.result.resources.map((resource: any) => resource.uri),
+    ["kaleidl://sequences", "kaleidl://conventions", "kaleidl://flavors", MCP_APP_RESOURCE_URI],
+  );
+  const view = listed.result.resources.find((resource: any) => resource.uri === MCP_APP_RESOURCE_URI);
+  assert.ok(view);
+  assert.equal(view.mimeType, MCP_APP_MIME_TYPE);
+  assert.deepEqual(view._meta, MCP_APP_UI_META);
+
+  // Legacy resources/read: the bundled self-contained HTML page.
+  const legacyRead = await rpcBody(
+    await mcpPost(fetch, jsonRpcRequest(4, "resources/read", { uri: MCP_APP_RESOURCE_URI })),
+  );
+  assert.equal(legacyRead.result.contents.length, 1);
+  const legacyContent = legacyRead.result.contents[0];
+  assert.equal(legacyContent.uri, MCP_APP_RESOURCE_URI);
+  assert.equal(legacyContent.mimeType, MCP_APP_MIME_TYPE);
+  assert.equal(legacyContent.text, MCP_APP_HTML);
+  assert.deepEqual(legacyContent._meta, MCP_APP_UI_META);
+  assert.ok(legacyContent.text.startsWith("<!DOCTYPE html>"));
+  assert.match(legacyContent.text, /ui\/notifications\/tool-result/);
+  assert.equal(legacyContent.text.match(/<script\b/gi)?.length, 1);
+  assert.doesNotMatch(legacyContent.text, /<script\b[^>]*\bsrc\s*=/i);
+  assert.doesNotMatch(legacyContent.text, /<link\b/i);
+  assert.doesNotMatch(legacyContent.text, /@import/i);
+
+  // Modern resources/read: resultType, serverInfo, ttlMs, cacheScope and
+  // the Mcp-Name header mirroring the ui:// URI.
+  const modernRead = await modernPost(
+    fetch,
+    modernRpc(5, "resources/read", { uri: MCP_APP_RESOURCE_URI }),
+  );
+  assert.equal(modernRead.status, 200);
+  const modernBody = await rpcBody(modernRead);
+  assert.equal(modernBody.result.resultType, "complete");
+  assert.equal(modernBody.result.ttlMs, MCP_RESOURCES_READ_TTL_MS);
+  assert.equal(modernBody.result.cacheScope, MCP_CACHE_SCOPE);
+  assert.deepEqual(modernBody.result._meta, serverInfoMeta);
+  assert.equal(modernBody.result.contents[0].uri, MCP_APP_RESOURCE_URI);
+  assert.equal(modernBody.result.contents[0].mimeType, MCP_APP_MIME_TYPE);
+  assert.equal(modernBody.result.contents[0].text, MCP_APP_HTML);
+  assert.deepEqual(modernBody.result.contents[0]._meta, MCP_APP_UI_META);
 });
 
 test("POST /mcp prompts/list and prompts/get (legacy and modern)", async () => {
