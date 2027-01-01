@@ -1,0 +1,152 @@
+name: deploy-worker
+
+# One-click deploy of the hosted API + MCP Worker (`worker/`) to
+# api.kaleidl.org (kaleidl/kaleidl-ts#172, part of the owner-gated
+# deployment kaleidl/kaleidl-ts#164): builds the wasm core at
+# $WASM_CORE_REF (the same pin as ci.yml and release.yml), runs the
+# worker tests, deploys from `worker/` with Wrangler, then verifies the
+# live deployment with worker/verify-live.sh.
+#
+# Prerequisites, owned by the repository owner (this workflow never
+# creates DNS records or secrets):
+# - repository secrets CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID
+#   (the token needs Workers Scripts: Edit on the Cloudflare account);
+# - the kaleidl.org zone reachable from that account — the custom-domain
+#   route in worker/wrangler.toml creates the DNS record and certificate,
+#   or the zone-route alternative documented in worker/README.md.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-worker
+  cancel-in-progress: false
+
+env:
+  # Keep equal to ci.yml's and release.yml's WASM_CORE_REF: the fleet pin
+  # wave moves all three and kaleidl-testsuite's tools/check_pins.sh
+  # compares them (kaleidl/kaleidl-rs#128).
+  WASM_CORE_REF: "f946b959d82869be4ae5eb151eef76400c457789"
+  # Pinned Wrangler: fetched by npx at deploy time, not a package
+  # dependency.
+  WRANGLER_VERSION: "4.177.0"
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      # Fail fast and clearly before the wasm build when the owner has not
+      # added the Cloudflare secrets yet.
+      - name: Require the Cloudflare repository secrets
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          set -eu
+          missing=""
+          if [ -z "${CLOUDFLARE_API_TOKEN:-}" ]; then
+            missing="$missing CLOUDFLARE_API_TOKEN"
+          fi
+          if [ -z "${CLOUDFLARE_ACCOUNT_ID:-}" ]; then
+            missing="$missing CLOUDFLARE_ACCOUNT_ID"
+          fi
+          if [ -n "$missing" ]; then
+            echo "::error::Missing repository secret(s):$missing. Add them under Settings -> Secrets and variables -> Actions; see worker/README.md (Deploy)."
+            echo "Missing repository secret(s):$missing" >&2
+            exit 1
+          fi
+      - uses: actions/checkout@v7
+      - name: Check out the kaleidl-rs core at $WASM_CORE_REF
+        uses: actions/checkout@v7
+        with:
+          repository: kaleidl/kaleidl-rs
+          ref: ${{ env.WASM_CORE_REF }}
+          path: kaleidl-rs
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      # Same build profile and cache key as ci.yml's wasm-core job
+      # (kaleidl/kaleidl-rs#128).
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: kaleidl-rs/wasm -> kaleidl-rs/wasm/target
+          env-vars: WASM_CORE_REF
+          key: wasm-release-profile-v1
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "22"
+          cache: npm
+      - run: npm ci
+      - name: Build the wasm crate
+        working-directory: kaleidl-rs
+        env:
+          # The pinned core predates the wasm manifest's size-optimized
+          # [profile.release] (kaleidl/kaleidl-rs#128): pass the same
+          # settings as cargo env for the pinned build.
+          CARGO_PROFILE_RELEASE_OPT_LEVEL: z
+          CARGO_PROFILE_RELEASE_LTO: "true"
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "1"
+          CARGO_PROFILE_RELEASE_PANIC: abort
+          CARGO_PROFILE_RELEASE_STRIP: "true"
+        run: cargo build --manifest-path wasm/Cargo.toml --release --target wasm32-unknown-unknown
+      - name: Cache wasm-bindgen-cli
+        uses: actions/cache@v6
+        with:
+          path: ~/.cargo/bin/wasm-bindgen
+          key: wasm-bindgen-cli-${{ hashFiles('kaleidl-rs/wasm/Cargo.lock') }}
+      # Generate into the repository's wasm/ directory: the Worker imports
+      # ../../wasm/kaleidl_wasm.js and ../../wasm/kaleidl_wasm_bg.wasm.
+      - name: Generate the wasm bindings (wasm-bindgen --target web)
+        working-directory: kaleidl-rs
+        run: |
+          set -euo pipefail
+          version=$(awk '/^name = "wasm-bindgen"$/ {getline; gsub(/version = |"/, ""); print; exit}' wasm/Cargo.lock)
+          if [ ! -x "$HOME/.cargo/bin/wasm-bindgen" ] || ! "$HOME/.cargo/bin/wasm-bindgen" --version | grep -q "$version"; then
+            # The rust cache can restore a wasm-bindgen built for another
+            # lock version: --force lets the matching CLI replace it.
+            cargo install wasm-bindgen-cli --version "$version" --locked --force
+          fi
+          wasm-bindgen --target web --out-dir ../wasm \
+            wasm/target/wasm32-unknown-unknown/release/kaleidl_wasm.wasm
+      # Pinned binaryen (version_134.a) with a verified checksum
+      # (kaleidl/kaleidl-rs#128).
+      - name: Install binaryen (wasm-opt)
+        run: |
+          set -euo pipefail
+          tarball=binaryen-version_134.a-x86_64-linux.tar.gz
+          curl -fsSL --retry 5 --retry-all-errors \
+            "https://github.com/WebAssembly/binaryen/releases/download/version_134.a/$tarball" \
+            -o "/tmp/$tarball"
+          echo "1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd  /tmp/$tarball" | sha256sum -c -
+          tar -xzf "/tmp/$tarball" -C /tmp
+          echo "/tmp/binaryen-version_134.a/bin" >> "$GITHUB_PATH"
+      - name: Optimize the wasm core (wasm-opt -Oz)
+        run: |
+          set -euo pipefail
+          # strip = true removes the target_features section, so pass the
+          # default wasm32-unknown-unknown feature set Rust emits
+          # (kaleidl/kaleidl-rs#128).
+          wasm-opt -Oz \
+            --enable-mutable-globals \
+            --enable-nontrapping-float-to-int \
+            --enable-bulk-memory \
+            --enable-sign-ext \
+            --enable-reference-types \
+            --enable-multivalue \
+            wasm/kaleidl_wasm_bg.wasm -o wasm/kaleidl_wasm_bg.wasm.opt
+          mv wasm/kaleidl_wasm_bg.wasm.opt wasm/kaleidl_wasm_bg.wasm
+      - name: Run the hosted API worker tests against the wasm core
+        env:
+          KALEIDL_WASM_PKG: ${{ github.workspace }}/wasm
+        run: bash worker/test.sh
+      - name: Deploy the Worker
+        working-directory: worker
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: "false"
+        run: npx --yes "wrangler@${WRANGLER_VERSION}" deploy
+      - name: Verify the live deployment (worker/verify-live.sh)
+        run: sh worker/verify-live.sh

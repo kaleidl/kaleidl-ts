@@ -19,8 +19,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
+import * as http from "node:http";
 import * as path from "node:path";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import * as yaml from "js-yaml";
 
 const ROOT = path.resolve(import.meta.dirname ?? ".", "..");
@@ -28,6 +29,9 @@ const PACKAGE_JSON = path.join(ROOT, "package.json");
 const SERVER_JSON = path.join(ROOT, "server.json");
 const SKILL_DIR = path.join(ROOT, "skills", "kaleidl-labeling");
 const SKILL = path.join(SKILL_DIR, "SKILL.md");
+const WORKFLOWS = path.join(ROOT, ".github", "workflows");
+const DEPLOY_WORKFLOW = path.join(WORKFLOWS, "deploy-worker.yml");
+const VERIFY_LIVE = path.join(ROOT, "worker", "verify-live.sh");
 /** The pinned MCP Registry schema `server.json` declares and CI validates. */
 const MCP_REGISTRY_SCHEMA =
   "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json";
@@ -134,4 +138,258 @@ test("the publish-mcp workflow publishes the manifest with GitHub OIDC", () => {
   assert.match(workflow, /cosign verify-blob/, "verifies the publisher download");
   assert.match(workflow, /mcp-publisher login github-oidc/, "authenticates with GitHub OIDC");
   assert.match(workflow, /mcp-publisher publish server\.json/, "publishes server.json");
+});
+
+/** The 40-hex commit a workflow pins as WASM_CORE_REF. */
+function wasmCoreRef(file: string): string {
+  const text = fs.readFileSync(file, "utf-8");
+  const match = /^\s*WASM_CORE_REF:\s*"([0-9a-f]{40})"\s*$/m.exec(text);
+  assert.ok(match, `${path.basename(file)} pins WASM_CORE_REF`);
+  return match[1];
+}
+
+// The deploy workflow (kaleidl/kaleidl-ts#172, owner-gated deployment
+// kaleidl/kaleidl-ts#164): the same wasm core pin and build as
+// ci.yml/release.yml, the worker tests, a Wrangler deploy with both
+// Cloudflare secrets, and the live verification script.
+test("the deploy-worker workflow builds the pinned wasm core, deploys and verifies", () => {
+  const workflow = fs.readFileSync(DEPLOY_WORKFLOW, "utf-8");
+  assert.match(workflow, /^on:\n  workflow_dispatch:/m, "dispatchable by hand only");
+  assert.doesNotMatch(workflow, /^\s*push:/m, "never deploys on push");
+  assert.match(workflow, /^permissions:\n  contents: read$/m, "contents: read only");
+
+  // The wasm core is built from the same commit ci.yml and release.yml pin.
+  assert.equal(wasmCoreRef(DEPLOY_WORKFLOW), wasmCoreRef(path.join(WORKFLOWS, "ci.yml")));
+  assert.equal(wasmCoreRef(DEPLOY_WORKFLOW), wasmCoreRef(path.join(WORKFLOWS, "release.yml")));
+  assert.match(workflow, /repository: kaleidl\/kaleidl-rs/);
+  assert.match(workflow, /ref: \$\{\{ env\.WASM_CORE_REF \}\}/);
+  assert.match(workflow, /targets: wasm32-unknown-unknown/);
+  assert.match(workflow, /cargo build --manifest-path wasm\/Cargo\.toml --release --target wasm32-unknown-unknown/);
+  assert.match(workflow, /CARGO_PROFILE_RELEASE_OPT_LEVEL: z/);
+  assert.match(workflow, /wasm-bindgen --target web --out-dir \.\.\/wasm/);
+  assert.match(workflow, /binaryen-version_134\.a-x86_64-linux\.tar\.gz/);
+  assert.match(workflow, /1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd {2}\/tmp\/\$tarball/);
+  assert.match(workflow, /wasm-opt -Oz/);
+
+  // The worker tests run against the built core, then Wrangler deploys
+  // from worker/ with both Cloudflare secrets, then the live check runs.
+  assert.match(workflow, /KALEIDL_WASM_PKG: \$\{\{ github\.workspace \}\}\/wasm/);
+  assert.match(workflow, /run: bash worker\/test\.sh/);
+  assert.match(workflow, /working-directory: worker/);
+  assert.match(workflow, /secrets\.CLOUDFLARE_API_TOKEN/);
+  assert.match(workflow, /secrets\.CLOUDFLARE_ACCOUNT_ID/);
+  assert.match(workflow, /npx --yes "wrangler@\$\{WRANGLER_VERSION\}" deploy/);
+  assert.match(workflow, /run: sh worker\/verify-live\.sh/);
+
+  // A clear failure before the build when either secret is missing.
+  assert.match(workflow, /\[ -z "\$\{CLOUDFLARE_API_TOKEN:-\}" \]/);
+  assert.match(workflow, /\[ -z "\$\{CLOUDFLARE_ACCOUNT_ID:-\}" \]/);
+  assert.match(workflow, /Missing repository secret\(s\):\$missing/);
+  assert.match(workflow, /exit 1/);
+});
+
+test("worker/verify-live.sh is a POSIX shell script for the API contract", () => {
+  const script = fs.readFileSync(VERIFY_LIVE, "utf-8");
+  assert.match(script, /^#!\/bin\/sh\n/, "declares a POSIX sh shebang");
+  assert.match(script, /https:\/\/api\.kaleidl\.org/, "defaults to the deployed API");
+  assert.match(script, /--base/, "takes a --base URL");
+  assert.match(script, /GET \/health /);
+  assert.match(script, /GET \/openapi\.json /);
+  assert.match(script, /GET \/conventions /);
+  assert.match(script, /GET \/flavors /);
+  assert.match(script, /POST \/label /);
+  assert.match(script, /POST \/lint-document /);
+  assert.match(script, /POST \/label-report /);
+  assert.match(script, /POST \/mcp /);
+  assert.match(script, /server\/discover/);
+  assert.match(script, /2026-07-28/);
+  assert.match(script, /label_document/);
+  assert.ok((fs.statSync(VERIFY_LIVE).mode & 0o111) !== 0, "is executable");
+  if (process.platform !== "win32") {
+    execFileSync("sh", ["-n", VERIFY_LIVE], { stdio: "pipe" });
+  }
+});
+
+/** A local stand-in for the deployed API: the live contract's responses,
+ * answering 400 when a request is not the shape verify-live.sh sends. */
+async function startStubApi(options: { healthVersion?: string } = {}) {
+  const pkg = readJson(PACKAGE_JSON);
+  const healthVersion = options.healthVersion ?? pkg.version;
+  const clauseLabels = {
+    scope: { assignment: "1", reference: "Clause 1" },
+    requirements: { assignment: "2", reference: "Clause 2" },
+  };
+  const server = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk as Buffer);
+    const raw = Buffer.concat(chunks).toString("utf-8");
+    const send = (status: number, body: unknown) => {
+      res.writeHead(status, { "content-type": "application/json", connection: "close" });
+      res.end(JSON.stringify(body));
+    };
+    const badRequest = (message: string) =>
+      send(400, { error: { code: "KALEIDL_INVALID_REQUEST", message } });
+    const url = new URL(req.url ?? "/", "http://127.0.0.1");
+    let body: any;
+    try {
+      body = raw === "" ? undefined : JSON.parse(raw);
+    } catch {
+      return badRequest("body is not JSON");
+    }
+    switch (`${req.method} ${url.pathname}`) {
+      case "GET /health":
+        return send(200, { status: "ok", version: healthVersion });
+      case "GET /openapi.json":
+        return send(200, { openapi: "3.1.0", paths: { "/label": {}, "/mcp": {} } });
+      case "GET /conventions":
+        return send(200, {
+          conventions: Array.from({ length: 7 }, (_, i) => ({ id: `convention-${i}`, title: "t", description: "d" })),
+        });
+      case "GET /flavors":
+        return send(200, {
+          flavors: Array.from({ length: 36 }, (_, i) => ({ id: `flavor-${i}`, title: "t", description: "d" })),
+        });
+      case "POST /label":
+        if (typeof body?.profile !== "string" || !body.profile.includes('LabelStyle "ISOClauseStyle"')) {
+          return badRequest("expected the ISO clause profile");
+        }
+        if (body.document?.root?.id !== "doc") {
+          return badRequest("expected the document tree");
+        }
+        return send(200, {
+          labels: clauseLabels,
+          manifest: { scope: { assignment: "1" }, requirements: { assignment: "2" } },
+        });
+      case "POST /lint-document":
+        if (body?.document?.root?.children?.[0]?.target !== "ghost") {
+          return badRequest("expected the dangling-target document");
+        }
+        return send(200, {
+          findings: [
+            { code: "dangling_target", severity: "error", element: "c1", message: "Element 'c1' targets unknown element id 'ghost'." },
+          ],
+        });
+      case "POST /label-report":
+        if (typeof body?.profile !== "string" || body.document?.root?.id !== "doc") {
+          return badRequest("expected the profile and document");
+        }
+        return send(200, { labels: clauseLabels, anchors: {}, errors: [] });
+      case "POST /mcp": {
+        if (req.headers["mcp-protocol-version"] !== "2026-07-28" || req.headers["mcp-method"] !== body?.method) {
+          return send(400, {
+            jsonrpc: "2.0",
+            id: body?.id ?? null,
+            error: { code: -32020, message: "Header mismatch" },
+          });
+        }
+        const meta = {
+          "io.modelcontextprotocol/serverInfo": { name: "kaleidl", version: pkg.version },
+        };
+        if (body.method === "server/discover") {
+          return send(200, {
+            jsonrpc: "2.0",
+            id: body.id,
+            result: {
+              resultType: "complete",
+              supportedVersions: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
+              capabilities: {
+                tools: { listChanged: false },
+                resources: { listChanged: false },
+                prompts: { listChanged: false },
+              },
+              _meta: meta,
+            },
+          });
+        }
+        if (body.method === "tools/call" && body.params?.name === "label_document") {
+          if (req.headers["mcp-name"] !== "label_document") {
+            return badRequest("Mcp-Name must be label_document");
+          }
+          return send(200, {
+            jsonrpc: "2.0",
+            id: body.id,
+            result: {
+              resultType: "complete",
+              content: [{ type: "text", text: JSON.stringify(clauseLabels) }],
+              structuredContent: clauseLabels,
+              _meta: meta,
+            },
+          });
+        }
+        return badRequest("unexpected MCP method");
+      }
+      default:
+        return send(404, { error: { code: "KALEIDL_NOT_FOUND", message: "no route" } });
+    }
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  assert.ok(address !== null && typeof address === "object", "the stub server bound a port");
+  return { server, base: `http://127.0.0.1:${address.port}` };
+}
+
+function closeServer(server: http.Server): Promise<void> {
+  return new Promise<void>((resolve, reject) =>
+    server.close((error) => (error ? reject(error) : resolve())),
+  );
+}
+
+/** Runs verify-live.sh asynchronously — the stub API lives in this
+ * process, so the event loop must stay free while the script runs. */
+function runVerifyLive(base: string): Promise<{ status: number | null; output: string }> {
+  return new Promise((resolve) => {
+    execFile("sh", [VERIFY_LIVE, "--base", base], { cwd: ROOT, encoding: "utf-8" }, (error, stdout, stderr) => {
+      const code = error === null ? 0 : typeof error.code === "number" ? error.code : 1;
+      resolve({ status: code, output: `${stdout}${stderr}` });
+    });
+  });
+}
+
+test("worker/verify-live.sh passes against a healthy API and reports failures", async (t) => {
+  if (process.platform === "win32") {
+    t.skip("POSIX shell script");
+    return;
+  }
+  const { server, base } = await startStubApi();
+  try {
+    const ok = await runVerifyLive(base);
+    assert.equal(ok.status, 0, ok.output);
+    assert.match(ok.output, /verify-live: all 9 checks passed/);
+    for (const name of [
+      "GET /health",
+      "GET /openapi.json",
+      "GET /conventions",
+      "GET /flavors",
+      "POST /label",
+      "POST /lint-document",
+      "POST /label-report",
+      "POST /mcp server/discover",
+      "POST /mcp tools/call label_document",
+    ]) {
+      assert.ok(ok.output.includes(`ok   ${name}`), `reports ok for ${name}\n${ok.output}`);
+    }
+  } finally {
+    await closeServer(server);
+  }
+
+  // A wrong /health version fails with a readable report and a non-zero exit.
+  const wrong = await startStubApi({ healthVersion: "0.0.0" });
+  try {
+    const bad = await runVerifyLive(wrong.base);
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.output, /FAIL GET \/health/);
+    assert.match(bad.output, /expected status ok and version \d+\.\d+\.\d+/);
+    assert.match(bad.output, /verify-live: FAILED — 1 of 9 checks failed/);
+  } finally {
+    await closeServer(wrong.server);
+  }
+
+  // An unreachable base aborts after /health with a readable report.
+  const closed = await startStubApi();
+  const closedBase = closed.base;
+  await closeServer(closed.server);
+  const unreachable = await runVerifyLive(closedBase);
+  assert.notEqual(unreachable.status, 0);
+  assert.match(unreachable.output, /FAIL GET \/health/);
+  assert.match(unreachable.output, /is not reachable; aborting/);
 });
