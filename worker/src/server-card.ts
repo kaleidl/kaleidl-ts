@@ -68,6 +68,15 @@ export const MCP_SERVER_CARD_REPOSITORY = Object.freeze({
   id: "1474170620",
 });
 
+/** The card's icons (the same value as `server.json`'s `icons`). */
+export const MCP_SERVER_CARD_ICONS: readonly McpServerCardIcon[] = Object.freeze([
+  Object.freeze({
+    src: "https://www.kaleidl.org/favicon.svg",
+    sizes: ["any"],
+    mimeType: "image/svg+xml",
+  }),
+]);
+
 /** The hosted Streamable HTTP MCP endpoint the card's remote names. */
 export const MCP_SERVER_CARD_REMOTE_URL = "https://api.kaleidl.org/mcp";
 
@@ -87,6 +96,14 @@ export interface McpServerCardRemote {
   supportedProtocolVersions: string[];
 }
 
+/** One icon of a Server Card (`icons[]`). */
+export interface McpServerCardIcon {
+  src: string;
+  sizes?: readonly string[];
+  mimeType?: string;
+  theme?: "light" | "dark";
+}
+
 /** The SEP-2127 Server Card document. */
 export interface McpServerCard {
   $schema: string;
@@ -95,6 +112,7 @@ export interface McpServerCard {
   title: string;
   description: string;
   websiteUrl: string;
+  icons: { src: string; sizes: string[]; mimeType: string }[];
   repository: { url: string; source: string; id: string };
   remotes: McpServerCardRemote[];
 }
@@ -110,6 +128,7 @@ export function serverCard(version: string): McpServerCard {
     title: MCP_SERVER_CARD_TITLE,
     description: MCP_SERVER_CARD_DESCRIPTION,
     websiteUrl: MCP_SERVER_CARD_WEBSITE_URL,
+    icons: MCP_SERVER_CARD_ICONS.map((icon) => ({ ...icon, sizes: icon.sizes ? [...icon.sizes] : undefined })),
     repository: { ...MCP_SERVER_CARD_REPOSITORY },
     remotes: [
       {

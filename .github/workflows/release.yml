@@ -21,7 +21,6 @@ concurrency:
 
 permissions:
   contents: read
-  id-token: write
 
 env:
   # Keep equal to ci.yml's WASM_CORE_REF: the fleet pin wave moves both
@@ -32,6 +31,11 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       # Registry versions are forever: refuse a dispatch whose number is
@@ -113,3 +117,18 @@ jobs:
           KALEIDL_WASM_PKG: ${{ github.workspace }}/wasm
         run: node --experimental-strip-types --import tsx test/wasm-core.test.ts
       - run: npm publish
+      # GitHub artifact attestations for the published tarball and a
+      # CycloneDX SBOM (kaleidl/kaleidl-ts#182).
+      - name: Pack the published tarball
+        run: npm pack --json > /tmp/pack.json
+      - name: Generate the CycloneDX SBOM
+        run: npm sbom --sbom-format=cyclonedx > sbom.cdx.json
+      - name: Attest the tarball build provenance
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: kaleidl-*.tgz
+      - name: Attest the SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
+        with:
+          subject-path: kaleidl-*.tgz
+          sbom-path: sbom.cdx.json

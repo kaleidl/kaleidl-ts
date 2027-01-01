@@ -161,15 +161,16 @@ The MCP Server Card (SEP-2127, Extensions Track) lives at the reserved
   `https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json`:
   `$schema`, `name` (`io.github.kaleidl/kaleidl`, the MCP Registry
   name), `version` (`options.version`, the package version), `title`,
-  `description`, `websiteUrl`, `repository` (`{ url, source: "github",
-  id }`) and one `remotes` entry —
+  `description`, `websiteUrl`, `icons` (`[{ src, sizes, mimeType }]`,
+  the same list `server.json` declares), `repository` (`{ url,
+  source: "github", id }`) and one `remotes` entry —
   `{ "type": "streamable-http", "url": "https://api.kaleidl.org/mcp",
   "supportedProtocolVersions": ["2026-07-28", "2025-11-25",
   "2025-06-18", "2025-03-26"] }`. The card never enumerates tools,
   resources or prompts.
 - **Consistency**: `version` is the `/health` and `serverInfo.version`
-  value, `title` / `description` / `websiteUrl` / `repository` are
-  `server.json`'s, and the remote's `supportedProtocolVersions` is the
+  value, `title` / `description` / `websiteUrl` / `icons` / `repository`
+  are `server.json`'s, and the remote's `supportedProtocolVersions` is the
   exact `server/discover` `supportedVersions` list (modern first, then
   the legacy Streamable HTTP revisions).
 - **Headers**: the SEP-2127 CORS block (`Access-Control-Allow-Origin:

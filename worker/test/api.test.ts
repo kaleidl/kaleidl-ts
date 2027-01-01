@@ -60,6 +60,7 @@ import {
   MCP_SERVER_CARD_CACHE_CONTROL,
   MCP_SERVER_CARD_CORS_HEADERS,
   MCP_SERVER_CARD_DESCRIPTION,
+  MCP_SERVER_CARD_ICONS,
   MCP_SERVER_CARD_MIME_TYPE,
   MCP_SERVER_CARD_NAME,
   MCP_SERVER_CARD_REMOTE_URL,
@@ -376,6 +377,7 @@ test("GET /mcp/server-card serves the SEP-2127 Server Card", async () => {
     "title",
     "description",
     "websiteUrl",
+    "icons",
     "repository",
     "remotes",
   ]);
@@ -398,6 +400,14 @@ test("GET /mcp/server-card serves the SEP-2127 Server Card", async () => {
   assert.ok(card.description.length <= 100, "the schema's description maxLength");
   assert.equal(card.websiteUrl, "https://www.kaleidl.org");
   assert.equal(card.websiteUrl, MCP_SERVER_CARD_WEBSITE_URL);
+  assert.deepEqual(card.icons, [
+    {
+      src: "https://www.kaleidl.org/favicon.svg",
+      sizes: ["any"],
+      mimeType: "image/svg+xml",
+    },
+  ]);
+  assert.deepEqual(card.icons, MCP_SERVER_CARD_ICONS);
   assert.deepEqual(card.repository, {
     url: "https://github.com/kaleidl/kaleidl-ts",
     source: "github",
