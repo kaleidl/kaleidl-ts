@@ -295,18 +295,22 @@ claude mcp add kaleidl -- npx -y kaleidl mcp
 
 It answers `initialize`, `notifications/initialized`, `ping`,
 `tools/list`, `tools/call`, `resources/list`, `resources/read`,
-`resources/templates/list`, `prompts/list`, `prompts/get` (and the
-modern `2026-07-28` era's `server/discover`), and advertises twelve
-read-only tools (`annotations: { readOnlyHint: true, idempotentHint:
-true, openWorldHint: false }`), each with a `title` and a JSON Schema
-2020-12 `outputSchema`. A successful `tools/call` result carries the
-payload both in the text content item and as `structuredContent`; a
-tool error keeps `isError: true` and the `CODE: message` text and
-carries no `structuredContent`. The static catalogues are MCP resources
+`resources/templates/list`, `prompts/list`, `prompts/get`,
+`completion/complete` (and the modern `2026-07-28` era's
+`server/discover`), and advertises twelve read-only tools
+(`annotations: { readOnlyHint: true, idempotentHint: true,
+openWorldHint: false }`), each with a `title` and a JSON Schema 2020-12
+`outputSchema`. A successful `tools/call` result carries the payload
+both in the text content item and as `structuredContent`; a tool error
+keeps `isError: true` and the `CODE: message` text and carries no
+`structuredContent`. The static catalogues are MCP resources
 (`kaleidl://sequences`, `kaleidl://conventions`, `kaleidl://flavors`
 and the per-id `kaleidl://conventions/{id}` / `kaleidl://flavors/{id}`
-templates) and three worked prompts (`label-document`,
-`validate-profile`, `choose-profile`) are available:
+templates), three worked prompts (`label-document`,
+`validate-profile`, `choose-profile`) are available, and the
+`completions` capability makes `completion/complete` suggest
+prefix-filtered ids for the resource templates and prompt arguments.
+The tools:
 
 - `validate_profile` — load a profile from its source text and report
   `{ valid, instances?, errors: [{ code, message }] }` (an invalid

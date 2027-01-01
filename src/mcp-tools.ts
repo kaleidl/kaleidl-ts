@@ -29,12 +29,19 @@
  * The server also exposes the static catalogues as MCP resources
  * (`kaleidl://sequences`, `kaleidl://conventions`, `kaleidl://flavors`
  * and the per-id `kaleidl://conventions/{id}` / `kaleidl://flavors/{id}`
- * templates) and three worked prompts (`label-document`,
- * `validate-profile`, `choose-profile`).
+ * templates), three worked prompts (`label-document`,
+ * `validate-profile`, `choose-profile`) and MCP completions: the
+ * `completions` capability (`{}`) plus `completion/complete`, which
+ * suggests prefix-filtered values for the resource templates' `{id}`
+ * variables (the seven convention ids, the 36 flavor ids) and for the
+ * `choose-profile` prompt's `use_case` argument (the 43 built-in profile
+ * ids); every other prompt argument is free text and completes to an
+ * empty `values` list.
  *
  * Protocol failures are JSON-RPC errors (parse error -32700, invalid
  * request -32600, method not found -32601, invalid params -32602 —
- * including an unknown resource or prompt; 2026-07-28 adds
+ * including an unknown resource, prompt, resource template or completion
+ * argument; 2026-07-28 adds
  * `UnsupportedProtocolVersion` -32022, `HeaderMismatch` -32020 and
  * `MissingRequiredClientCapability` -32021); a tool that fails at run
  * time — a profile that does not load, a document that does not label,
@@ -117,6 +124,12 @@ export const MCP_RESOURCES_READ_TTL_MS = 300000;
 /** `ttlMs` on the 2026-era `prompts/list` result (the prompt library is
  * static). */
 export const MCP_PROMPTS_LIST_TTL_MS = 300000;
+
+/** The maximum number of values one `completion/complete` result
+ * suggests (MCP's completion response cap: at most 100 suggestions per
+ * response). `total` still reports the full match count and `hasMore` is
+ * true when matches were cut off. */
+export const MCP_COMPLETION_MAX_VALUES = 100;
 
 /** `cacheScope` on the cacheable 2026-era results: the responses are the
  * same for every caller and carry no user data. */
@@ -920,14 +933,59 @@ export const MCP_PROMPTS: McpPrompt[] = [
   },
 ];
 
+/** One `completion/complete` suggestion set: the suggested values (at
+ * most MCP_COMPLETION_MAX_VALUES), the total number of matches and
+ * whether more matches exist than were returned. */
+export interface McpCompletion {
+  values: string[];
+  total: number;
+  hasMore: boolean;
+}
+
+/** The result payload of a `completion/complete` request: the
+ * `completion` object both protocol eras carry. */
+export interface McpCompleteResult {
+  completion: McpCompletion;
+}
+
+/** The completion suggestions of each resource template's `{id}`
+ * variable, keyed by the template's URI: the catalogue ids in catalogue
+ * order (the seven convention ids and the 36 flavor ids). */
+export const MCP_RESOURCE_TEMPLATE_COMPLETIONS: Readonly<
+  Record<string, readonly string[]>
+> = Object.freeze({
+  [MCP_RESOURCE_CONVENTION_TEMPLATE]: Object.freeze(conventions().map((entry) => entry.id)),
+  [MCP_RESOURCE_FLAVOR_TEMPLATE]: Object.freeze(flavors().map((entry) => entry.id)),
+});
+
+/** The prompt arguments with an enumerable suggestion set, keyed by
+ * prompt name then argument name: `choose-profile`'s `use_case`
+ * suggests the built-in profile ids (the seven convention ids then the
+ * 36 flavor ids, in catalogue order). Every other prompt argument
+ * (`label-document`'s `profile` and `document`, `validate-profile`'s
+ * `profile`) is free text: `completion/complete` answers it with an
+ * empty `values` list. */
+export const MCP_PROMPT_ARGUMENT_COMPLETIONS: Readonly<
+  Record<string, Readonly<Record<string, readonly string[]>>>
+> = Object.freeze({
+  "choose-profile": Object.freeze({
+    use_case: Object.freeze([
+      ...MCP_RESOURCE_TEMPLATE_COMPLETIONS[MCP_RESOURCE_CONVENTION_TEMPLATE],
+      ...MCP_RESOURCE_TEMPLATE_COMPLETIONS[MCP_RESOURCE_FLAVOR_TEMPLATE],
+    ]),
+  }),
+});
+
 /** The default `capabilities` object of `initialize` and
- * `server/discover`: the twelve read-only tools, the static resources
- * and the prompts (none of which change during a session). */
+ * `server/discover`: the twelve read-only tools, the static resources,
+ * the prompts and the completions capability (none of which change
+ * during a session). */
 export function defaultCapabilities(): Record<string, unknown> {
   return {
     tools: {},
     resources: { listChanged: false },
     prompts: { listChanged: false },
+    completions: {},
   };
 }
 
@@ -950,8 +1008,9 @@ export interface McpServerOptions {
   defaultProtocolVersion?: string;
   /** The `capabilities` object of the `initialize` and `server/discover`
    * results; default `defaultCapabilities()` (`{ tools: {},
-   * resources: { listChanged: false }, prompts: { listChanged: false } }`);
-   * the hosted endpoint also sets `tools.listChanged: false`. */
+   * resources: { listChanged: false }, prompts: { listChanged: false },
+   * completions: {} }`); the hosted endpoint also sets
+   * `tools.listChanged: false`. */
   capabilities?: Record<string, unknown>;
 }
 
@@ -1676,13 +1735,142 @@ function promptsGetResult(params: unknown): McpPromptGetResult {
   };
 }
 
+/** Prefix-filters one completion suggestion set: case-insensitive prefix
+ * match in candidate order, the first MCP_COMPLETION_MAX_VALUES matches,
+ * the total match count and whether matches were cut off. An empty
+ * prefix matches every candidate. */
+function prefixMatches(candidates: readonly string[], prefix: string): McpCompletion {
+  const needle = prefix.toLowerCase();
+  const matches = candidates.filter((value) => value.toLowerCase().startsWith(needle));
+  const values = matches.slice(0, MCP_COMPLETION_MAX_VALUES);
+  return { values, total: matches.length, hasMore: values.length < matches.length };
+}
+
+/** The suggestion set one `completion/complete` reference completes
+ * from: a prompt argument's enumerable values (an empty list for a
+ * free-text argument) or a resource template's `{id}` variable (the
+ * catalogue ids). An unknown prompt name, an unknown resource template,
+ * an unknown argument name and an unknown ref type are invalid params
+ * (-32602), as the spec's error rules require. */
+function completionCandidates(
+  ref: Record<string, unknown>,
+  argumentName: string,
+): readonly string[] {
+  const type = ref.type;
+  if (typeof type !== "string") {
+    throw new RpcError(INVALID_PARAMS, 'Invalid params: "ref.type" must be a string');
+  }
+  switch (type) {
+    case "ref/prompt": {
+      const name = ref.name;
+      if (typeof name !== "string") {
+        throw new RpcError(INVALID_PARAMS, 'Invalid params: "ref.name" must be a string');
+      }
+      const prompt = MCP_PROMPTS.find((candidate) => candidate.name === name);
+      if (prompt === undefined) {
+        throw new RpcError(
+          INVALID_PARAMS,
+          `Invalid params: unknown prompt ${JSON.stringify(name)}`,
+        );
+      }
+      if (!prompt.arguments.some((argument) => argument.name === argumentName)) {
+        throw new RpcError(
+          INVALID_PARAMS,
+          `Invalid params: unknown argument ${JSON.stringify(argumentName)}`,
+        );
+      }
+      return MCP_PROMPT_ARGUMENT_COMPLETIONS[name]?.[argumentName] ?? [];
+    }
+    case "ref/resource": {
+      const uri = ref.uri;
+      if (typeof uri !== "string") {
+        throw new RpcError(INVALID_PARAMS, 'Invalid params: "ref.uri" must be a string');
+      }
+      if (!Object.prototype.hasOwnProperty.call(MCP_RESOURCE_TEMPLATE_COMPLETIONS, uri)) {
+        throw new RpcError(
+          INVALID_PARAMS,
+          `Invalid params: unknown resource template ${JSON.stringify(uri)}`,
+        );
+      }
+      // Each resource template has the single {id} variable.
+      if (argumentName !== "id") {
+        throw new RpcError(
+          INVALID_PARAMS,
+          `Invalid params: unknown argument ${JSON.stringify(argumentName)}`,
+        );
+      }
+      return MCP_RESOURCE_TEMPLATE_COMPLETIONS[uri];
+    }
+    default:
+      throw new RpcError(
+        INVALID_PARAMS,
+        `Invalid params: unknown ref type ${JSON.stringify(type)}`,
+      );
+  }
+}
+
+/** Validates a `completion/complete` request (shared by both eras) and
+ * computes the prefix-filtered suggestions for its reference's argument:
+ * returns `{ completion }` or throws a JSON-RPC error (a malformed
+ * request, a missing or non-string reference/argument field, an unknown
+ * prompt, an unknown resource template, an unknown argument name or an
+ * unknown ref type — all -32602). */
+function completeResult(params: unknown): McpCompleteResult {
+  if (!isObject(params)) {
+    throw new RpcError(
+      INVALID_PARAMS,
+      "Invalid params: completion/complete requires { ref, argument }",
+    );
+  }
+  const ref = params.ref;
+  if (!isObject(ref)) {
+    throw new RpcError(INVALID_PARAMS, 'Invalid params: "ref" must be an object');
+  }
+  const argument = params.argument;
+  if (!isObject(argument)) {
+    throw new RpcError(INVALID_PARAMS, 'Invalid params: "argument" must be an object');
+  }
+  if (typeof argument.name !== "string") {
+    throw new RpcError(INVALID_PARAMS, 'Invalid params: "argument.name" must be a string');
+  }
+  if (typeof argument.value !== "string") {
+    throw new RpcError(INVALID_PARAMS, 'Invalid params: "argument.value" must be a string');
+  }
+  if (params.context !== undefined) {
+    if (!isObject(params.context)) {
+      throw new RpcError(INVALID_PARAMS, 'Invalid params: "context" must be an object');
+    }
+    const contextArguments = params.context.arguments;
+    if (contextArguments !== undefined) {
+      if (!isObject(contextArguments)) {
+        throw new RpcError(
+          INVALID_PARAMS,
+          'Invalid params: "context.arguments" must be an object',
+        );
+      }
+      for (const [key, value] of Object.entries(contextArguments)) {
+        if (typeof value !== "string") {
+          throw new RpcError(
+            INVALID_PARAMS,
+            `Invalid params: "context.arguments" value for ${JSON.stringify(key)} must be a string`,
+          );
+        }
+      }
+    }
+  }
+  const candidates = completionCandidates(ref, argument.name);
+  return { completion: prefixMatches(candidates, argument.value) };
+}
+
 /** Serves one request under the 2026-07-28 per-request-metadata model:
  * validates `_meta`, dispatches `server/discover`, `ping`, `tools/list`,
  * `tools/call`, `resources/list`, `resources/read`,
- * `resources/templates/list`, `prompts/list` and `prompts/get`, and
- * shapes every result as `{ resultType: "complete", …, _meta:
- * { serverInfo } }` (the cacheable list/read results also carry `ttlMs`
- * and `cacheScope`). */
+ * `resources/templates/list`, `prompts/list`, `prompts/get` and
+ * `completion/complete`, and shapes every result as `{ resultType:
+ * "complete", …, _meta: { serverInfo } }` (the cacheable list/read
+ * results also carry `ttlMs` and `cacheScope`; `completion/complete` has
+ * no caching hints — the spec does not mark completion results
+ * cacheable). */
 async function handleModernRequest(
   responseId: string | number | null,
   method: string,
@@ -1777,6 +1965,16 @@ async function handleModernRequest(
         }),
       };
     }
+    case "completion/complete": {
+      // MCP 2026-07-28 does not mark completion results cacheable: no
+      // ttlMs / cacheScope.
+      const completion = completeResult(params);
+      return {
+        jsonrpc: "2.0",
+        id: responseId,
+        result: modernResult(options, { completion: completion.completion }),
+      };
+    }
     default:
       return jsonRpcErrorResponse(responseId, METHOD_NOT_FOUND, `Method not found: ${method}`);
   }
@@ -1862,6 +2060,8 @@ export async function handleMessage(
         return { jsonrpc: "2.0", id: responseId, result: { prompts: MCP_PROMPTS } };
       case "prompts/get":
         return { jsonrpc: "2.0", id: responseId, result: promptsGetResult(params) };
+      case "completion/complete":
+        return { jsonrpc: "2.0", id: responseId, result: completeResult(params) };
       default:
         return jsonRpcErrorResponse(responseId, METHOD_NOT_FOUND, `Method not found: ${method}`);
     }

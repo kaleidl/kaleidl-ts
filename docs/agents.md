@@ -65,7 +65,9 @@ content item); a tool error keeps `isError: true` and its `CODE: message`
 text and carries no `structuredContent`. It is dual-era: the modern
 `2026-07-28` revision (`server/discover`, per-request `_meta`, `resultType`,
 `ttlMs`/`cacheScope`) is served alongside the legacy initialize-based
-revisions (`2025-11-25` and earlier).
+revisions (`2025-11-25` and earlier). The capabilities also advertise
+`completions: {}`: `completion/complete` suggests prefix-filtered values for
+the resource templates and prompt arguments ([MCP completions](#mcp-completions)).
 
 ### MCP resources
 
@@ -81,6 +83,12 @@ profile templates, and an unknown resource is `-32602`.
 | One convention profile | `kaleidl://conventions/{id}` | `{ id, title, description, lml, yaml }` (`get_convention`) |
 | Metanorma flavor profiles | `kaleidl://flavors` | `{ flavors: [{ id, title, description }] }` (`list_flavors`) |
 | One Metanorma flavor profile | `kaleidl://flavors/{id}` | `{ id, title, description, lml, yaml }` (`get_flavor`) |
+
+The `{id}` variables of the two templates are completable: a
+`completion/complete` `ref/resource` for `kaleidl://conventions/{id}`
+suggests the seven convention ids and one for `kaleidl://flavors/{id}`
+suggests the 36 flavor ids, prefix-filtered case-insensitively
+([MCP completions](#mcp-completions)).
 
 ### MCP prompts
 
@@ -103,6 +111,22 @@ or in any MCP client's configuration (`command: "npx"`, `args: ["-y",
 "kaleidl", "mcp"]`), or in a project's `.mcp.json`. The protocol notes, client
 configuration and per-tool request/response examples are in
 [docs/mcp.md](mcp.md).
+
+### MCP completions
+
+The capabilities advertise `completions: {}`. `completion/complete` takes a
+`ref` (`ref/prompt` with a prompt `name`, or `ref/resource` with a resource
+template `uri`) and an `argument` (`{ name, value }`), and returns
+`{ completion: { values, total, hasMore } }` — prefix-filtered,
+case-insensitively, in catalogue order (empty `value` lists every suggestion;
+`values` is capped at 100). The enumerable arguments are the resource
+templates' `id` (the seven convention ids and the 36 flavor ids) and
+`choose-profile`'s `use_case` (the 43 built-in profile ids); every other
+prompt argument (`label-document`'s `profile` and `document`,
+`validate-profile`'s `profile`) is free text and answers `values: []`. An
+unknown prompt, resource template or argument name is `-32602`. The 2026-07-28
+result carries `resultType: "complete"` and `_meta` with no caching hints; the
+legacy result is `{ completion }`. `docs/mcp.md` has the examples.
 
 ### Hosted endpoint
 

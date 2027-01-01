@@ -592,6 +592,7 @@ test("POST /mcp initialize, notifications/initialized, ping and tools/list", asy
     tools: { listChanged: false },
     resources: { listChanged: false },
     prompts: { listChanged: false },
+    completions: {},
   });
   assert.deepEqual(initBody.result.serverInfo, { name: "kaleidl", version: packageJson.version });
   assert.equal(typeof initBody.result.instructions, "string");
@@ -833,6 +834,7 @@ test("POST /mcp 2026-07-28 server/discover returns versions, capabilities, serve
     tools: { listChanged: false },
     resources: { listChanged: false },
     prompts: { listChanged: false },
+    completions: {},
   });
   assert.equal(typeof result.instructions, "string");
   assert.ok(result.instructions.length > 0);
@@ -1390,6 +1392,156 @@ test("POST /mcp prompts/list and prompts/get (legacy and modern)", async () => {
     assert.equal(res.status, 400, JSON.stringify(params));
     assert.equal((await rpcBody(res)).error.code, -32602, JSON.stringify(params));
   }
+});
+
+test("POST /mcp completion/complete (legacy and modern)", async () => {
+  const fetch = stubApp();
+  const serverInfoMeta = {
+    [META_SERVER_INFO]: { name: "kaleidl", version: packageJson.version },
+  };
+  const conventionIds = conventions().map((entry) => entry.id);
+  const flavorIds = flavors().map((entry) => entry.id);
+  const profileIds = [...conventionIds, ...flavorIds];
+
+  // Legacy era: plain { completion } results with no resultType or _meta.
+  const legacyConventions = await rpcBody(
+    await mcpPost(
+      fetch,
+      jsonRpcRequest(1, "completion/complete", {
+        ref: { type: "ref/resource", uri: "kaleidl://conventions/{id}" },
+        argument: { name: "id", value: "" },
+      }),
+    ),
+  );
+  assert.deepEqual(legacyConventions.result, {
+    completion: { values: conventionIds, total: 7, hasMore: false },
+  });
+
+  // Resource-template ids are prefix-filtered case-insensitively.
+  const legacyFlavors = await rpcBody(
+    await mcpPost(
+      fetch,
+      jsonRpcRequest(2, "completion/complete", {
+        ref: { type: "ref/resource", uri: "kaleidl://flavors/{id}" },
+        argument: { name: "id", value: "I" },
+      }),
+    ),
+  );
+  assert.deepEqual(legacyFlavors.result.completion, {
+    values: flavorIds.filter((id) => id.startsWith("i")),
+    total: 10,
+    hasMore: false,
+  });
+
+  const legacyPrompt = await rpcBody(
+    await mcpPost(
+      fetch,
+      jsonRpcRequest(3, "completion/complete", {
+        ref: { type: "ref/prompt", name: "choose-profile" },
+        argument: { name: "use_case", value: "iso" },
+      }),
+    ),
+  );
+  assert.deepEqual(legacyPrompt.result, {
+    completion: { values: ["iso"], total: 1, hasMore: false },
+  });
+
+  const legacyFreeText = await rpcBody(
+    await mcpPost(
+      fetch,
+      jsonRpcRequest(4, "completion/complete", {
+        ref: { type: "ref/prompt", name: "label-document" },
+        argument: { name: "profile", value: "x" },
+      }),
+    ),
+  );
+  assert.deepEqual(legacyFreeText.result, {
+    completion: { values: [], total: 0, hasMore: false },
+  });
+
+  // Legacy era failures are -32602, HTTP 200.
+  for (const [index, params] of [
+    { ref: { type: "ref/prompt", name: "nope" }, argument: { name: "x", value: "" } },
+    { ref: { type: "ref/resource", uri: "kaleidl://nope" }, argument: { name: "id", value: "" } },
+    { ref: { type: "ref/prompt", name: "choose-profile" }, argument: { name: "nope", value: "" } },
+    {
+      ref: { type: "ref/resource", uri: "kaleidl://conventions/{id}" },
+      argument: { name: "foo", value: "" },
+    },
+    {},
+  ].entries()) {
+    const res = await mcpPost(fetch, jsonRpcRequest(10 + index, "completion/complete", params));
+    assert.equal(res.status, 200, JSON.stringify(params));
+    assert.equal((await rpcBody(res)).error.code, -32602, JSON.stringify(params));
+  }
+
+  // Modern era: resultType, serverInfo _meta and no caching hints (the spec
+  // does not mark completion results cacheable). Mcp-Method is required; no
+  // Mcp-Name header is needed for completion/complete.
+  const modernResource = await modernPost(
+    fetch,
+    modernRpc(20, "completion/complete", {
+      ref: { type: "ref/resource", uri: "kaleidl://conventions/{id}" },
+      argument: { name: "id", value: "i" },
+    }),
+  );
+  assert.equal(modernResource.status, 200);
+  const modernResourceBody = await rpcBody(modernResource);
+  assert.equal(modernResourceBody.result.resultType, "complete");
+  assert.deepEqual(modernResourceBody.result.completion, {
+    values: ["ietf-rfc", "ieee-sa"],
+    total: 2,
+    hasMore: false,
+  });
+  assert.equal(modernResourceBody.result.ttlMs, undefined);
+  assert.equal(modernResourceBody.result.cacheScope, undefined);
+  assert.deepEqual(modernResourceBody.result._meta, serverInfoMeta);
+  assert.deepEqual(Object.keys(modernResourceBody.result).sort(), [
+    "_meta",
+    "completion",
+    "resultType",
+  ]);
+
+  const modernPrompt = await modernPost(
+    fetch,
+    modernRpc(21, "completion/complete", {
+      ref: { type: "ref/prompt", name: "choose-profile" },
+      argument: { name: "use_case", value: "" },
+    }),
+  );
+  assert.equal(modernPrompt.status, 200);
+  const modernPromptBody = await rpcBody(modernPrompt);
+  assert.equal(modernPromptBody.result.resultType, "complete");
+  assert.deepEqual(modernPromptBody.result.completion, {
+    values: profileIds,
+    total: 43,
+    hasMore: false,
+  });
+  assert.deepEqual(modernPromptBody.result._meta, serverInfoMeta);
+
+  // Modern era failures are HTTP 400 with -32602.
+  for (const [index, params] of [
+    { ref: { type: "ref/prompt", name: "nope" }, argument: { name: "x", value: "" } },
+    { ref: { type: "ref/resource", uri: "kaleidl://nope" }, argument: { name: "id", value: "" } },
+    { ref: { type: "ref/prompt", name: "choose-profile" }, argument: { name: "nope", value: "" } },
+  ].entries()) {
+    const res = await modernPost(fetch, modernRpc(30 + index, "completion/complete", params));
+    assert.equal(res.status, 400, JSON.stringify(params));
+    assert.equal((await rpcBody(res)).error.code, -32602, JSON.stringify(params));
+  }
+
+  // A modern completion/complete without the Mcp-Method header is a header
+  // mismatch (HTTP 400, -32020).
+  const noMethod = await modernPost(
+    fetch,
+    modernRpc(40, "completion/complete", {
+      ref: { type: "ref/resource", uri: "kaleidl://conventions/{id}" },
+      argument: { name: "id", value: "" },
+    }),
+    { "mcp-method": null },
+  );
+  assert.equal(noMethod.status, 400);
+  assert.equal((await rpcBody(noMethod)).error.code, -32020);
 });
 
 // ---------------------------------------------------------------------------

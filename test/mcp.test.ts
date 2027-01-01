@@ -7,15 +7,16 @@
  * schemas, output schemas and annotations), tools/call success and error
  * paths for each tool (structuredContent validated against the tool's
  * outputSchema), the resources and prompts (list/read/templates/get),
- * plus the protocol errors (unknown method, invalid request, invalid
- * params, parse error).
+ * completions (completion/complete for resource-template ids and prompt
+ * arguments), plus the protocol errors (unknown method, invalid request,
+ * invalid params, parse error).
  */
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import * as fs from "node:fs";
 import * as path from "node:path";
 import { spawn, spawnSync } from "node:child_process";
-import { loadProfile, profileToLml } from "../src/index.js";
+import { conventions, flavors, loadProfile, profileToLml } from "../src/index.js";
 import {
   JSON_SCHEMA_DIALECT,
   MCP_CACHE_SCOPE,
@@ -205,6 +206,7 @@ const STDIO_CAPABILITIES = {
   tools: {},
   resources: { listChanged: false },
   prompts: { listChanged: false },
+  completions: {},
 };
 
 /** The annotations of every Kaleidl tool: read-only, idempotent and
@@ -1540,6 +1542,232 @@ test("prompts/list and prompts/get serve the three worked prompts", async (t) =>
   assert.equal(client.stderrText(), "");
 });
 
+test("completion/complete suggests resource-template ids and prompt arguments", async (t) => {
+  const client = startMcp(t);
+
+  const completion = async (
+    id: number,
+    ref: unknown,
+    argument: unknown,
+    extra: Record<string, unknown> = {},
+  ): Promise<any> => {
+    const response = await client.call(
+      request(id, "completion/complete", { ref, argument, ...extra }),
+    );
+    assert.equal(response.error, undefined, JSON.stringify(response));
+    assert.deepEqual(Object.keys(response.result), ["completion"]);
+    return response.result.completion;
+  };
+
+  const conventionIds = conventions().map((entry) => entry.id);
+  const flavorIds = flavors().map((entry) => entry.id);
+  assert.deepEqual(conventionIds, [
+    "ietf-rfc",
+    "ieee-sa",
+    "legal",
+    "patents",
+    "academic",
+    "book",
+    "markdown-docs",
+  ]);
+  assert.equal(flavorIds.length, 36);
+  assert.equal(flavorIds[0], "bipm");
+  assert.equal(flavorIds[35], "wmo");
+
+  // Resource template kaleidl://conventions/{id}: the seven convention ids in
+  // catalogue order, prefix-filtered case-insensitively by argument.value.
+  const conventionRef = { type: "ref/resource", uri: "kaleidl://conventions/{id}" };
+  assert.deepEqual(
+    await completion(1, conventionRef, { name: "id", value: "" }),
+    { values: conventionIds, total: 7, hasMore: false },
+  );
+  assert.deepEqual(
+    await completion(2, conventionRef, { name: "id", value: "i" }),
+    { values: ["ietf-rfc", "ieee-sa"], total: 2, hasMore: false },
+  );
+  assert.deepEqual(
+    await completion(3, conventionRef, { name: "id", value: "IEEE" }),
+    { values: ["ieee-sa"], total: 1, hasMore: false },
+  );
+  assert.deepEqual(
+    await completion(4, conventionRef, { name: "id", value: "zzz" }),
+    { values: [], total: 0, hasMore: false },
+  );
+
+  // Resource template kaleidl://flavors/{id}: the 36 flavor ids.
+  const flavorRef = { type: "ref/resource", uri: "kaleidl://flavors/{id}" };
+  assert.deepEqual(
+    await completion(5, flavorRef, { name: "id", value: "" }),
+    { values: flavorIds, total: 36, hasMore: false },
+  );
+  assert.deepEqual(
+    await completion(6, flavorRef, { name: "id", value: "I" }),
+    {
+      values: flavorIds.filter((id) => id.startsWith("i")),
+      total: 10,
+      hasMore: false,
+    },
+  );
+  assert.deepEqual(
+    await completion(7, flavorRef, { name: "id", value: "iso" }),
+    { values: ["iso"], total: 1, hasMore: false },
+  );
+  // The filter is a prefix match, not a substring match.
+  assert.deepEqual(
+    await completion(8, flavorRef, { name: "id", value: "wf" }),
+    { values: [], total: 0, hasMore: false },
+  );
+
+  // Prompt argument choose-profile/use_case: the built-in profile ids
+  // (convention ids then flavor ids), prefix-filtered the same way.
+  const chooseRef = { type: "ref/prompt", name: "choose-profile" };
+  const profileIds = [...conventionIds, ...flavorIds];
+  assert.deepEqual(
+    await completion(9, chooseRef, { name: "use_case", value: "" }),
+    { values: profileIds, total: 43, hasMore: false },
+  );
+  assert.deepEqual(
+    await completion(10, chooseRef, { name: "use_case", value: "is" }),
+    { values: ["iso"], total: 1, hasMore: false },
+  );
+  assert.deepEqual(
+    await completion(11, chooseRef, { name: "use_case", value: "I" }),
+    {
+      values: profileIds.filter((id) => id.startsWith("i")),
+      total: 12,
+      hasMore: false,
+    },
+  );
+  // context.arguments (already-resolved arguments) is accepted and does not
+  // change the suggestion set.
+  assert.deepEqual(
+    await completion(
+      12,
+      chooseRef,
+      { name: "use_case", value: "ie" },
+      { context: { arguments: { profile: "anything" } } },
+    ),
+    {
+      values: profileIds.filter((id) => id.startsWith("ie")),
+      total: 5,
+      hasMore: false,
+    },
+  );
+
+  // Free-text prompt arguments complete to an empty value list.
+  const freeText: Array<[string, string]> = [
+    ["label-document", "profile"],
+    ["label-document", "document"],
+    ["validate-profile", "profile"],
+  ];
+  for (const [index, [promptName, argumentName]] of freeText.entries()) {
+    for (const value of ["", "x"]) {
+      assert.deepEqual(
+        await completion(
+          13 + index * 2,
+          { type: "ref/prompt", name: promptName },
+          { name: argumentName, value },
+        ),
+        { values: [], total: 0, hasMore: false },
+        `${promptName}/${argumentName} value ${JSON.stringify(value)}`,
+      );
+    }
+  }
+
+  // Unknown prompt, unknown argument, unknown resource template, unknown ref
+  // type and malformed requests are invalid params (-32602).
+  const invalidCases: Array<[unknown, RegExp]> = [
+    [
+      { ref: { type: "ref/prompt", name: "nope" }, argument: { name: "x", value: "" } },
+      /unknown prompt "nope"/,
+    ],
+    [{ ref: chooseRef, argument: { name: "nope", value: "" } }, /unknown argument "nope"/],
+    [
+      { ref: { type: "ref/prompt", name: "label-document" }, argument: { name: "use_case", value: "" } },
+      /unknown argument "use_case"/,
+    ],
+    [
+      { ref: { type: "ref/resource", uri: "kaleidl://nope" }, argument: { name: "id", value: "" } },
+      /unknown resource template "kaleidl:\/\/nope"/,
+    ],
+    [
+      { ref: { type: "ref/resource", uri: "kaleidl://conventions" }, argument: { name: "id", value: "" } },
+      /unknown resource template/,
+    ],
+    [
+      { ref: { type: "ref/resource", uri: "kaleidl://sequences" }, argument: { name: "id", value: "" } },
+      /unknown resource template/,
+    ],
+    [
+      {
+        ref: { type: "ref/resource", uri: "kaleidl://conventions/ietf-rfc" },
+        argument: { name: "id", value: "" },
+      },
+      /unknown resource template/,
+    ],
+    [{ ref: conventionRef, argument: { name: "foo", value: "" } }, /unknown argument "foo"/],
+    [
+      { ref: { type: "ref/other" }, argument: { name: "id", value: "" } },
+      /unknown ref type "ref\/other"/,
+    ],
+    [{ argument: { name: "id", value: "" } }, /"ref" must be an object/],
+    [{ ref: "nope", argument: { name: "id", value: "" } }, /"ref" must be an object/],
+    [{ ref: conventionRef }, /"argument" must be an object/],
+    [{ ref: conventionRef, argument: "nope" }, /"argument" must be an object/],
+    [
+      { ref: { name: "choose-profile" }, argument: { name: "use_case", value: "" } },
+      /"ref\.type" must be a string/,
+    ],
+    [
+      { ref: { type: "ref/prompt" }, argument: { name: "use_case", value: "" } },
+      /"ref\.name" must be a string/,
+    ],
+    [
+      { ref: { type: "ref/resource" }, argument: { name: "id", value: "" } },
+      /"ref\.uri" must be a string/,
+    ],
+    [{ ref: chooseRef, argument: { value: "" } }, /"argument\.name" must be a string/],
+    [{ ref: chooseRef, argument: { name: "use_case" } }, /"argument\.value" must be a string/],
+    [
+      { ref: chooseRef, argument: { name: "use_case", value: 42 } },
+      /"argument\.value" must be a string/,
+    ],
+    [
+      { ref: chooseRef, argument: { name: "use_case", value: "" }, context: "nope" },
+      /"context" must be an object/,
+    ],
+    [
+      {
+        ref: chooseRef,
+        argument: { name: "use_case", value: "" },
+        context: { arguments: "nope" },
+      },
+      /"context\.arguments" must be an object/,
+    ],
+    [
+      {
+        ref: chooseRef,
+        argument: { name: "use_case", value: "" },
+        context: { arguments: { profile: 42 } },
+      },
+      /must be a string/,
+    ],
+    ["nope", /requires \{ ref, argument \}/],
+  ];
+  for (const [index, [params, pattern]] of invalidCases.entries()) {
+    const response = await client.call(request(30 + index, "completion/complete", params));
+    assert.equal(response.error.code, -32602, JSON.stringify(params));
+    assert.match(response.error.message, pattern);
+  }
+  const noParams = await client.call(request(60, "completion/complete"));
+  assert.equal(noParams.error.code, -32602);
+  assert.match(noParams.error.message, /requires \{ ref, argument \}/);
+
+  assert.equal(client.unread(), 0);
+  assert.equal(await client.close(), 0);
+  assert.equal(client.stderrText(), "");
+});
+
 test("2026-07-28 resources and prompts carry resultType, serverInfo, ttlMs and cacheScope", async (t) => {
   const client = startMcp(t);
   const pkg = readJson(path.join(ROOT, "package.json")) as { version: string };
@@ -1610,6 +1838,97 @@ test("2026-07-28 resources and prompts carry resultType, serverInfo, ttlMs and c
   assert.equal(badResource.error.code, -32602);
   assert.equal(badResource.error.message, "Resource not found");
   assert.deepEqual(badResource.error.data, { uri: "kaleidl://conventions/nope" });
+
+  assert.equal(client.unread(), 0);
+  assert.equal(await client.close(), 0);
+  assert.equal(client.stderrText(), "");
+});
+
+test("2026-07-28 completion/complete carries resultType and serverInfo without caching hints", async (t) => {
+  const client = startMcp(t);
+  const pkg = readJson(path.join(ROOT, "package.json")) as { version: string };
+  const serverInfo = { name: "kaleidl", version: pkg.version };
+
+  // A resource-template completion: resultType "complete", the completion
+  // payload and the serverInfo _meta, with no ttlMs/cacheScope (the spec
+  // does not mark completion results cacheable).
+  const modern = await client.call(
+    modernRequest(1, "completion/complete", {
+      ref: { type: "ref/resource", uri: "kaleidl://conventions/{id}" },
+      argument: { name: "id", value: "i" },
+    }),
+  );
+  assert.equal(modern.result.resultType, "complete");
+  assert.deepEqual(modern.result.completion, {
+    values: ["ietf-rfc", "ieee-sa"],
+    total: 2,
+    hasMore: false,
+  });
+  assert.equal(modern.result.ttlMs, undefined);
+  assert.equal(modern.result.cacheScope, undefined);
+  assert.deepEqual(modern.result._meta, { [META_SERVER_INFO]: serverInfo });
+  assert.deepEqual(Object.keys(modern.result).sort(), ["_meta", "completion", "resultType"]);
+
+  // A prompt-argument completion.
+  const modernPrompt = await client.call(
+    modernRequest(2, "completion/complete", {
+      ref: { type: "ref/prompt", name: "choose-profile" },
+      argument: { name: "use_case", value: "iso" },
+    }),
+  );
+  assert.equal(modernPrompt.result.resultType, "complete");
+  assert.deepEqual(modernPrompt.result.completion, {
+    values: ["iso"],
+    total: 1,
+    hasMore: false,
+  });
+  assert.deepEqual(modernPrompt.result._meta, { [META_SERVER_INFO]: serverInfo });
+
+  // A free-text prompt argument completes to an empty value list.
+  const modernFreeText = await client.call(
+    modernRequest(3, "completion/complete", {
+      ref: { type: "ref/prompt", name: "validate-profile" },
+      argument: { name: "profile", value: "x" },
+    }),
+  );
+  assert.equal(modernFreeText.result.resultType, "complete");
+  assert.deepEqual(modernFreeText.result.completion, {
+    values: [],
+    total: 0,
+    hasMore: false,
+  });
+
+  // Modern-era completion failures are -32602: unknown prompt, unknown
+  // resource template, unknown argument.
+  for (const [index, params] of [
+    {
+      ref: { type: "ref/prompt", name: "nope" },
+      argument: { name: "x", value: "" },
+    },
+    {
+      ref: { type: "ref/resource", uri: "kaleidl://nope" },
+      argument: { name: "id", value: "" },
+    },
+    {
+      ref: { type: "ref/prompt", name: "choose-profile" },
+      argument: { name: "nope", value: "" },
+    },
+  ].entries()) {
+    const bad = await client.call(modernRequest(4 + index, "completion/complete", params));
+    assert.equal(bad.error.code, -32602, JSON.stringify(params));
+  }
+
+  // A legacy completion request on the same process keeps the legacy result
+  // shape: { completion } with no resultType or _meta.
+  const legacy = await client.call(
+    request(10, "completion/complete", {
+      ref: { type: "ref/resource", uri: "kaleidl://flavors/{id}" },
+      argument: { name: "id", value: "iso" },
+    }),
+  );
+  assert.deepEqual(legacy.result, {
+    completion: { values: ["iso"], total: 1, hasMore: false },
+  });
 
   assert.equal(client.unread(), 0);
   assert.equal(await client.close(), 0);

@@ -285,6 +285,12 @@ test("docs/mcp.md and docs/agents.md document the tools, resources, prompts and 
     }
   }
 
+  // Completions are documented in both MCP docs.
+  for (const term of ["completion/complete", "completions", "hasMore"]) {
+    assert.ok(mcpDoc.includes(term), `docs/mcp.md documents ${JSON.stringify(term)}`);
+    assert.ok(agentsDoc.includes(term), `docs/agents.md documents ${JSON.stringify(term)}`);
+  }
+
   // README mirrors the MCP server surface too.
   const readme = readText(README);
   const mcpSection = section(readme, "## MCP server");
