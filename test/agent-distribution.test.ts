@@ -124,3 +124,14 @@ test("the packed tarball carries SKILL.md and server.json", () => {
   assert.ok(files.includes("skills/kaleidl-labeling/SKILL.md"), "the tarball carries skills/kaleidl-labeling/SKILL.md");
   assert.ok(files.includes("server.json"), "the tarball carries server.json");
 });
+
+
+test("the publish-mcp workflow publishes the manifest with GitHub OIDC", () => {
+  const workflow = fs.readFileSync(path.join(ROOT, ".github", "workflows", "publish-mcp.yml"), "utf-8");
+  assert.match(workflow, /workflow_dispatch:/, "dispatchable by hand");
+  assert.match(workflow, /id-token:\s*write/, "requests the OIDC token");
+  assert.match(workflow, /MCP_PUBLISHER_VERSION:\s*v[0-9.]+/, "pins the mcp-publisher release");
+  assert.match(workflow, /cosign verify-blob/, "verifies the publisher download");
+  assert.match(workflow, /mcp-publisher login github-oidc/, "authenticates with GitHub OIDC");
+  assert.match(workflow, /mcp-publisher publish server\.json/, "publishes server.json");
+});

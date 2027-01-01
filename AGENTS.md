@@ -118,8 +118,10 @@ and run in the `tree-sitter` workflow.
   enforces the sync. Never pick a version number unasked.
 - `server.json`'s `name` must equal `mcpName` in `package.json` — the MCP
   Registry verifies npm package ownership through it.
-- Publishing goes through the `release` workflow (`workflow_dispatch`) and the
-  MCP Registry; never publish by hand.
+- Publishing goes through the `release` workflow (`workflow_dispatch`) for the
+  npm package and the `publish-mcp` workflow (`workflow_dispatch`, after the
+  npm version is live) for the MCP Registry (GitHub OIDC); never publish by
+  hand.
 
 ### Commits and pull requests
 
