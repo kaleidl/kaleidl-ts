@@ -2,8 +2,9 @@
  * The hosted MCP endpoint (kaleidl/kaleidl-ts#154, kaleidl/kaleidl-ts#161,
  * kaleidl/kaleidl-ts#162): `POST /mcp` speaks the Model Context
  * Protocol's Streamable HTTP transport over the same twelve-tool
- * registry, resource catalogue and prompt library as the stdio server
- * (`src/mcp-tools.ts`, `kaleidl mcp`).
+ * registry, resource catalogue (including the MCP App view) and prompt
+ * library as the stdio server
+ * (`src/mcp-tools.ts`, `kaleidl mcp`, kaleidl/kaleidl-ts#170).
  *
  * The endpoint is **dual-era**: it serves both the modern, stateless
  * `2026-07-28` revision and the legacy initialize-based Streamable HTTP
@@ -33,8 +34,11 @@
  *   `resources/read` and `prompts/list` add the caching hints `ttlMs`
  *   and `cacheScope`. A `tools/call` success carries the tool payload
  *   both in the text content item and as `structuredContent` (matching
- *   the tool's `outputSchema`); the static catalogues are served as
- *   resources and three worked prompts are served through `prompts/get`.
+ *   the tool's `outputSchema`); the static catalogues and the bundled
+ *   MCP App view (`ui://kaleidl/label-manifest.html`, served as
+ *   `text/html;profile=mcp-app` with a default-deny `_meta.ui` CSP) are
+ *   served as resources and three worked prompts are served through
+ *   `prompts/get`.
  *   `completion/complete` serves prefix-filtered suggestions for the
  *   resource templates' `{id}` variables and the `choose-profile`
  *   prompt's `use_case` argument (no caching hints — the spec does not

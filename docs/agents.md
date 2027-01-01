@@ -73,8 +73,9 @@ the resource templates and prompt arguments ([MCP completions](#mcp-completions)
 
 The capabilities advertise `resources: { listChanged: false }`. The static
 catalogues are served as `application/json` resources (the same JSON payloads
-as the matching tools); `resources/templates/list` carries the per-id
-profile templates, and an unknown resource is `-32602`.
+as the matching tools) and the bundled MCP App view as a
+`text/html;profile=mcp-app` resource; `resources/templates/list` carries the
+per-id profile templates, and an unknown resource is `-32602`.
 
 | Resource | URI | Payload |
 | --- | --- | --- |
@@ -83,12 +84,30 @@ profile templates, and an unknown resource is `-32602`.
 | One convention profile | `kaleidl://conventions/{id}` | `{ id, title, description, lml, yaml }` (`get_convention`) |
 | Metanorma flavor profiles | `kaleidl://flavors` | `{ flavors: [{ id, title, description }] }` (`list_flavors`) |
 | One Metanorma flavor profile | `kaleidl://flavors/{id}` | `{ id, title, description, lml, yaml }` (`get_flavor`) |
+| MCP App label view | `ui://kaleidl/label-manifest.html` | The bundled HTML view page (`text/html;profile=mcp-app`; `_meta.ui` default-deny CSP) |
 
 The `{id}` variables of the two templates are completable: a
 `completion/complete` `ref/resource` for `kaleidl://conventions/{id}`
 suggests the seven convention ids and one for `kaleidl://flavors/{id}`
 suggests the 36 flavor ids, prefix-filtered case-insensitively
 ([MCP completions](#mcp-completions)).
+
+### MCP Apps view
+
+`label_document`, `explain_label`, `lint_document` and `label_report` each
+declare `_meta: { ui: { resourceUri: "ui://kaleidl/label-manifest.html" } }`
+(the MCP Apps extension, 2026-01-26); every other tool carries no `_meta`.
+Hosts that support the extension fetch the `ui://` resource and render it in
+a sandboxed iframe, pushing the tool result to the view, which uses the
+official `@modelcontextprotocol/ext-apps` `App` client and shows labels,
+manifest records, reports and lint findings as a table (or the tool error
+state). The resource is self-contained HTML — inlined script and styles,
+default-deny `_meta.ui` CSP, no external origins — and is served over both
+stdio and `POST /mcp`. Hosts without MCP Apps support ignore `_meta.ui` and
+show the unchanged text and `structuredContent` result; host support varies
+by client (see the [client
+matrix](https://modelcontextprotocol.io/extensions/client-matrix)). The
+protocol notes and examples are in [docs/mcp.md](mcp.md#mcp-apps).
 
 ### MCP prompts
 
