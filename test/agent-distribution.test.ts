@@ -81,6 +81,12 @@ test("server.json agrees with package.json", () => {
   const packageArguments = (entry.packageArguments ?? []).map((arg: any) => arg.value);
   assert.deepEqual(packageArguments, ["mcp"], "the npm package entry runs the mcp subcommand");
   assert.equal(entry.transport.type, "stdio");
+
+  // The hosted Streamable HTTP endpoint is listed as a remote transport
+  // alongside the npm stdio package.
+  assert.deepEqual(server.remotes, [
+    { type: "streamable-http", url: "https://api.kaleidl.org/mcp" },
+  ]);
 });
 
 test("SKILL.md frontmatter is conformant and version-synced", () => {
@@ -195,6 +201,7 @@ test("worker/verify-live.sh is a POSIX shell script for the API contract", () =>
   assert.match(script, /--base/, "takes a --base URL");
   assert.match(script, /GET \/health /);
   assert.match(script, /GET \/openapi\.json /);
+  assert.match(script, /GET \/mcp\/server-card /);
   assert.match(script, /GET \/conventions /);
   assert.match(script, /GET \/flavors /);
   assert.match(script, /POST \/label /);
@@ -223,8 +230,8 @@ async function startStubApi(options: { healthVersion?: string } = {}) {
     const chunks: Buffer[] = [];
     for await (const chunk of req) chunks.push(chunk as Buffer);
     const raw = Buffer.concat(chunks).toString("utf-8");
-    const send = (status: number, body: unknown) => {
-      res.writeHead(status, { "content-type": "application/json", connection: "close" });
+    const send = (status: number, body: unknown, headers: Record<string, string> = {}) => {
+      res.writeHead(status, { "content-type": "application/json", ...headers, connection: "close" });
       res.end(JSON.stringify(body));
     };
     const badRequest = (message: string) =>
@@ -240,7 +247,34 @@ async function startStubApi(options: { healthVersion?: string } = {}) {
       case "GET /health":
         return send(200, { status: "ok", version: healthVersion });
       case "GET /openapi.json":
-        return send(200, { openapi: "3.1.0", paths: { "/label": {}, "/mcp": {} } });
+        return send(200, { openapi: "3.2.1", paths: { "/label": {}, "/mcp": {}, "/mcp/server-card": {} } });
+      case "GET /mcp/server-card":
+        return send(
+          200,
+          {
+            $schema: "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+            name: "io.github.kaleidl/kaleidl",
+            version: healthVersion,
+            title: "Kaleidl",
+            description: "Validate, lint, label and explain MN 112 (LADL) profiles and document trees.",
+            websiteUrl: "https://www.kaleidl.org",
+            repository: { url: "https://github.com/kaleidl/kaleidl-ts", source: "github", id: "1474170620" },
+            remotes: [
+              {
+                type: "streamable-http",
+                url: "https://api.kaleidl.org/mcp",
+                supportedProtocolVersions: ["2026-07-28", "2025-11-25", "2025-06-18", "2025-03-26"],
+              },
+            ],
+          },
+          {
+            "content-type": "application/mcp-server-card+json",
+            "cache-control": "public, max-age=3600",
+            etag: '"stub-server-card-etag"',
+            "access-control-allow-origin": "*",
+            "access-control-expose-headers": "ETag",
+          },
+        );
       case "GET /conventions":
         return send(200, {
           conventions: Array.from({ length: 7 }, (_, i) => ({ id: `convention-${i}`, title: "t", description: "d" })),
@@ -354,10 +388,11 @@ test("worker/verify-live.sh passes against a healthy API and reports failures", 
   try {
     const ok = await runVerifyLive(base);
     assert.equal(ok.status, 0, ok.output);
-    assert.match(ok.output, /verify-live: all 9 checks passed/);
+    assert.match(ok.output, /verify-live: all 10 checks passed/);
     for (const name of [
       "GET /health",
       "GET /openapi.json",
+      "GET /mcp/server-card",
       "GET /conventions",
       "GET /flavors",
       "POST /label",
@@ -379,7 +414,7 @@ test("worker/verify-live.sh passes against a healthy API and reports failures", 
     assert.notEqual(bad.status, 0);
     assert.match(bad.output, /FAIL GET \/health/);
     assert.match(bad.output, /expected status ok and version \d+\.\d+\.\d+/);
-    assert.match(bad.output, /verify-live: FAILED — 1 of 9 checks failed/);
+    assert.match(bad.output, /verify-live: FAILED — \d+ of 10 checks failed/);
   } finally {
     await closeServer(wrong.server);
   }

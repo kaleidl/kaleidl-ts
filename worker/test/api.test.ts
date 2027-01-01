@@ -17,8 +17,10 @@ import * as path from "node:path";
 import { pathToFileURL } from "node:url";
 import openapi from "../openapi.json" with { type: "json" };
 import packageJson from "../../package.json" with { type: "json" };
+import serverJson from "../../server.json" with { type: "json" };
 import { convention, conventions, flavor, flavors, lint } from "../../src/index.js";
 import {
+  MCP_APP_EXTENSION,
   MCP_APP_MIME_TYPE,
   MCP_APP_RESOURCE_URI,
   MCP_APP_UI_META,
@@ -54,6 +56,21 @@ import {
   isModernProtocolVersion,
   isProtocolVersionString,
 } from "../src/mcp.js";
+import {
+  MCP_SERVER_CARD_CACHE_CONTROL,
+  MCP_SERVER_CARD_CORS_HEADERS,
+  MCP_SERVER_CARD_DESCRIPTION,
+  MCP_SERVER_CARD_MIME_TYPE,
+  MCP_SERVER_CARD_NAME,
+  MCP_SERVER_CARD_REMOTE_URL,
+  MCP_SERVER_CARD_SCHEMA,
+  MCP_SERVER_CARD_TITLE,
+  MCP_SERVER_CARD_WEBSITE_URL,
+  ifNoneMatchMatches,
+  serverCard,
+  serverCardEtag,
+  serverCardJson,
+} from "../src/server-card.js";
 import {
   createRuntime,
   detectFormat,
@@ -246,13 +263,13 @@ test("GET /health reports ok and the package version", async () => {
   assert.deepEqual(await res.json(), { status: "ok", version: packageJson.version });
 });
 
-test("GET /openapi.json serves the OpenAPI 3.1 description", async () => {
+test("GET /openapi.json serves the OpenAPI 3.2 description", async () => {
   const res = await stubApp()(new Request("https://api.kaleidl.org/openapi.json"));
   assert.equal(res.status, 200);
   assert.match(res.headers.get("content-type") ?? "", /^application\/json/);
   expectCors(res);
   assert.deepEqual(await res.json(), openapi);
-  assert.equal(openapi.openapi, "3.1.0");
+  assert.equal(openapi.openapi, "3.2.1");
 });
 
 test("the OpenAPI paths mirror the router's routes", () => {
@@ -310,15 +327,212 @@ test("every $ref in worker/openapi.json resolves", () => {
 
 test("OPTIONS answers a CORS preflight with 204", async () => {
   const fetch = stubApp();
-  for (const route of ["/label", "/lint", "/health", "/mcp", "/nope"]) {
+  for (const route of ["/label", "/lint", "/health", "/mcp", "/mcp/server-card", "/nope"]) {
     const res = await fetch(new Request(`https://api.kaleidl.org${route}`, { method: "OPTIONS" }));
     assert.equal(res.status, 204, route);
     expectCors(res);
     assert.equal(await res.text(), "", route);
   }
-  for (const header of ["mcp-protocol-version", "mcp-method", "mcp-name"]) {
+  for (const header of ["mcp-protocol-version", "mcp-method", "mcp-name", "if-none-match"]) {
     assert.match(CORS_HEADERS["Access-Control-Allow-Headers"], new RegExp(header));
   }
+});
+
+// ---------------------------------------------------------------------------
+// The MCP Server Card (GET /mcp/server-card, SEP-2127)
+// ---------------------------------------------------------------------------
+
+test("GET /mcp/server-card serves the SEP-2127 Server Card", async () => {
+  const fetch = stubApp();
+  const res = await fetch(new Request("https://api.kaleidl.org/mcp/server-card"));
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get("content-type"), "application/mcp-server-card+json");
+  assert.equal(res.headers.get("content-type"), MCP_SERVER_CARD_MIME_TYPE);
+  // The Server Card CORS block (SEP-2127), cache lifetime and strong ETag.
+  assert.deepEqual(MCP_SERVER_CARD_CORS_HEADERS, {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": "GET",
+    "Access-Control-Allow-Headers": "Content-Type, If-None-Match",
+    "Access-Control-Expose-Headers": "ETag",
+  });
+  for (const [name, value] of Object.entries(MCP_SERVER_CARD_CORS_HEADERS)) {
+    assert.equal(res.headers.get(name), value, name);
+  }
+  assert.equal(res.headers.get("cache-control"), "public, max-age=3600");
+  assert.equal(MCP_SERVER_CARD_CACHE_CONTROL, "public, max-age=3600");
+  const etag = res.headers.get("etag");
+  assert.ok(etag !== null, "ETag header");
+  assert.match(etag!, /^"[0-9a-f]{64}"$/, "strong ETag (quoted SHA-256, no W/ prefix)");
+  assert.equal(etag, await serverCardEtag(serverCardJson(packageJson.version)));
+
+  // The body is the deterministic Server Card document.
+  const text = await res.text();
+  assert.equal(text, serverCardJson(packageJson.version));
+  const card: any = JSON.parse(text);
+  assert.deepEqual(Object.keys(card), [
+    "$schema",
+    "name",
+    "version",
+    "title",
+    "description",
+    "websiteUrl",
+    "repository",
+    "remotes",
+  ]);
+  assert.equal(
+    card.$schema,
+    "https://static.modelcontextprotocol.io/schemas/v1/server-card.schema.json",
+  );
+  assert.equal(card.$schema, MCP_SERVER_CARD_SCHEMA);
+  assert.equal(card.name, "io.github.kaleidl/kaleidl");
+  assert.equal(card.name, MCP_SERVER_CARD_NAME);
+  assert.match(card.name, /^[a-zA-Z0-9.-]+\/[a-zA-Z0-9._-]+$/, "the schema's name pattern");
+  assert.equal(card.version, packageJson.version);
+  assert.equal(card.title, "Kaleidl");
+  assert.equal(card.title, MCP_SERVER_CARD_TITLE);
+  assert.equal(
+    card.description,
+    "Validate, lint, label and explain MN 112 (LADL) profiles and document trees.",
+  );
+  assert.equal(card.description, MCP_SERVER_CARD_DESCRIPTION);
+  assert.ok(card.description.length <= 100, "the schema's description maxLength");
+  assert.equal(card.websiteUrl, "https://www.kaleidl.org");
+  assert.equal(card.websiteUrl, MCP_SERVER_CARD_WEBSITE_URL);
+  assert.deepEqual(card.repository, {
+    url: "https://github.com/kaleidl/kaleidl-ts",
+    source: "github",
+    id: "1474170620",
+  });
+  assert.deepEqual(card.remotes, [
+    {
+      type: "streamable-http",
+      url: "https://api.kaleidl.org/mcp",
+      supportedProtocolVersions: [...MCP_HTTP_SUPPORTED_PROTOCOL_VERSIONS],
+    },
+  ]);
+  assert.equal(card.remotes[0].url, MCP_SERVER_CARD_REMOTE_URL);
+  assert.deepEqual(card, serverCard(packageJson.version));
+});
+
+test("the Server Card agrees with server.json, /health and POST /mcp server/discover", async () => {
+  const fetch = stubApp();
+  const card = await (
+    await fetch(new Request("https://api.kaleidl.org/mcp/server-card"))
+  ).json();
+
+  // server.json (the MCP Registry manifest): the same identity and
+  // descriptive fields, plus the hosted remote's URL.
+  assert.equal(card.name, serverJson.name);
+  assert.equal(card.name, packageJson.mcpName);
+  assert.equal(card.version, serverJson.version);
+  assert.equal(card.title, serverJson.title);
+  assert.equal(card.description, serverJson.description);
+  assert.equal(card.websiteUrl, serverJson.websiteUrl);
+  assert.deepEqual(card.repository, serverJson.repository);
+  assert.deepEqual(serverJson.remotes, [
+    { type: "streamable-http", url: card.remotes[0].url },
+  ]);
+
+  // /health reports the same package version.
+  const health: any = await (await fetch(new Request("https://api.kaleidl.org/health"))).json();
+  assert.equal(card.version, health.version);
+
+  // server/discover reports the same version, a serverInfo.name that is
+  // the card name's server segment, the same supported versions and the
+  // MCP Apps extension capability.
+  const discover = await modernPost(fetch, modernRpc(1, "server/discover"));
+  assert.equal(discover.status, 200);
+  const result = (await rpcBody(discover)).result;
+  assert.deepEqual(result.supportedVersions, card.remotes[0].supportedProtocolVersions);
+  assert.deepEqual(result.supportedVersions, [...MCP_HTTP_SUPPORTED_PROTOCOL_VERSIONS]);
+  assert.deepEqual(result.supportedVersions, [
+    "2026-07-28",
+    "2025-11-25",
+    "2025-06-18",
+    "2025-03-26",
+  ]);
+  const info = result._meta[META_SERVER_INFO];
+  assert.equal(info.name, "kaleidl");
+  assert.equal(info.name, card.name.split("/")[1]);
+  assert.equal(info.version, card.version);
+  assert.deepEqual(result.capabilities.extensions, { [MCP_APP_EXTENSION]: {} });
+  assert.deepEqual(result.capabilities.extensions["io.modelcontextprotocol/ui"], {});
+
+  // The legacy initialize handshake advertises the same extension and
+  // serverInfo.
+  const init = await rpcBody(
+    await mcpPost(fetch, jsonRpcRequest(2, "initialize", { protocolVersion: "2025-11-25" })),
+  );
+  assert.deepEqual(init.result.capabilities.extensions, { [MCP_APP_EXTENSION]: {} });
+  assert.equal(init.result.serverInfo.version, card.version);
+
+  // The OpenAPI description documents the route and its media type.
+  const path = openapi.paths["/mcp/server-card"] as any;
+  assert.ok(path?.get, "openapi declares GET /mcp/server-card");
+  assert.ok(path.get.responses["200"].content["application/mcp-server-card+json"]);
+  assert.ok(path.get.responses["304"]);
+});
+
+test("GET /mcp/server-card honors If-None-Match with 304 and no body", async () => {
+  const fetch = stubApp();
+  const first = await fetch(new Request("https://api.kaleidl.org/mcp/server-card"));
+  const etag = first.headers.get("etag")!;
+  assert.ok(etag);
+  const body = await first.text();
+
+  // The matching ETag: 304 with no body, still CORS, cache and ETag headers.
+  const notModified = await fetch(
+    new Request("https://api.kaleidl.org/mcp/server-card", {
+      headers: { "if-none-match": etag },
+    }),
+  );
+  assert.equal(notModified.status, 304);
+  for (const [name, value] of Object.entries(MCP_SERVER_CARD_CORS_HEADERS)) {
+    assert.equal(notModified.headers.get(name), value, name);
+  }
+  assert.equal(notModified.headers.get("cache-control"), "public, max-age=3600");
+  assert.equal(notModified.headers.get("etag"), etag);
+  assert.equal(notModified.headers.get("content-type"), null);
+  assert.equal(await notModified.text(), "");
+
+  // Entity-tag list, weak comparison form and "*" all match; a stale tag
+  // answers the card again.
+  for (const header of [`W/${etag}`, `"other", ${etag}`, "*"]) {
+    const res = await fetch(
+      new Request("https://api.kaleidl.org/mcp/server-card", {
+        headers: { "if-none-match": header },
+      }),
+    );
+    assert.equal(res.status, 304, header);
+    assert.equal(await res.text(), "", header);
+  }
+  for (const header of ['"stale"', 'W/"stale"']) {
+    const res = await fetch(
+      new Request("https://api.kaleidl.org/mcp/server-card", {
+        headers: { "if-none-match": header },
+      }),
+    );
+    assert.equal(res.status, 200, header);
+    assert.equal(await res.text(), body, header);
+  }
+
+  // A different version changes the body and so the ETag.
+  assert.notEqual(
+    await serverCardEtag(serverCardJson("0.0.1")),
+    await serverCardEtag(serverCardJson(packageJson.version)),
+  );
+});
+
+test("ifNoneMatchMatches compares entity tags weakly", () => {
+  assert.equal(ifNoneMatchMatches(null, '"abc"'), false);
+  assert.equal(ifNoneMatchMatches("", '"abc"'), false);
+  assert.equal(ifNoneMatchMatches('"abc"', '"abc"'), true);
+  assert.equal(ifNoneMatchMatches('W/"abc"', '"abc"'), true);
+  assert.equal(ifNoneMatchMatches('"xyz", "abc"', '"abc"'), true);
+  assert.equal(ifNoneMatchMatches('"a,b", "abc"', '"abc"'), true);
+  assert.equal(ifNoneMatchMatches('"a,b"', '"abc"'), false);
+  assert.equal(ifNoneMatchMatches("*", '"abc"'), true);
+  assert.equal(ifNoneMatchMatches('"abcd"', '"abc"'), false);
 });
 
 test("an unknown route answers 404 with the error envelope", async () => {
@@ -380,6 +594,9 @@ test("a known route with the wrong method answers 405 with Allow", async () => {
     ["GET", "/mcp", "POST"],
     ["DELETE", "/mcp", "POST"],
     ["PUT", "/mcp", "POST"],
+    ["POST", "/mcp/server-card", "GET"],
+    ["DELETE", "/mcp/server-card", "GET"],
+    ["PUT", "/mcp/server-card", "GET"],
   ];
   for (const [method, route, allow] of cases) {
     const res = await fetch(new Request(`https://api.kaleidl.org${route}`, { method }));
@@ -597,6 +814,7 @@ test("POST /mcp initialize, notifications/initialized, ping and tools/list", asy
     resources: { listChanged: false },
     prompts: { listChanged: false },
     completions: {},
+    extensions: { [MCP_APP_EXTENSION]: {} },
   });
   assert.deepEqual(initBody.result.serverInfo, { name: "kaleidl", version: packageJson.version });
   assert.equal(typeof initBody.result.instructions, "string");
@@ -839,6 +1057,7 @@ test("POST /mcp 2026-07-28 server/discover returns versions, capabilities, serve
     resources: { listChanged: false },
     prompts: { listChanged: false },
     completions: {},
+    extensions: { [MCP_APP_EXTENSION]: {} },
   });
   assert.equal(typeof result.instructions, "string");
   assert.ok(result.instructions.length > 0);
@@ -2259,6 +2478,14 @@ test("the Worker entry bundles without Node built-ins and answers through fetch"
     const health = await worker.default.fetch(new Request("https://api.kaleidl.org/health"));
     assert.equal(health.status, 200);
     assert.deepEqual(await health.json(), { status: "ok", version: packageJson.version });
+
+    const card = await worker.default.fetch(
+      new Request("https://api.kaleidl.org/mcp/server-card"),
+    );
+    assert.equal(card.status, 200);
+    assert.equal(card.headers.get("content-type"), MCP_SERVER_CARD_MIME_TYPE);
+    assert.ok(card.headers.get("etag"));
+    assert.deepEqual(await card.json(), serverCard(packageJson.version));
 
     const label = await post(worker.fetch, "/label", { profile: goldenLml, document: goldenTree });
     assert.equal(label.status, 200);

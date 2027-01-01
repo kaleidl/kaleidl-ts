@@ -21,6 +21,7 @@ import { spawn, spawnSync } from "node:child_process";
 import { conventions, flavors, loadProfile, profileToLml } from "../src/index.js";
 import {
   JSON_SCHEMA_DIALECT,
+  MCP_APP_EXTENSION,
   MCP_APP_MIME_TYPE,
   MCP_APP_RESOURCE_URI,
   MCP_APP_UI_META,
@@ -213,6 +214,7 @@ const STDIO_CAPABILITIES = {
   resources: { listChanged: false },
   prompts: { listChanged: false },
   completions: {},
+  extensions: { "io.modelcontextprotocol/ui": {} },
 };
 
 /** The annotations of every Kaleidl tool: read-only, idempotent and
@@ -314,6 +316,13 @@ test("initialize, ping and notifications over stdio", async (t) => {
   assert.equal(init.id, 1);
   assert.equal(init.result.protocolVersion, "2025-06-18");
   assert.deepEqual(init.result.capabilities, STDIO_CAPABILITIES);
+  // The MCP Apps extension is advertised in capabilities.extensions
+  // (the 2026-07-28 extensions framework) in the legacy era too.
+  assert.equal(MCP_APP_EXTENSION, "io.modelcontextprotocol/ui");
+  assert.deepEqual(init.result.capabilities.extensions, {
+    "io.modelcontextprotocol/ui": {},
+  });
+  assert.deepEqual(init.result.capabilities.extensions[MCP_APP_EXTENSION], {});
   assert.deepEqual(init.result.serverInfo, { name: "kaleidl", version: pkg.version });
 
   // A supported older revision is echoed; an unknown one falls back.
@@ -1034,6 +1043,12 @@ test("2026-07-28 server/discover returns versions, capabilities, serverInfo and 
   assert.equal(result.resultType, "complete");
   assert.deepEqual(result.supportedVersions, ALL_VERSIONS);
   assert.deepEqual(result.capabilities, STDIO_CAPABILITIES);
+  // The MCP Apps extension is advertised in capabilities.extensions in
+  // the 2026-07-28 era as well.
+  assert.deepEqual(result.capabilities.extensions, {
+    "io.modelcontextprotocol/ui": {},
+  });
+  assert.deepEqual(result.capabilities.extensions[MCP_APP_EXTENSION], {});
   assert.equal(typeof result.instructions, "string");
   assert.ok(result.instructions.length > 0);
   assert.deepEqual(result._meta, { [META_SERVER_INFO]: serverInfo });
@@ -1383,6 +1398,23 @@ test("tools/list declares the MCP App view on the labeling tools in both eras", 
       assert.deepEqual(tool.annotations, TOOL_ANNOTATIONS);
     }
   }
+
+  // The tool list is static and not gated on the client's capabilities:
+  // a modern client that does not advertise the MCP Apps extension
+  // (clientCapabilities: {}) still gets the same _meta.ui declarations —
+  // a host without MCP Apps ignores them.
+  const plainClient = await client.call(
+    modernRequest(3, "tools/list", {}, {
+      [META_PROTOCOL_VERSION]: MODERN_PROTOCOL_VERSION,
+      [META_CLIENT_CAPABILITIES]: {},
+    }),
+  );
+  assert.deepEqual(
+    plainClient.result.tools
+      .filter((tool: any) => tool._meta !== undefined)
+      .map((tool: any) => tool.name),
+    viewTools,
+  );
 
   assert.equal(client.unread(), 0);
   assert.equal(await client.close(), 0);

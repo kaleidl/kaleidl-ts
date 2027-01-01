@@ -49,7 +49,12 @@
  * `@modelcontextprotocol/ext-apps` `App` client and renders the pushed
  * tool result as a labels/manifest/findings table or an error state; a
  * host that does not support MCP Apps keeps the text and
- * `structuredContent` result unchanged.
+ * `structuredContent` result unchanged. The server advertises the
+ * extension in its capabilities (`capabilities.extensions`:
+ * `{ "io.modelcontextprotocol/ui": {} }`) in both `initialize` and
+ * `server/discover` (the 2026-07-28 extensions framework, SEP-1724 /
+ * basic/versioning#extension-negotiation); the tool list stays static
+ * and cacheable — a host without MCP Apps ignores `_meta.ui`.
  *
  * Protocol failures are JSON-RPC errors (parse error -32700, invalid
  * request -32600, method not found -32601, invalid params -32602 —
@@ -156,6 +161,11 @@ export const MCP_RESOURCE_MIME_TYPE = "application/json";
 /** The MIME type of an MCP App UI resource (the MCP Apps extension,
  * 2026-01-26). */
 export const MCP_APP_MIME_TYPE = "text/html;profile=mcp-app";
+
+/** The MCP Apps extension identifier, advertised as a key of
+ * `capabilities.extensions` (the MCP 2026-07-28 extensions framework,
+ * SEP-1724 / basic/versioning#extension-negotiation). */
+export const MCP_APP_EXTENSION = "io.modelcontextprotocol/ui";
 
 /** The URI of the bundled MCP App view the labeling tools render their
  * results with. */
@@ -1069,14 +1079,16 @@ export const MCP_PROMPT_ARGUMENT_COMPLETIONS: Readonly<
 
 /** The default `capabilities` object of `initialize` and
  * `server/discover`: the twelve read-only tools, the static resources,
- * the prompts and the completions capability (none of which change
- * during a session). */
+ * the prompts, the completions capability (none of which change during
+ * a session), and the MCP Apps extension (`io.modelcontextprotocol/ui`)
+ * the server implements. */
 export function defaultCapabilities(): Record<string, unknown> {
   return {
     tools: {},
     resources: { listChanged: false },
     prompts: { listChanged: false },
     completions: {},
+    extensions: { [MCP_APP_EXTENSION]: {} },
   };
 }
 
@@ -1100,8 +1112,8 @@ export interface McpServerOptions {
   /** The `capabilities` object of the `initialize` and `server/discover`
    * results; default `defaultCapabilities()` (`{ tools: {},
    * resources: { listChanged: false }, prompts: { listChanged: false },
-   * completions: {} }`); the hosted endpoint also sets
-   * `tools.listChanged: false`. */
+   * completions: {}, extensions: { "io.modelcontextprotocol/ui": {} }
+   * }`); the hosted endpoint also sets `tools.listChanged: false`. */
   capabilities?: Record<string, unknown>;
 }
 
