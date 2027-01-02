@@ -111,10 +111,11 @@ jobs:
             --enable-multivalue \
             wasm/kaleidl_wasm_bg.wasm -o wasm/kaleidl_wasm_bg.wasm.opt
           mv wasm/kaleidl_wasm_bg.wasm.opt wasm/kaleidl_wasm_bg.wasm
+      # Scorecard's packaging detector exact-matches registry-url: no trailing slash (kaleidl/kaleidl-ts#190).
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "24"
-          registry-url: "https://registry.npmjs.org/"
+          registry-url: "https://registry.npmjs.org"
       # The prepack hook builds the dual output; devDependencies
       # (tsc, tsx) must be installed before publish.
       - run: npm ci
