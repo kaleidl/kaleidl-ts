@@ -13,14 +13,63 @@ npm run build
 # failing pack behind the pipeline's last command under `set -e`.
 pack_out=$(npm pack --ignore-scripts --silent)
 tgz=$(printf '%s\n' "$pack_out" | tail -n 1)
+tgz_name=$(basename "$tgz")
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
+# Install the packed tarball with `npm ci` from a generated lockfile:
+# OpenSSF Scorecard Pinned-Dependencies accepts only `npm ci`
+# (kaleidl/kaleidl-ts#199). The lock keeps the repo's production
+# dependency entries (npm ci installs only what the lock lists), points
+# the package entry at the packed tarball with its sha512 integrity,
+# computed from the file itself.
+integrity="sha512-$(openssl dgst -sha512 -binary "$tgz" | openssl base64 -A)"
+node - "$tgz_name" "$integrity" "$scratch" <<'NODE'
+const fs = require('fs');
+const path = require('path');
+const [tgzName, integrity, scratch] = process.argv.slice(2);
+const pkg = require('./package.json');
+const repoLock = require('./package-lock.json');
+const name = pkg.name;
+const root = {
+  name: 'kaleidl-pack-smoke',
+  version: '0.0.0',
+  private: true,
+  dependencies: { [name]: `file:${tgzName}` },
+};
+const packages = { '': root };
+for (const [key, entry] of Object.entries(repoLock.packages)) {
+  if (key === '' || entry.dev) continue;
+  packages[key] = entry;
+}
+packages[`node_modules/${name}`] = {
+  version: pkg.version,
+  resolved: `file:${tgzName}`,
+  integrity,
+  license: pkg.license,
+  dependencies: pkg.dependencies,
+  bin: pkg.bin,
+  engines: pkg.engines,
+};
+fs.writeFileSync(
+  path.join(scratch, 'package.json'),
+  JSON.stringify(root, null, 2) + '\n',
+);
+fs.writeFileSync(
+  path.join(scratch, 'package-lock.json'),
+  JSON.stringify({
+    name: root.name,
+    version: root.version,
+    lockfileVersion: repoLock.lockfileVersion,
+    requires: true,
+    packages,
+  }, null, 2) + '\n',
+);
+NODE
 cp "$tgz" scripts/smoke-cjs.cjs scripts/smoke-esm.mjs "$scratch/"
 cd "$scratch"
-npm init --yes >/dev/null
 # Not --silent: a failed scratch install (registry/network hiccup) must
 # print its error in the CI log instead of exiting 1 with no output.
-npm install --no-audit --no-fund "./$tgz"
+npm ci --no-audit --no-fund
 echo "== plain require() (CJS) =="
 node smoke-cjs.cjs
 echo "== plain import() (ESM) =="
