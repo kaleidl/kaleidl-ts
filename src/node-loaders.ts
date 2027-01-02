@@ -45,7 +45,14 @@ export function nodeLoaders(resolve: (spec: string) => string): NodeLoaders {
       })();
     }
     const runtime = await lmlRuntime;
-    return runtime.parseShape(source, "main");
+    try {
+      return await runtime.parseShape(source, "main");
+    } catch (err) {
+      // A grammar syntax failure comes back from parsanol as a thrown
+      // string; surface it as ParseError so callers see one typed error
+      // family (kaleidl/kaleidl-ts#191).
+      throw new ParseError(err instanceof Error ? err.message : String(err));
+    }
   }
 
   async function loadLml(source: string): Promise<Profile> {
