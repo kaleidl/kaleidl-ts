@@ -16,7 +16,10 @@ name: release
 # commit `v<version>` and creates the GitHub Release from that version's
 # CHANGELOG.md section (kaleidl/kaleidl-ts#185). Both are made with the
 # job's GITHUB_TOKEN, whose events do not chain-trigger other workflows
-# (publish-mcp and sbom are dispatched separately once npm is live).
+# (publish-mcp and sbom are dispatched separately once npm is live). The
+# `sign` job then calls the reusable sign-release.yml workflow to attach
+# the published npm tarball, SHA256SUMS and its keyless Sigstore bundle
+# to that Release (kaleidl/kaleidl-ts#189).
 
 on:
   workflow_dispatch:
@@ -37,6 +40,9 @@ env:
 jobs:
   publish:
     runs-on: ubuntu-latest
+    outputs:
+      # The package.json version; the sign job signs `v<version>`.
+      version: ${{ steps.version.outputs.version }}
     permissions:
       contents: write # push the v<version> tag and create the GitHub Release
       id-token: write
@@ -47,9 +53,11 @@ jobs:
       # Registry versions are forever: refuse a dispatch whose number is
       # already on npm (kaleidl/kaleidl-testsuite#94).
       - name: The version is unclaimed on npm
+        id: version
         run: |
           set -euo pipefail
           version=$(node -p "require('./package.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
           curl -fsSL --retry 5 --retry-all-errors \
             https://raw.githubusercontent.com/kaleidl/kaleidl-testsuite/main/tools/check_version_available.sh \
             -o /tmp/check_version_available.sh
@@ -162,3 +170,12 @@ jobs:
           git push origin "$tag"
           gh release create "$tag" --verify-tag --title "$tag" \
             --notes-file "$RUNNER_TEMP/release-notes.md"
+
+  sign:
+    needs: publish
+    permissions:
+      contents: write # attach the tarball, SHA256SUMS and its signature bundle to the GitHub Release
+      id-token: write # keyless Sigstore signing
+    uses: ./.github/workflows/sign-release.yml
+    with:
+      tag: v${{ needs.publish.outputs.version }}
