@@ -1,0 +1,134 @@
+name: sign-release
+
+# Signed release checksums and tarball (kaleidl/kaleidl-ts#189):
+# attaches the exact npm-published tarball `kaleidl-<version>.tgz`, its
+# `SHA256SUMS` manifest and the manifest's keyless Sigstore signature
+# bundle `SHA256SUMS.sigstore.json` to the GitHub Release. The manifest
+# lets anyone check a downloaded tarball against the npm registry, and
+# the signature (cosign sign-blob through the workflow's short-lived
+# GitHub OIDC identity, no long-lived key) proves they came from this
+# repository's release workflow (OpenSSF Scorecard Signed-Releases).
+#
+# release.yml calls this via `workflow_call` after publishing, tagging
+# and creating the GitHub Release; it can also be dispatched by hand
+# from main to backfill an existing release:
+#
+#   gh workflow run sign-release.yml -f tag=vX.Y.Z
+#
+# For `v<version>` it reads https://registry.npmjs.org/kaleidl/<version>,
+# takes `.dist.tarball` and `.dist.integrity`, downloads the tarball,
+# holds it to the registry's own sha512 integrity value before hashing,
+# signs and self-verifies `SHA256SUMS`, then uploads all three assets
+# (`--clobber`, so a re-run replaces earlier assets).
+#
+# Verify a release (README "Verifying releases"):
+#
+#   cosign verify-blob --bundle SHA256SUMS.sigstore.json \
+#     --certificate-identity-regexp '^https://github.com/kaleidl/kaleidl-ts/' \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+#     SHA256SUMS
+#   sha256sum -c SHA256SUMS
+on:
+  workflow_call:
+    inputs:
+      tag:
+        description: "Release tag to sign and attach the tarball and checksums to (e.g. v0.1.36)"
+        required: true
+        type: string
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to backfill (e.g. v0.1.35)"
+        required: true
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: sign-release-${{ inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  sign:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # upload the tarball, SHA256SUMS and its signature bundle to the GitHub Release
+      id-token: write # keyless Sigstore signing: the Actions OIDC token becomes a short-lived certificate
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag }}
+          persist-credentials: false
+      - uses: sigstore/cosign-installer@6f9f17788090df1f26f669e9d70d6ae9567deba6 # v4.1.2
+      - name: Validate the tag and export VERSION
+        env:
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error title=Invalid tag::Expected a v<semver> tag, got '$TAG'."
+            exit 1
+          fi
+          version="${TAG#v}"
+          # The checked-out tag must record the same version in
+          # package.json: never sign a manifest for a tag that does not
+          # carry the published version.
+          pkg=$(node -p "require('./package.json').version")
+          if [ "$pkg" != "$version" ]; then
+            echo "::error title=Version mismatch::tag $TAG does not match package.json version $pkg at that tag."
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Download the npm tarball and build SHA256SUMS
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/sign"
+          mkdir -p "$dir"
+          curl -fsSL --retry 5 --retry-all-errors \
+            "https://registry.npmjs.org/kaleidl/$VERSION" \
+            -o "$dir/npm-version.json"
+          tarball=$(jq -r '.dist.tarball' "$dir/npm-version.json")
+          integrity=$(jq -r '.dist.integrity' "$dir/npm-version.json")
+          if [ -z "$tarball" ] || [ "$tarball" = "null" ] || [ -z "$integrity" ] || [ "$integrity" = "null" ]; then
+            echo "::error title=Unknown version::npm registry has no dist.tarball/dist.integrity for kaleidl@$VERSION."
+            exit 1
+          fi
+          curl -fsSL --retry 5 --retry-all-errors \
+            "$tarball" -o "$dir/kaleidl-$VERSION.tgz"
+          # Hold the download to the registry's own integrity value before
+          # hashing it: SHA256SUMS must describe the tarball npm serves.
+          actual="sha512-$(openssl dgst -sha512 -binary "$dir/kaleidl-$VERSION.tgz" | openssl base64 -A)"
+          if [ "$actual" != "$integrity" ]; then
+            echo "::error title=Integrity mismatch::downloaded tarball ($actual) does not match npm dist.integrity ($integrity)."
+            exit 1
+          fi
+          ( cd "$dir" && sha256sum "kaleidl-$VERSION.tgz" > SHA256SUMS )
+          cat "$dir/SHA256SUMS"
+      - name: Sign SHA256SUMS (keyless Sigstore)
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/sign"
+          cosign sign-blob --yes \
+            --bundle "$dir/SHA256SUMS.sigstore.json" \
+            "$dir/SHA256SUMS"
+      - name: Verify the signature before uploading
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/sign"
+          cosign verify-blob \
+            --bundle "$dir/SHA256SUMS.sigstore.json" \
+            --certificate-identity-regexp '^https://github.com/kaleidl/kaleidl-ts/' \
+            --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
+            "$dir/SHA256SUMS"
+      - name: Upload the tarball, checksums and signature to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/sign"
+          # Fail fast if the release does not exist, before uploading anything.
+          gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
+            "$dir/kaleidl-$VERSION.tgz" "$dir/SHA256SUMS" \
+            "$dir/SHA256SUMS.sigstore.json"

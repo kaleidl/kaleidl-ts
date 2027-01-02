@@ -689,7 +689,8 @@ profiles:
 
 ## Verifying releases
 
-Every release is published through Trusted Publishing and is attested:
+Every release is published through Trusted Publishing and is attested
+and signed:
 
 - **npm provenance**: the published package carries npm's registry provenance
   statement (`npm view kaleidl@<version> dist.attestations`).
@@ -704,6 +705,28 @@ Every release is published through Trusted Publishing and is attested:
   gh attestation verify kaleidl-<version>.tgz --repo kaleidl/kaleidl-ts \
     --predicate-type https://cyclonedx.org/bom
   ```
+
+- **Signed checksums**: every release attaches the exact npm-published
+  tarball (`kaleidl-<version>.tgz`), a `SHA256SUMS` manifest and its keyless
+  Sigstore signature bundle (`SHA256SUMS.sigstore.json`). Download the three
+  assets from the release page (or `gh release download v<version> --repo
+  kaleidl/kaleidl-ts -p 'kaleidl-*.tgz' -p 'SHA256SUMS*'`), verify the
+  signature, and check the tarball against the manifest and the npm registry's
+  integrity value:
+
+  ```sh
+  cosign verify-blob SHA256SUMS \
+    --bundle SHA256SUMS.sigstore.json \
+    --certificate-identity-regexp '^https://github.com/kaleidl/kaleidl-ts/' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com
+  sha256sum -c SHA256SUMS
+  npm view kaleidl@<version> dist.integrity
+  printf 'sha512-%s\n' \
+    "$(openssl dgst -sha512 -binary kaleidl-<version>.tgz | openssl base64 -A)"
+  ```
+
+  The signature is made by the `sign-release.yml` workflow through GitHub
+  Actions' OIDC identity; there is no long-lived signing key.
 
 ## Links
 
