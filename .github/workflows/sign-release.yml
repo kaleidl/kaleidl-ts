@@ -84,16 +84,30 @@ jobs:
           set -euo pipefail
           dir="$RUNNER_TEMP/sign"
           mkdir -p "$dir"
-          curl -fsSL --retry 5 --retry-all-errors \
-            "https://registry.npmjs.org/kaleidl/$VERSION" \
-            -o "$dir/npm-version.json"
+          # The registry can lag behind `npm publish` (it answers 404 until
+          # the version's metadata propagates): keep asking for up to
+          # ~5 minutes before giving up (kaleidl/kaleidl-ts#197).
+          fetched=0
+          for attempt in $(seq 1 30); do
+            if curl -fsSL "https://registry.npmjs.org/kaleidl/$VERSION" \
+                -o "$dir/npm-version.json"; then
+              fetched=1
+              break
+            fi
+            echo "npm registry has not served kaleidl@$VERSION yet (attempt $attempt/30); retrying in 10s"
+            sleep 10
+          done
+          if [ "$fetched" -ne 1 ]; then
+            echo "::error title=Registry unavailable::npm registry did not serve kaleidl@$VERSION after 30 attempts."
+            exit 1
+          fi
           tarball=$(jq -r '.dist.tarball' "$dir/npm-version.json")
           integrity=$(jq -r '.dist.integrity' "$dir/npm-version.json")
           if [ -z "$tarball" ] || [ "$tarball" = "null" ] || [ -z "$integrity" ] || [ "$integrity" = "null" ]; then
             echo "::error title=Unknown version::npm registry has no dist.tarball/dist.integrity for kaleidl@$VERSION."
             exit 1
           fi
-          curl -fsSL --retry 5 --retry-all-errors \
+          curl -fsSL --retry 10 --retry-delay 5 --retry-all-errors \
             "$tarball" -o "$dir/kaleidl-$VERSION.tgz"
           # Hold the download to the registry's own integrity value before
           # hashing it: SHA256SUMS must describe the tarball npm serves.
