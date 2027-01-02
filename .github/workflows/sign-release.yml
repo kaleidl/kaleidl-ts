@@ -32,7 +32,7 @@ on:
   workflow_call:
     inputs:
       tag:
-        description: "Release tag to sign and attach the tarball and checksums to (e.g. v0.1.36)"
+        description: "Release tag to sign and attach the tarball and checksums to (e.g. v0.1.37)"
         required: true
         type: string
   workflow_dispatch:

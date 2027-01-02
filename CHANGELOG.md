@@ -1,3 +1,27 @@
+## [0.1.37] - 2027-01-02
+
+### Fixed
+
+- `loadLml` syntax errors (kaleidl/kaleidl-ts#191): parsanol reports an
+  LML grammar syntax failure as a thrown string; `src/node-loaders.ts`
+  now wraps it in the typed `ParseError` with the parser's message
+  preserved, so every loader rejects with the `KaleidlError` family.
+
+### Changed
+
+- Dependency floors refreshed (kaleidl/kaleidl-ts#195): `js-yaml`
+  `^5.7.0` (was `^5.6.2`), `parsanol` `^1.8.450` (was `^1.8.430`),
+  `precono` `^0.1.6` (was `^0.1.1`), `rhoella-cldr` `^0.2.58` (was
+  `^0.2.57`). `rhoella` stays `^0.3.61`: rhoella 0.3.78+ prints its loud
+  native-fallback warning to stderr until its platform packages are
+  published on npm, which would break the CLI/MCP clean-stderr contract.
+- The conformance core pin `WASM_CORE_REF` (CI, release and deploy
+  workflows, kept equal) moves to kaleidl-rs `fd7cdce0` (0.1.36, the
+  signed release manifest tranche); the shipped wasm core is rebuilt
+  from it. `TESTSUITE_REF` moves to kaleidl-testsuite v0.1.18 (the
+  Atheris fuzz target and signed snapshot releases; the vendored
+  `vectors/` snapshot is unchanged).
+
 ## [0.1.36] - 2027-01-02
 
 ### Added
