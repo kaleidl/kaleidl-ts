@@ -18,8 +18,9 @@ name: release
 # job's GITHUB_TOKEN, whose events do not chain-trigger other workflows
 # (publish-mcp and sbom are dispatched separately once npm is live). The
 # `sign` job then calls the reusable sign-release.yml workflow to attach
-# the published npm tarball, SHA256SUMS and its keyless Sigstore bundle
-# to that Release (kaleidl/kaleidl-ts#189).
+# the published npm tarball, SHA256SUMS, its keyless Sigstore bundle and
+# the tarball's build attestations (kaleidl/kaleidl-ts#189, #200) to that
+# Release.
 
 on:
   workflow_dispatch:
@@ -174,8 +175,9 @@ jobs:
   sign:
     needs: publish
     permissions:
-      contents: write # attach the tarball, SHA256SUMS and its signature bundle to the GitHub Release
+      contents: write # attach the tarball, SHA256SUMS, its signature bundle and the provenance bundle to the GitHub Release
       id-token: write # keyless Sigstore signing
+      attestations: read # download the tarball's build attestations with gh attestation download
     uses: ./.github/workflows/sign-release.yml
     with:
       tag: v${{ needs.publish.outputs.version }}

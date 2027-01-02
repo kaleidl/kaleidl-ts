@@ -8,6 +8,11 @@ name: sign-release
 # the signature (cosign sign-blob through the workflow's short-lived
 # GitHub OIDC identity, no long-lived key) proves they came from this
 # repository's release workflow (OpenSSF Scorecard Signed-Releases).
+# It also downloads the tarball's build attestations (provenance and
+# SBOM, created by release.yml's actions/attest steps) with
+# `gh attestation download` and attaches the unchanged JSONL bundle as
+# `kaleidl-<version>.intoto.jsonl` (kaleidl/kaleidl-ts#200). Releases
+# with no attestation (older backfills) skip that asset.
 #
 # release.yml calls this via `workflow_call` after publishing, tagging
 # and creating the GitHub Release; it can also be dispatched by hand
@@ -18,8 +23,9 @@ name: sign-release
 # For `v<version>` it reads https://registry.npmjs.org/kaleidl/<version>,
 # takes `.dist.tarball` and `.dist.integrity`, downloads the tarball,
 # holds it to the registry's own sha512 integrity value before hashing,
-# signs and self-verifies `SHA256SUMS`, then uploads all three assets
-# (`--clobber`, so a re-run replaces earlier assets).
+# signs and self-verifies `SHA256SUMS`, downloads the tarball's build
+# attestations as `kaleidl-<version>.intoto.jsonl`, then uploads the
+# assets (`--clobber`, so a re-run replaces earlier assets).
 #
 # Verify a release (README "Verifying releases"):
 #
@@ -28,6 +34,7 @@ name: sign-release
 #     --certificate-oidc-issuer https://token.actions.githubusercontent.com \
 #     SHA256SUMS
 #   sha256sum -c SHA256SUMS
+#   gh attestation verify kaleidl-<version>.tgz --repo kaleidl/kaleidl-ts
 on:
   workflow_call:
     inputs:
@@ -52,8 +59,9 @@ jobs:
   sign:
     runs-on: ubuntu-latest
     permissions:
-      contents: write # upload the tarball, SHA256SUMS and its signature bundle to the GitHub Release
+      contents: write # upload the tarball, SHA256SUMS, its signature bundle and the provenance bundle to the GitHub Release
       id-token: write # keyless Sigstore signing: the Actions OIDC token becomes a short-lived certificate
+      attestations: read # download the tarball's build attestations with gh attestation download
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -134,7 +142,39 @@ jobs:
             --certificate-identity-regexp '^https://github.com/kaleidl/kaleidl-ts/' \
             --certificate-oidc-issuer "https://token.actions.githubusercontent.com" \
             "$dir/SHA256SUMS"
-      - name: Upload the tarball, checksums and signature to the GitHub Release
+      - name: Download the tarball's build attestations
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/sign"
+          cd "$dir"
+          # gh writes the JSONL bundle named after the tarball's sha256
+          # digest (sha256:<hex>.jsonl on Linux). Keep the bundle
+          # byte-for-byte and publish it as kaleidl-<version>.intoto.jsonl.
+          if out=$(gh attestation download "kaleidl-$VERSION.tgz" --repo "$GITHUB_REPOSITORY" 2>&1); then
+            printf '%s\n' "$out"
+            bundle="sha256:$(sha256sum "kaleidl-$VERSION.tgz" | awk '{print $1}').jsonl"
+            if [ ! -f "$bundle" ]; then
+              bundle=$(find . -maxdepth 1 -name '*.jsonl' -print -quit)
+            fi
+            if [ -z "$bundle" ] || [ ! -f "$bundle" ]; then
+              echo "::error title=Missing attestation bundle::gh attestation download wrote no JSONL bundle for kaleidl@$VERSION."
+              exit 1
+            fi
+            mv "$bundle" "kaleidl-$VERSION.intoto.jsonl"
+          else
+            printf '%s\n' "$out"
+            # Older releases may predate the attestation step: log and
+            # skip attaching provenance instead of failing the backfill.
+            if printf '%s\n' "$out" | grep -Eiq 'HTTP 404|no attestations'; then
+              echo "No build attestations found for kaleidl@$VERSION; skipping provenance asset."
+            else
+              echo "::error title=Attestation download failed::gh attestation download failed for kaleidl@$VERSION."
+              exit 1
+            fi
+          fi
+      - name: Upload the tarball, checksums, signature and provenance to the GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
@@ -143,6 +183,10 @@ jobs:
           dir="$RUNNER_TEMP/sign"
           # Fail fast if the release does not exist, before uploading anything.
           gh release view "$TAG" --repo "$GITHUB_REPOSITORY" >/dev/null
+          assets=("$dir/kaleidl-$VERSION.tgz" "$dir/SHA256SUMS" \
+            "$dir/SHA256SUMS.sigstore.json")
+          if [ -f "$dir/kaleidl-$VERSION.intoto.jsonl" ]; then
+            assets+=("$dir/kaleidl-$VERSION.intoto.jsonl")
+          fi
           gh release upload "$TAG" --repo "$GITHUB_REPOSITORY" --clobber \
-            "$dir/kaleidl-$VERSION.tgz" "$dir/SHA256SUMS" \
-            "$dir/SHA256SUMS.sigstore.json"
+            "${assets[@]}"

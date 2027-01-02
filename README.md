@@ -698,17 +698,24 @@ and signed:
   release commit, and its GitHub Release body is that version's `CHANGELOG.md`
   section (`gh release view v<version> --repo kaleidl/kaleidl-ts`).
 - **GitHub artifact attestations**: the packed tarball and a CycloneDX SBOM
-  carry build-provenance and SBOM attestations signed by GitHub Actions:
+  carry build-provenance and SBOM attestations signed by GitHub Actions. Each
+  release also attaches the tarball's attestation bundle, byte-for-byte from
+  `gh attestation download`, as `kaleidl-<version>.intoto.jsonl`:
 
   ```sh
+  gh release download v<version> --repo kaleidl/kaleidl-ts \
+    -p 'kaleidl-<version>.tgz' -p 'kaleidl-<version>.intoto.jsonl'
   gh attestation verify kaleidl-<version>.tgz --repo kaleidl/kaleidl-ts
   gh attestation verify kaleidl-<version>.tgz --repo kaleidl/kaleidl-ts \
     --predicate-type https://cyclonedx.org/bom
+  # offline, using the bundle attached to the release:
+  gh attestation verify kaleidl-<version>.tgz --repo kaleidl/kaleidl-ts \
+    --bundle kaleidl-<version>.intoto.jsonl
   ```
 
 - **Signed checksums**: every release attaches the exact npm-published
   tarball (`kaleidl-<version>.tgz`), a `SHA256SUMS` manifest and its keyless
-  Sigstore signature bundle (`SHA256SUMS.sigstore.json`). Download the three
+  Sigstore signature bundle (`SHA256SUMS.sigstore.json`). Download those three
   assets from the release page (or `gh release download v<version> --repo
   kaleidl/kaleidl-ts -p 'kaleidl-*.tgz' -p 'SHA256SUMS*'`), verify the
   signature, and check the tarball against the manifest and the npm registry's
