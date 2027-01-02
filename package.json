@@ -1,6 +1,6 @@
 {
   "name": "kaleidl",
-  "version": "0.1.36",
+  "version": "0.1.37",
   "description": "Declarative document labeling and numbering engine (MN 112 / LADL): clauses, annexes, figures, tables, notes and cross-references — deterministic across Ruby, Python, Rust and TypeScript",
   "keywords": [
     "mn-112",
@@ -83,11 +83,11 @@
     "pack-smoke": "bash scripts/pack-smoke.sh"
   },
   "dependencies": {
-    "js-yaml": "^5.6.2",
-    "parsanol": "^1.8.430",
-    "precono": "^0.1.1",
+    "js-yaml": "^5.7.0",
+    "parsanol": "^1.8.450",
+    "precono": "^0.1.6",
     "rhoella": "^0.3.61",
-    "rhoella-cldr": "^0.2.57"
+    "rhoella-cldr": "^0.2.58"
   },
   "devDependencies": {
     "@modelcontextprotocol/ext-apps": "2.2.0",

@@ -22,15 +22,15 @@ concurrency:
 
 env:
   # TESTSUITE_REF pins the published snapshot (kaleidl/kaleidl-testsuite
-  # v0.1.17, the compiled-profile schema tranche over the unchanged
-  # vector snapshot).
-  TESTSUITE_REF: "v0.1.17"
+  # v0.1.18, the Atheris fuzz target and signed snapshot releases over
+  # the unchanged vector snapshot).
+  TESTSUITE_REF: "v0.1.18"
   # WASM_CORE_REF pins the conformance core the wasm-core job builds the
-  # kaleidl-wasm package from (the wave-11 core, kaleidl-rs 0.1.35, the
-  # yaml_serde backend and release-assets tranche). Keep equal to
-  # release.yml's WASM_CORE_REF; kaleidl-testsuite's tools/check_pins.sh
-  # compares both (kaleidl/kaleidl-rs#128).
-  WASM_CORE_REF: "13a0c1d5eb70121ddaf3c31117e58758318be6c2"
+  # kaleidl-wasm package from (kaleidl-rs 0.1.36, the signed release
+  # manifest tranche). Keep equal to release.yml's WASM_CORE_REF;
+  # kaleidl-testsuite's tools/check_pins.sh compares both
+  # (kaleidl/kaleidl-rs#128).
+  WASM_CORE_REF: "fd7cdce005e20d4dfd75ae355006bbe8c5763dae"
 
 jobs:
   test:
